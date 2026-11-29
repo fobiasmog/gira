@@ -25,6 +25,7 @@ Not included:
 ### Modified Capabilities
 
 - `agent-worker`: the worker sends the lines it prints while it works on a request to Goalner. This capability is added by the change `add-runners-and-workspaces`, which has to be archived first; this change only adds a requirement to it.
+- `agent-runners`: the endpoint for sending output is a runner endpoint ("Runner authentication" names `run-logs` among the specs whose runner endpoints it covers). Also added by `add-runners-and-workspaces`.
 - `web-client`: the change page's tabs (Thread, OpenSpec, Log) in place of its two columns, and the Log tab.
 
 ## Impact
