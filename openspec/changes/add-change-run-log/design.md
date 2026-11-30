@@ -89,3 +89,12 @@ Neither read endpoint is opened to tokens. Agents read the thread, and people re
 3. Restart workers on the new checkout. Fish and Heron are run from this repository's checkout, so pulling and restarting `bin/goalner-worker` is enough.
 
 Rollback: workers ignore 404s on the output endpoint, so Goalner can be rolled back on its own. The table and the three columns can be dropped.
+
+## End-to-end run
+
+On 2026-11-30, Fish ran through `bin/goalner-worker Fish` from this change's checkout, against the development instance, on the throwaway change `try-run-log` of TEST (change 19). The Log tab was open in headless Chrome. Each terminal line was stamped when the worker printed it, and compared with the time Goalner received it and the time it showed on the page.
+
+- **Explore request 35** (a 14-second run, 11 lines): each line reached Goalner within 2.0 seconds of the terminal printing it, which is the send interval. The lease and "Waiting for requests" lines before it were not sent. Fish called `finishRequest` at 10:19:18.7 and Goalner finished the request at 10:19:18.9. The run's last line, "The run ended after 0m 14s, $0.24 for the session so far", was printed at 10:19:20.4 and received at 10:19:20.7.
+- **Reply request 36** (a 45-second run, 9 lines), asked by posting a comment on the page with the Log tab open: the tab was marked live from 10:20:24, three seconds after Fish took the request, at the page's 10-second reload of the change. Each line showed on the page 0.6 to 2.8 seconds after the terminal printed it. The run's last line was printed at 10:21:07.2, after the request was finished at 10:21:05.7, and showed at 10:21:08.3. The live mark went at 10:21:14, at the page's next reload.
+- The explore request was asked from the Rails console while the page was open, and the page did not show it until it was reloaded. As before this change, the change page reloads the change only while it has an open request. Asking through the page's button or a comment starts that reload.
+- After the change was archived, the next start of the worker removed its workspace. Both requests keep their output.

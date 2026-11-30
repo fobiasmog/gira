@@ -1,5 +1,7 @@
 import { api, request, UPLOAD_TIMEOUT_MS } from "./client.ts"
-import type { AskableKind, Change, ChangeDetail, ChangeFile, ChangeRequest, ChosenPhase, Comment, Id, TaskCard } from "./types.ts"
+import type {
+  AskableKind, Change, ChangeDetail, ChangeFile, ChangeRequest, ChosenPhase, Comment, Id, OutputPage, RequestWithOutput, TaskCard,
+} from "./types.ts"
 
 const base = (projectId: Id) => `/projects/${projectId}/changes`
 // A change in a path: its id, or an open change's name.
@@ -26,6 +28,11 @@ export const changesApi = {
   askStep: (projectId: Id, ref: Id | string, kind: AskableKind, comment = "") =>
     api.post<ChangeRequest>(`${one(projectId, ref)}/requests`, comment.trim() ? { kind, comment } : { kind }),
   cancelRequest: (projectId: Id, requestId: Id) => api.post<ChangeRequest>(`/projects/${projectId}/requests/${requestId}/cancellation`),
+  // The requests that have output, newest first (spec run-logs, "Read output").
+  requestsWithOutput: (projectId: Id, ref: Id | string) => api.get<RequestWithOutput[]>(`${one(projectId, ref)}/requests`),
+  // A request's output from its start, or the lines after the line with id after.
+  output: (projectId: Id, ref: Id | string, requestId: Id, after: Id | null = null) =>
+    api.get<OutputPage>(`${one(projectId, ref)}/requests/${requestId}/output`, after === null ? {} : { after: String(after) }),
   // Cancels the taken request, ends a block, and leaves the change with no agent.
   releaseAgent: (projectId: Id, ref: Id | string) => api.post<ChangeDetail>(`${one(projectId, ref)}/agent_release`),
   // Root, non-archived tasks in column order, done ones included.

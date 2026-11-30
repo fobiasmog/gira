@@ -492,6 +492,14 @@ a request comes, it:
 The terminal shows each run's text, its tool calls, and its duration and cost.
 The full output goes to `log/agents/<agent id>/<request id>.jsonl`.
 
+What the terminal shows for a request also goes to Goalner, line for line:
+the change page's **Log** tab shows the output of each of the change's
+requests, newest first, and follows a running request's output as its lines
+arrive. Lines printed while the worker works on no request, such as leasing
+and waiting, stay in the terminal. While Goalner cannot be reached, the worker
+keeps up to 5,000 lines and sends them once it answers; a request keeps at
+most 20,000 lines. Tool results and the run's full output stay on the runner.
+
 Whatever interrupts a run, the same request continues in the same session:
 
 - **Ctrl-C** stops the run and releases the agent; its request stays taken.
