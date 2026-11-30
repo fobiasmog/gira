@@ -48,7 +48,7 @@ The owner of a runner SHALL be able to list their runners, each with its name, t
 - **THEN** the secrets of Bob's runners keep working, and their leases go on
 
 ### Requirement: Runner authentication
-The runner endpoints SHALL be those of this spec and of spec `agent-workspaces` that a runner calls. They SHALL be authenticated only by a runner secret, sent in the header `Authorization: Bearer <secret>`. A runner endpoint SHALL answer a request without a valid runner secret, including one with a session or an API token, with HTTP 401 and the JSON error envelope. Every other endpoint SHALL treat a runner secret as an unknown token. A runner SHALL be able to read its own name and its owner's name. Each runner secret SHALL be able to make at most 300 requests per minute, and a runner SHALL be able to lease agents at most 60 times per hour; requests over a limit SHALL receive HTTP 429 and SHALL NOT be processed. Runner endpoints SHALL NOT be part of the API document (spec `api-documentation`), and so SHALL NOT be tools of the MCP server.
+The runner endpoints SHALL be those of this spec, of spec `agent-workspaces` and of spec `run-logs` that a runner calls. They SHALL be authenticated only by a runner secret, sent in the header `Authorization: Bearer <secret>`. A runner endpoint SHALL answer a request without a valid runner secret, including one with a session or an API token, with HTTP 401 and the JSON error envelope. Every other endpoint SHALL treat a runner secret as an unknown token. A runner SHALL be able to read its own name and its owner's name. Each runner secret SHALL be able to make at most 300 requests per minute, and a runner SHALL be able to lease agents at most 60 times per hour; requests over a limit SHALL receive HTTP 429 and SHALL NOT be processed. Runner endpoints SHALL NOT be part of the API document (spec `api-documentation`), and so SHALL NOT be tools of the MCP server.
 
 #### Scenario: Runner secret on a project endpoint
 - **WHEN** a client sends a valid runner secret to read the projects list
@@ -61,6 +61,10 @@ The runner endpoints SHALL be those of this spec and of spec `agent-workspaces` 
 #### Scenario: Read itself
 - **WHEN** Bob's runner "laptop" reads itself
 - **THEN** the response names the runner "laptop" and its owner Bob
+
+#### Scenario: Session on the output endpoint
+- **WHEN** a signed-in member sends lines for a request's output with their session instead of a runner secret
+- **THEN** the response is HTTP 401, and the request's output is unchanged
 
 ### Requirement: Agents a runner can run
 A runner SHALL be able to list the agents its owner can see (spec `agents`, "Who can see and handle an agent") that are not deleted, by name. Each SHALL come with its id, its name, the short names of the non-archived projects that both it and the runner's owner belong to, and its live lease: the name of the lease's runner, whether that runner is the one listing, and when the lease started, or `null`. Listing SHALL change no agent and no lease, and SHALL NOT count as a check-in.
