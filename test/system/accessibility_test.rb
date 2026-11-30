@@ -49,6 +49,12 @@ class AccessibilityTest < ApplicationSystemTestCase
     Announcement.create!(body: "News for everyone")
     agent = create_agent(@project, name: "Accessible agent")
     issue_agent_token(agent, issuer: @user)
+    fix_login = @project.project_changes.find_by!(name: "fix-login")
+    ChangeRequest.ask!(change: fix_login, kind: "explore", by: @user)
+    explore = ChangeRequest.take!(project: @project, agent: agent.user)
+    explore.add_output!(stream: "aaaaaaaa-1111-4111-8111-111111111111",
+      lines: [ { seq: 1, text: "[10:00:00] Starting session for the explore request 1 of fix-login, in a workspace with a long path " + "x" * 120 } ])
+    explore.finish!(by: agent.user, outcome: "done", comment: "Explored.")
     create_agent(@project, name: "Deleted agent").delete!
   end
 
@@ -65,7 +71,10 @@ class AccessibilityTest < ApplicationSystemTestCase
       "#{base}/board/changes/export-csv" => "is archived or does not exist",
       "#{base}/changes" => "Accessible task",
       "#{base}/changes/fix-login" => "A change comment",
+      "#{base}/changes/fix-login?tab=openspec" => "proposal.md",
+      "#{base}/changes/fix-login?tab=log" => "Starting session for the explore request",
       "#{base}/changes/#{@archived_change.id}" => "An archived idea",
+      "#{base}/changes/#{@archived_change.id}?tab=log" => "No agent has worked on this change",
       "#{base}/changes/no-such-change" => "is archived or does not exist",
       "#{base}/members" => "pending@example.com",
       "#{base}/agents" => "Accessible agent",
@@ -87,6 +96,24 @@ class AccessibilityTest < ApplicationSystemTestCase
     end
 
     assert_empty problems
+  end
+
+  # Chrome keeps windows at least 500 pixels wide, so a phone's width is
+  # emulated.
+  test "the change page at phone width: no horizontal scroll on any of its tabs" do
+    sign_in @user.email_address, "correct horse battery"
+    page.driver.browser.execute_cdp("Emulation.setDeviceMetricsOverride", width: 375, height: 800, deviceScaleFactor: 1, mobile: true)
+    base = "/app/projects/#{@project.id}/changes/fix-login"
+
+    { "" => "A change comment", "?tab=openspec" => "proposal.md", "?tab=log" => "Starting session for the explore request" }.each do |query, marker|
+      visit base + query
+      assert_text marker
+      widths = evaluate_script("[window.innerWidth, document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+      assert_equal 375, widths.first
+      assert_operator widths.second, :<=, widths.last, "#{query.presence || 'Thread'} scrolls sideways"
+    end
+  ensure
+    page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
   end
 
   test "close the new change dialog with Escape: focus returns to the new change button" do

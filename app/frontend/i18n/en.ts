@@ -367,6 +367,23 @@ export const en = {
     checkpointClean: "At {commit}, {date}",
     workspacePath: "Path",
     copyPath: "Copy path",
+    tabs: { label: "Sections of the change", thread: "Thread", openspec: "OpenSpec", log: "Log", live: "live" },
+  },
+  changeLog: {
+    empty: "No agent has worked on this change through bin/goalner-worker yet.",
+    steps: {
+      explore: "Exploring",
+      propose: "Writing the proposal",
+      implement: "Implementing",
+      archive: "Archiving and syncing specs",
+      reply: "Replying",
+    },
+    states: { waiting: "Waiting", taken: "Working", done: "Done", failed: "Failed", cancelled: "Cancelled" },
+    started: "started {time}",
+    finished: "finished {time}",
+    output: "Output of {step}",
+    jumpToEnd: "Jump to the end",
+    cut: "The output was cut at 20,000 lines. The rest is in the worker's terminal and its log files on the runner.",
   },
   archive: {
     title: "Archive",

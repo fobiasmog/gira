@@ -28,7 +28,7 @@ The client SHALL provide screens for:
 - agents;
 - project settings (owner only);
 - the project archive and an archived task;
-- profile settings (name, language, contact links, avatar, password, API tokens, connected apps);
+- profile settings (name, language, contact links, avatar, password, API tokens, runners, connected apps);
 - announcements;
 - feedback.
 
@@ -47,6 +47,10 @@ The client SHALL provide screens for:
 #### Scenario: No sprints, backlog or milestones
 - **WHEN** any member opens a project
 - **THEN** the project's sections include Changes, and include no Backlog, Sprints or Milestones
+
+#### Scenario: Runners entry
+- **WHEN** a signed-in user opens their settings
+- **THEN** the settings include Runners
 
 ### Requirement: Language and formatting
 The client SHALL display all interface text in the signed-in user's language (`en` or `ru`), and SHALL format dates, relative days (yesterday/today/tomorrow) and counted nouns according to that language's rules.
@@ -345,29 +349,41 @@ The settings SHALL include a Connected apps screen that lists the user's MCP con
 - **THEN** the screen explains how to connect an MCP client instead of showing an empty list
 
 ### Requirement: Agents screen
-Each project SHALL have an Agents screen. It SHALL list the project's agents with their name, address, creator, number of live tokens, whether they are online or offline with their last check-in, and the change each one is on (spec `change-requests`, "Check-ins"), and its deleted agents in a collapsed group. From it, a member SHALL be able to:
-- create an agent from a name, the first token's name, read-only or read-write access, its channels (API, MCP or both) and the current password;
+Each project SHALL have an Agents screen. It SHALL list the project's agents with their name, address, creator, number of live tokens, whether they are online or offline with their last check-in, and the change each one is on (spec `change-requests`, "Check-ins"), and where each one runs: the runner, its owner and since when, or that it is not running (spec `agent-runners`, "Leases in the agent list"), and its deleted agents in a collapsed group. From it, a member SHALL be able to:
+- create an agent from a name and, optionally, a model and instructions (spec `agents`, "Agent settings"), without a token or a password;
 - add an agent they can see from another of their projects;
-- rename an agent;
+- edit an agent's name, model and instructions;
 - remove an agent from the project, except from its last project;
 - delete an agent, after confirming;
 - restore a deleted agent;
 - list an agent's tokens with issuer, access, channels, last four characters, creation time and last use;
-- issue a token with the same fields as at creation;
+- issue a token from a name, read-only or read-write access, its channels (API, MCP or both) and the current password;
 - revoke a token, after confirming.
 
-A new token's value SHALL be shown once, with a copy control and a warning that it will not be shown again. When the token includes MCP, the screen SHALL also show a ready-to-copy MCP client configuration with the MCP endpoint and the value, a note that a client configured with it in a working copy acts as that agent there, and a link to the MCP guide. When it includes the API, the screen SHALL link to the API documentation.
+A new token's value SHALL be shown once, with a copy control and a warning that it will not be shown again. When the token includes MCP, the screen SHALL also show a ready-to-copy MCP client configuration with the MCP endpoint and the value, a note that a client configured with it in a working copy acts as that agent there, and a link to the MCP guide. When it includes the API, the screen SHALL link to the API documentation. After an agent is created, and on request for any active agent, the screen SHALL show the command that starts it, with a copy control: `bin/goalner-worker` and the agent's name, or its id when another agent of the project has the same name. A name that needs quoting in a shell SHALL be quoted. With it, the screen SHALL show the command that registers a clone of the project on a machine that has none yet: `bin/goalner-worker register --clone <short name>=<path>`, with a copy control.
+
+#### Scenario: Create
+- **WHEN** a member creates agent "Fish" with the model `opus`
+- **THEN** Fish appears in the list as not running, no token is shown, and the screen shows how to register a clone of GOAL with `bin/goalner-worker register --clone GOAL=<path>` and how to start Fish with `bin/goalner-worker Fish`
 
 #### Scenario: Create with MCP
-- **WHEN** a member creates agent "Fish" with an MCP-only token and their correct password
-- **THEN** the token's value is shown once with a copy control, a warning and an MCP client configuration containing it, and Fish appears in the list
+- **WHEN** a member creates agent "Fish", then issues it an MCP-only token with their correct password
+- **THEN** creating showed no token, and issuing shows the token's value once with a copy control, a warning and an MCP client configuration containing it
 
 #### Scenario: Agent states
 - **WHEN** Fish checked in a minute ago and is on `export-csv`, and Owl last checked in two hours ago
 - **THEN** the list shows Fish as online and on `export-csv`, and Owl as offline with its last check-in
 
+#### Scenario: Start command
+- **WHEN** a member chooses the start command of agent "Code Reviewer"
+- **THEN** the screen shows `bin/goalner-worker 'Code Reviewer'` with a copy control
+
+#### Scenario: Where an agent runs
+- **WHEN** Fish has a live lease of Bob's runner "laptop", started at 14:05
+- **THEN** the list shows that Fish runs on "laptop" of Bob since 14:05
+
 #### Scenario: Wrong password
-- **WHEN** a member submits the creation form with a wrong current password
+- **WHEN** a member submits the token form with a wrong current password
 - **THEN** the error is shown under the password field and the other fields keep their values
 
 #### Scenario: Only project
@@ -396,15 +412,35 @@ Wherever the client shows a user, an agent SHALL carry a visible marker with an 
 ### Requirement: Change page
 Each change SHALL have a page, reached from the "Open the change" link of the board summary and from its name on the changes screen. The page address SHALL name the change by its name when it is open and by its id when it is archived, so that reloading or sharing the address shows the same change. The page SHALL show:
 - the change's name; its phases in order, with the current phase marked as current and the earlier phases marked as passed, in text and not only by colour; its card counts with a link to its board; and, for an open change, the "Archive only" action (requirement "Archiving a change");
-- its idea, formatted, with an edit action while the change is in Idea;
-- its thread, oldest first: each comment with its author, marked as an agent where it is one (requirement "Agent marker"), and each entry of its history as a line among the comments at its time, naming who moved the change to which phase or who imported which files; and, for an open change, a field to add a comment;
-- its files: a tab for each file and one for `tasks.md` with the change's marked text, each shown formatted, with a switch that shows the file's text exactly as imported; and who imported the change last, and when.
+- below them, and below the change's request and workspace (requirements "Requests on the change page" and "Workspace on the change page"), one panel the width of the page with three tabs: Thread, OpenSpec and Log.
+
+The Thread tab SHALL show:
+- the change's idea, formatted, with an edit action while the change is in Idea;
+- its thread, oldest first: each comment with its author, marked as an agent where it is one (requirement "Agent marker"), and each entry of its history as a line among the comments at its time, naming who moved the change to which phase or who imported which files; and, for an open change, a field to add a comment.
+
+The OpenSpec tab SHALL show the change's files: a tab for each file and one for `tasks.md` with the change's marked text, each shown formatted, with a switch that shows the file's text exactly as imported; and who imported the change last, and when.
+
+The Log tab SHALL show the output of the change's requests (requirement "Log tab").
+
+The page SHALL open on the Thread tab. The page address SHALL name the tab shown, other than Thread, so that reloading or sharing the address shows the same tab, and choosing a tab SHALL change the address without adding to the browser's history. As in any tab list, the arrow keys SHALL move between the tabs. Text typed into the comment field SHALL be kept while another tab is shown, so that the button for the next step (requirement "Requests on the change page") sends it from any tab.
 
 The page SHALL offer no menu to choose a phase: a change's phase moves with the steps its agent takes (spec `change-requests`) and through the API. An archived change's page SHALL offer no idea editing, no comment field and no "Archive only" action. An address that names no change of the project SHALL show a message that the change is archived or does not exist.
 
 #### Scenario: Review a proposal
-- **WHEN** a member opens the page of `export-csv`, which is in Proposed and whose last import brought a proposal, a design, the spec `export` and a tasks text
+- **WHEN** a member opens the page of `export-csv`, which is in Proposed and whose last import brought a proposal, a design, the spec `export` and a tasks text, and chooses the OpenSpec tab
 - **THEN** the page marks Idea and Exploring as passed and Proposed as current, offers the tabs `proposal.md`, `design.md`, `specs/export/spec.md` and `tasks.md`, and shows the proposal formatted
+
+#### Scenario: Thread first
+- **WHEN** a member opens the page of `export-csv` from the changes screen
+- **THEN** the Thread tab is shown, with the idea and the thread across the width of the page
+
+#### Scenario: Tab in the address
+- **WHEN** a member shows the OpenSpec tab of `export-csv` and reloads the page
+- **THEN** the OpenSpec tab is shown again
+
+#### Scenario: Comment kept across tabs
+- **WHEN** a member types "Start with the API." into the comment field of `export-csv`, which is in Proposed, shows the OpenSpec tab, and chooses "Implement"
+- **THEN** the comment goes with the implement request, and the comment field is empty when the Thread tab is shown again
 
 #### Scenario: Answer in the thread
 - **WHEN** agent Fish's question is the newest comment on `export-csv`, and a member replies "No archived tasks." on its page
@@ -428,7 +464,7 @@ The page SHALL offer no menu to choose a phase: a change's phase moves with the 
 
 #### Scenario: Archived change
 - **WHEN** a member opens the page of the archived change `fix-login`
-- **THEN** its idea, thread and files are shown, with no idea editing, comment field or "Archive only" action
+- **THEN** its idea, thread, files and log are shown, with no idea editing, comment field or "Archive only" action
 
 #### Scenario: Unknown change
 - **WHEN** a member opens a page address naming the change `no-such-change`
@@ -495,3 +531,58 @@ While the change has an open request and the page is visible, the client SHALL r
 #### Scenario: Archived change
 - **WHEN** a member opens the page of the archived change `fix-login`
 - **THEN** no request button, "Cancel request", "Release" or agent menu is offered
+
+### Requirement: Runners screen
+The settings SHALL include a Runners screen that lists the user's runners (spec `agent-runners`, "List, rotate and revoke runners"), each with its name, the last four characters of its secret, when it was created, its last contact and the agents it runs now. It SHALL create a runner from a name and the current password. A new runner's secret SHALL be shown once, with a copy control, a warning that it will not be shown again, and the ready-to-copy command `bin/goalner-worker register --url <this Goalner> --token <secret>`. Rotating a runner's secret SHALL ask for the current password, saying which agents it stops, and SHALL then show the new secret as for a new runner. Revoking a runner SHALL ask for confirmation, saying which agents it stops.
+
+#### Scenario: Create and copy
+- **WHEN** a user creates the runner "laptop" with their correct password
+- **THEN** the secret is shown once with a copy control, a warning and the register command containing it, and "laptop" appears in the list
+
+#### Scenario: Wrong password
+- **WHEN** a user submits the runner form with a wrong current password
+- **THEN** the error is shown under the password field and the name keeps its value
+
+#### Scenario: Rotate a running runner's secret
+- **WHEN** a user chooses to rotate the secret of "laptop", which runs Fish, and enters their correct password
+- **THEN** the dialog said that Fish will stop, and the new secret is shown once with a copy control, a warning and the register command containing it
+
+#### Scenario: Revoke a running runner
+- **WHEN** a user chooses to revoke "laptop", which runs Fish
+- **THEN** the confirmation says that Fish will stop, and after confirming "laptop" disappears from the list
+
+### Requirement: Workspace on the change page
+The change page (requirement "Change page") SHALL show the change's base branch (spec `changes`, "Base branch of a change"). When the change has a workspace (spec `agent-workspaces`), the page SHALL show its runner, its path with a copy control, its branch, its state, and its latest checkpoint: the commit's first seven characters, whether changes are uncommitted, and when it was reported. A kept workspace SHALL be marked as kept because of uncommitted changes.
+
+#### Scenario: Workspace shown
+- **WHEN** a member opens the page of `export-csv`, whose workspace is active on "laptop" at commit `a1b2c3d…` with uncommitted changes
+- **THEN** the page shows "laptop", the workspace's path with a copy control, the branch `export-csv`, the base branch `main`, the commit `a1b2c3d`, and that changes are uncommitted
+
+#### Scenario: Base branch before work starts
+- **WHEN** a member opens the page of `add-tags`, which is in Idea and has no workspace
+- **THEN** the page shows the base branch `main` without an edit action, and no workspace
+
+### Requirement: Log tab
+The Log tab of the change page (requirement "Change page") SHALL list the change's requests that have output (spec `run-logs`), newest first. Each request SHALL be named by its step, with the agent who took it, when it was taken and finished, and its state. The newest request's output SHALL be shown, and each other request's output SHALL be shown when it is opened. Output SHALL be shown as the worker printed it: in a fixed-width font, line by line, keeping its spaces, as text and never as formatting or markup. Output that Goalner cut (spec `run-logs`, "Output cap") SHALL say that it was cut and that the rest is in the worker's terminal and its log files. A change with no output SHALL show that no agent has worked on it through a worker yet.
+
+While the change has a taken request, the Log tab's name SHALL be marked as live, in text and not only by colour. While the Log tab is shown, the page is visible and a request is taken, the client SHALL ask for the lines added after those it shows at least every 3 seconds and add them at the end. While the reader is at the end of an output, the output SHALL follow new lines. When the reader has scrolled up, new lines SHALL NOT move what they read, and the tab SHALL offer a way back to the end.
+
+#### Scenario: Watch a run
+- **WHEN** Fish is working on the implement request of `export-csv`, and a member shows its Log tab
+- **THEN** the tab is marked as live, the implement request's output is shown, and the lines Fish's worker prints appear at its end within seconds, without reloading the page
+
+#### Scenario: Earlier requests
+- **WHEN** a member shows the Log tab of `export-csv`, whose explore and propose requests are done
+- **THEN** the propose request's output is shown, and the explore request is listed below it and its output is shown when it is opened
+
+#### Scenario: Reading back
+- **WHEN** a member scrolls up in the output of a running request while new lines arrive
+- **THEN** the lines they read stay in place, and the tab offers a way back to the end
+
+#### Scenario: Output is text
+- **WHEN** the run's text holds `<b>bold</b>` and a Markdown table
+- **THEN** the Log tab shows them as the characters the worker printed
+
+#### Scenario: No output yet
+- **WHEN** a member shows the Log tab of `add-tags`, which is in Idea
+- **THEN** the tab says that no agent has worked on it through a worker yet, and is not marked as live

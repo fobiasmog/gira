@@ -8,6 +8,7 @@ require_relative "config"
 require_relative "console"
 require_relative "git"
 require_relative "local_state"
+require_relative "output_sender"
 
 module GoalnerWorker
   # The checkout bin/goalner-worker runs from: its instructions, settings
@@ -16,12 +17,15 @@ module GoalnerWorker
 
   # How long the worker waits for each thing, in seconds. Tests shorten them
   # through the environment.
-  Timings = Struct.new(:poll, :heartbeat, :backoff, :backoff_max, :retries, :interrupt, :terminate, :relapse, keyword_init: true) do
+  Timings = Struct.new(:poll, :heartbeat, :backoff, :backoff_max, :retries, :interrupt, :terminate, :relapse,
+    :output, :output_backoff, :output_backoff_max, :output_stop, keyword_init: true) do
     def self.from(env)
       seconds = ->(name, default) { Float(env.fetch("GOALNER_WORKER_#{name}_SECONDS", default)) }
       new(poll: seconds.("POLL", 10), heartbeat: seconds.("HEARTBEAT", 30), backoff: seconds.("BACKOFF", 10), backoff_max: seconds.("BACKOFF_MAX", 60),
         retries: env.fetch("GOALNER_WORKER_RETRY_SECONDS", "60,300,900").split(",").map { |value| Float(value) },
-        interrupt: seconds.("INTERRUPT", 30), terminate: seconds.("TERMINATE", 10), relapse: seconds.("RELEASE", 600))
+        interrupt: seconds.("INTERRUPT", 30), terminate: seconds.("TERMINATE", 10), relapse: seconds.("RELEASE", 600),
+        output: seconds.("OUTPUT", 2), output_backoff: seconds.("OUTPUT_BACKOFF", 2), output_backoff_max: seconds.("OUTPUT_BACKOFF_MAX", 30),
+        output_stop: seconds.("OUTPUT_STOP", 5))
     end
   end
 
@@ -35,7 +39,9 @@ module GoalnerWorker
   #
   # A single thread: each run's output is read with a one-second timeout,
   # which gives the worker a turn every second for heartbeats, waits and
-  # signals.
+  # signals. Only sending the lines it prints for a request to Goalner has a
+  # thread of its own (OutputSender; add-change-run-log design.md, decision
+  # 3).
   class Worker
     NOTES = {
       interrupted: "Your previous run of this request was interrupted before it finished. Check the workspace (`git status`, `git log`) " \
@@ -69,6 +75,7 @@ module GoalnerWorker
 
     def run
       take_lock
+      start_output
       stop_orphaned_run
       lease!
       trap_signals
@@ -78,6 +85,9 @@ module GoalnerWorker
     rescue Stopping
       nil
     ensure
+      # Before the release: Goalner takes a request's lines only while the
+      # runner holds the lease of its agent.
+      @output&.stop(@timings.output_stop)
       release
       @state.unlock
     end
@@ -90,6 +100,14 @@ module GoalnerWorker
         return if holder == true
 
         raise Error, "#{holder} already runs here through #{@runner.url}. Stop it first, or start another agent."
+      end
+
+      # Sends what the console prints for a request to Goalner (spec
+      # agent-worker, "Send the output to Goalner").
+      def start_output
+        @output = OutputSender.new(api: Api.new(@runner.url), secret: @runner.secret, interval: @timings.output,
+          backoff: @timings.output_backoff, backoff_max: @timings.output_backoff_max).start
+        @console.sink = @output
       end
 
       def stop_orphaned_run
@@ -248,10 +266,13 @@ module GoalnerWorker
 
       # Works on request until it is done, failed, cancelled or handed on
       # (spec agent-worker, "Run a request", "Heartbeat and stopping a run"
-      # and "After a run").
+      # and "After a run"). What the console prints meanwhile is the output
+      # of the request it works on (spec agent-worker, "Send the output to
+      # Goalner"; add-change-run-log design.md, decision 2).
       def work(request, project, notes = [])
         unfinished = 0
         loop do
+          @console.request_id = request["id"]
           workspace = attach(request, project, notes) or return
           outcome = run_request(request, project, workspace, notes)
           checkpoint(workspace)
@@ -265,6 +286,8 @@ module GoalnerWorker
             unfinished = after[:same] ? unfinished + 1 : 0
           end
         end
+      ensure
+        @console.request_id = nil
       end
 
       # What follows a run that ended on its own: nil when its request is no
@@ -273,12 +296,12 @@ module GoalnerWorker
         outcome = take_until_answered(project)
         case outcome.first
         when :none
-          remove_finished_workspaces if request["kind"] == "archive"
+          leave(request)
           nil
         when :request
           next_request = outcome[1]
           if next_request["id"] != request["id"]
-            remove_finished_workspaces if request["kind"] == "archive"
+            leave(request)
             return { request: next_request, notes: [], same: false }
           end
           if unfinished > @timings.retries.size
@@ -291,6 +314,14 @@ module GoalnerWorker
           @console.event("The run ended without finishing request #{request['id']}; continuing it in #{wait.round} seconds")
           retry_wait(request, project, wait)
         end
+      end
+
+      # Leaves a request that is no longer the agent's: what follows is the
+      # output of no request, such as removing the workspace of a change that
+      # an archive request archived.
+      def leave(request)
+        @console.request_id = nil
+        remove_finished_workspaces if request["kind"] == "archive"
       end
 
       # Waits before continuing request, taking requests as the heartbeat.

@@ -1,8 +1,8 @@
 require "application_system_test_case"
 
-# Spec web-client, "Change page" and "Requests on the change page"; spec
-# markdown-content, "One feature set for editing and display" and "Read-only
-# Markdown views".
+# Spec web-client, "Change page", "Requests on the change page" and "Log
+# tab"; spec markdown-content, "One feature set for editing and display" and
+# "Read-only Markdown views"; add-change-run-log design.md, decision 7.
 class ChangePageTest < ApplicationSystemTestCase
   TASKS = "## 1. Export\n\n- [ ] 1.1 Add the endpoint\n- [ ] 1.2 Add the button\n"
   PROPOSAL = "# Proposal\n\n## Why\n\nPeople want CSV.\n\n- one row per task\n- no archived tasks\n"
@@ -30,7 +30,11 @@ class ChangePageTest < ApplicationSystemTestCase
 
   def thread = find("section[aria-labelledby='change-thread']")
 
-  def files = find("aside[aria-labelledby='change-files']")
+  def files = find("section[aria-labelledby='change-files']")
+
+  def page_tabs = find("[role=tablist][aria-label='Sections of the change']")
+
+  def show_tab(name) = within(page_tabs) { find("[role=tab]", text: /\A#{name}\b/).click }
 
   def request_area = find("section[aria-labelledby='change-request']")
 
@@ -45,6 +49,29 @@ class ChangePageTest < ApplicationSystemTestCase
 
   def check_in(agent, at: 1.minute.ago) = @project.memberships.find_by!(user: agent).update!(checked_in_at: at)
 
+  STREAM = "aaaaaaaa-1111-4111-8111-111111111111".freeze
+
+  def log = find("section[aria-labelledby='change-log-title']")
+
+  # Lines added to request's output, as a worker sends them.
+  def print_lines(request, *texts)
+    first = request.reload.output_lines_count + 1
+    request.add_output!(stream: STREAM, lines: texts.each_with_index.map { |text, index| { seq: first + index, text: } })
+  end
+
+  # A step of change that Fish took and printed lines for, finished as done
+  # unless told otherwise.
+  def run_step(change, kind, *texts, finish: true)
+    ask(change, kind)
+    request = ChangeRequest.take!(project: @project, agent: @fish)
+    print_lines(request, *texts) if texts.any?
+    request.finish!(by: @fish, outcome: "done", comment: "Did the #{kind} step.") if finish
+    request
+  end
+
+  def scroll_state(selector) = evaluate_script("(() => { const box = document.querySelector(#{selector.to_json}); " \
+    "return { top: box.scrollTop, height: box.scrollHeight, client: box.clientHeight } })()")
+
   # Review a proposal; Source of a file; Table in a change file
 
   test "review a proposal: Idea and Exploring passed, Proposed current, a tab per file, the proposal formatted" do
@@ -52,6 +79,7 @@ class ChangePageTest < ApplicationSystemTestCase
     change.move_to!("exploring", by: @fish)
     import(proposal: PROPOSAL, design: DESIGN, specs: { "export" => "## ADDED Requirements\n" })
     visit_change("export-csv")
+    show_tab "OpenSpec"
 
     within(steps) do
       assert_selector "li", text: /\AIdea\s+\(passed\)\z/
@@ -75,6 +103,7 @@ class ChangePageTest < ApplicationSystemTestCase
   test "source of a file: the design with its table, formatted without a table, then exactly as imported" do
     import(proposal: PROPOSAL, design: DESIGN)
     visit_change("export-csv")
+    show_tab "OpenSpec"
 
     within(files) do
       click_on "design.md"
@@ -95,6 +124,7 @@ class ChangePageTest < ApplicationSystemTestCase
   test "file tabs work by keyboard" do
     import(proposal: PROPOSAL, design: DESIGN)
     visit_change("export-csv")
+    show_tab "OpenSpec"
 
     within(files) { find("[role=tab][aria-selected=true]").send_keys(:arrow_right) }
 
@@ -191,16 +221,20 @@ class ChangePageTest < ApplicationSystemTestCase
 
   # Archived and unknown changes
 
-  test "archived change: its idea, thread and files, and no idea editing, comment field or Archive" do
+  test "archived change: its idea, thread, files and log, and no idea editing, comment field or Archive" do
     change = @project.project_changes.create!(name: "fix-login", idea: "Fix the login")
     change.comments.create!(author: @user, body: "Done with it")
     import("fix-login", proposal: PROPOSAL)
+    run_step(change, "explore", "[10:00:00] Starting session for the explore request")
     change.reload.archive!
     visit_change(change.id)
 
     assert_text "Fix the login"
     within(thread) { assert_text "Done with it" }
+    show_tab "OpenSpec"
     within(files) { assert_selector "[role=tab]", text: "proposal.md" }
+    show_tab "Log"
+    within(log) { assert_selector "pre", text: "Starting session for the explore request" }
     assert_text "This change was archived on"
     assert_no_field "Phase"
     assert_no_button "Edit idea"
@@ -442,6 +476,162 @@ class ChangePageTest < ApplicationSystemTestCase
     click_button "Написать предложение"
     assert_text "User One: запрошено — написание предложения"
     assert_text "возьмётся за работу"
+  end
+
+  # Tabs (spec web-client, "Change page")
+
+  test "thread first: the Thread tab is shown, with the idea and the thread across the width of the page" do
+    @project.project_changes.create!(name: "export-csv", idea: "CSV for weekly reports")
+    import(proposal: PROPOSAL)
+    visit_change("export-csv")
+
+    within(page_tabs) do
+      assert_equal [ "Thread", "OpenSpec", "Log" ], all("[role=tab]").map(&:text)
+      assert_selector "[role=tab][aria-selected=true]", text: "Thread"
+    end
+    within("[role=tabpanel][aria-labelledby='change-tab-thread']") { assert_text "CSV for weekly reports" }
+    assert_no_selector "section[aria-labelledby='change-files']"
+    widths = evaluate_script("[document.querySelector('.change-header').getBoundingClientRect().width, " \
+      "document.getElementById('change-panel-thread').closest('.panel').getBoundingClientRect().width]")
+    assert_in_delta widths.first, widths.last, 1
+  end
+
+  test "tab in the address: OpenSpec is shown again after a reload, and choosing tabs adds nothing to the history" do
+    import(proposal: PROPOSAL)
+    visit_change("export-csv")
+    history = evaluate_script("history.length")
+
+    show_tab "OpenSpec"
+    within(files) { assert_selector "[role=tab][aria-selected=true]", text: "proposal.md" }
+    assert_equal "tab=openspec", URI(current_url).query
+    refresh
+
+    within(page_tabs) { assert_selector "[role=tab][aria-selected=true]", text: "OpenSpec" }
+    within(files) { assert_selector "[role=tabpanel] h1", text: "Proposal" }
+    show_tab "Thread"
+    assert_selector "h2", text: "Idea"
+    assert_nil URI(current_url).query
+    assert_equal history, evaluate_script("history.length")
+  end
+
+  test "page tabs work by keyboard" do
+    import(proposal: PROPOSAL)
+    visit_change("export-csv")
+
+    within(page_tabs) { find("[role=tab][aria-selected=true]").send_keys(:arrow_right) }
+
+    within(page_tabs) { assert_selector "[role=tab][aria-selected=true]", text: "OpenSpec" }
+    assert_selector "section[aria-labelledby='change-files']"
+    assert_equal "OpenSpec", evaluate_script("document.activeElement.textContent.trim()")
+    within(page_tabs) { find("[role=tab][aria-selected=true]").send_keys(:arrow_left, :arrow_left) }
+    within(page_tabs) { assert_selector "[role=tab][aria-selected=true]", text: "Log" }
+  end
+
+  test "comment kept across tabs: it goes with the implement request from the OpenSpec tab, and the field is empty after" do
+    change = @project.project_changes.create!(name: "export-csv", phase: "proposed")
+    visit_change("export-csv")
+
+    within(thread) { fill_in "Comment", with: "Start with the API." }
+    show_tab "OpenSpec"
+    within(request_area) { click_button "Implement" }
+    within(request_area) { assert_button "Cancel request" }
+    show_tab "Thread"
+
+    within(thread) do
+      assert_selector ".comment", text: "Start with the API."
+      assert_field "Comment", with: ""
+    end
+    assert_equal [ "implement" ], change.requests.pluck(:kind)
+    assert_equal [ "Start with the API." ], change.comments.pluck(:body)
+  end
+
+  # Log tab
+
+  test "no output yet: the tab says no agent has worked on the change through a worker, and is not live" do
+    @project.project_changes.create!(name: "add-tags")
+    visit_change("add-tags")
+
+    show_tab "Log"
+
+    within(log) { assert_text "No agent has worked on this change through bin/goalner-worker yet." }
+    within(page_tabs) { assert_selector "[role=tab][aria-selected=true]", text: /\ALog\z/ }
+  end
+
+  test "earlier requests: the propose request's output is shown, and the explore request's when it is opened" do
+    change = @project.project_changes.create!(name: "export-csv")
+    run_step(change, "explore", "[10:00:00] Starting session for the explore request", "  Explored.")
+    run_step(change, "propose", "[11:00:00] Continuing session for the propose request", "  Proposed.")
+    visit_change("export-csv")
+
+    show_tab "Log"
+
+    within(log) do
+      proposal, exploring = all("li")
+      within(proposal) do
+        assert_selector "button[aria-expanded=true]", text: "Writing the proposal"
+        assert_text(/Fish \(agent\) · started .* · finished .* · Done/)
+        assert_equal "[11:00:00] Continuing session for the propose request\n  Proposed.", find("pre").text
+      end
+      within(exploring) do
+        assert_selector "button[aria-expanded=false]", text: "Exploring"
+        assert_no_selector "pre"
+        click_button "Exploring"
+        assert_selector "pre", text: "  Explored."
+      end
+    end
+  end
+
+  test "output is text: markup and a Markdown table show as the characters the worker printed" do
+    change = @project.project_changes.create!(name: "export-csv")
+    run_step(change, "explore", "  <b>bold</b> and <script>window.injected = true</script>", "  | a | b |", "  |---|---|", "  | 1 | 2 |")
+    visit_change("export-csv")
+
+    show_tab "Log"
+
+    within(log) do
+      assert_equal "  <b>bold</b> and <script>window.injected = true</script>\n  | a | b |\n  |---|---|\n  | 1 | 2 |", find("pre").text
+      assert_no_selector "pre b"
+      assert_no_selector "pre table"
+    end
+    assert_nil evaluate_script("window.injected")
+  end
+
+  test "watch a run: the tab is live, and the lines Fish's worker prints appear at the end without reloading" do
+    change = put_on(@project.project_changes.create!(name: "export-csv", phase: "proposed"), @fish)
+    implement = run_step(change, "implement", "[14:05:00] Starting session for the implement request", finish: false)
+    visit_change("export-csv")
+
+    show_tab "Log"
+    within(page_tabs) { assert_selector "[role=tab][aria-selected=true]", text: /\ALog\s+\(live\)\z/ }
+    within(log) { assert_selector "pre", text: "Starting session for the implement request" }
+
+    print_lines(implement, "  → Read: app/models/change.rb", "  Reading the model.")
+    using_wait_time(6) do
+      within(log) { assert_selector "pre", text: /Starting session.*\n  → Read: app\/models\/change\.rb\n  Reading the model\.\z/ }
+    end
+    assert_current_path(/tab=log/)
+  end
+
+  test "reading back: lines a member reads stay in place while new ones arrive, and the tab offers a way back to the end" do
+    change = put_on(@project.project_changes.create!(name: "export-csv", phase: "proposed"), @fish)
+    implement = run_step(change, "implement", *(1..200).map { |index| "  line #{index}" }, finish: false)
+    visit_change("export-csv")
+    show_tab "Log"
+    within(log) { assert_selector "pre", text: "line 200" }
+    box = "#change-log-output-#{implement.id} pre"
+    following = scroll_state(box)
+    assert_in_delta following["height"] - following["client"], following["top"], 4, "a new output shows its end"
+
+    execute_script("document.querySelector(#{box.to_json}).scrollTop = 100")
+    print_lines(implement, "  line 201")
+
+    using_wait_time(6) { within(log) { assert_button "Jump to the end" } }
+    within(log) { assert_selector "pre", text: "line 201" }
+    assert_equal 100, scroll_state(box)["top"]
+    within(log) { click_button "Jump to the end" }
+    within(log) { assert_no_button "Jump to the end" }
+    at_end = scroll_state(box)
+    assert_in_delta at_end["height"] - at_end["client"], at_end["top"], 4
   end
 
   # Workspace on the change page (add-runners-and-workspaces)

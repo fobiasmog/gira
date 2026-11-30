@@ -1,0 +1,124 @@
+require "test_helper"
+require "support/goalner_worker_harness"
+
+# Sending the worker's output to Goalner (spec agent-worker, "Send the
+# output to Goalner"; add-change-run-log design.md, decisions 1 to 4), run
+# as people run the worker, against the stand-in Goalner and Claude Code.
+class GoalnerWorkerOutputTest < ActiveSupport::TestCase
+  include GoalnerWorkerHarness
+
+  SESSION = "11111111-2222-4333-8444-555555555555".freeze
+
+  setup do
+    configure
+  end
+
+  def run_one(*list, kind: "explore")
+    modes(*list)
+    give_request(12, kind:)
+    start_worker(agent_id.to_s)
+  end
+
+  def terminal(pid) = output_of(pid).lines(chomp: true)
+
+  def ended_line?(id) = @api.output(id).any? { |line| line.include?("The run ended") }
+
+  test "run in the app: the request's output holds what the terminal shows for it, the run's duration and cost included, and nothing else" do
+    pid = run_one("finish")
+    wait_until("the request to be finished") { @api.finished.any? }
+    wait_until("the run's end in the output") { ended_line?(12) }
+    assert_equal 0, stop_worker(pid)
+
+    output = @api.output(12)
+    assert_match(/\A\[\d\d:\d\d:\d\d\] Created the workspace of export-csv/, output.first)
+    assert output.one? { |line| line.match?(/\A\[\d\d:\d\d:\d\d\] Starting session #{SESSION} for the explore request 12 of export-csv/) }
+    assert_includes output, "  Working on request 12."
+    assert_includes output, "  → Bash: git status"
+    assert_match(/The run ended after 1m 1s, \$0\.25 for the session so far\z/, output.last)
+    assert_equal output, terminal(pid).select { |line| output.include?(line) }
+    assert_empty output.grep(/Leased|Waiting for requests|Released/)
+    assert_equal [ StandInGoalner::SECRET ], @api.output_calls.map { |call| call[:token] }.uniq
+  end
+
+  test "waiting is not sent: the lease and the wait are printed, and no output goes to Goalner" do
+    pid = start_worker(agent_id.to_s)
+    wait_until("several takes") { @api.claims.size >= 4 }
+    assert_equal 0, stop_worker(pid)
+
+    assert_match(/Leased Fish .*\n.*Waiting for requests/, output_of(pid))
+    assert_empty @api.output_calls
+  end
+
+  test "handed another request: the line saying the run stops goes to the first request, and the next run's lines to the other" do
+    pid = run_one("hang", "finish")
+    wait_until("the run") { fake_calls.any? }
+    wait_until("the first lines") { @api.output(12).include?("  → Bash: git status") }
+
+    @api.taken = StandInGoalner.request(20, kind: "reply")
+    wait_until("request 20 to be finished") { @api.finished.any? }
+    wait_until("the second run's end in the output") { ended_line?(20) }
+    assert_equal 0, stop_worker(pid)
+
+    first, other = @api.output(12), @api.output(20)
+    assert first.any? { |line| line.end_with?("Goalner hands Fish request 20 instead. Stopping the run") }
+    assert first.any? { |line| line.end_with?("] Stopping the run") }
+    assert_empty first.grep(/request 20 of export-csv/)
+    assert_match(/Continuing session .* for the reply request 20 of export-csv/, other.first)
+    assert_empty other.grep(/Stopping the run/)
+  end
+
+  test "Goalner unreachable for a while: the run goes on, and its lines reach the request's output once Goalner answers" do
+    @api.output_unreachable = true
+    pid = run_one("finish")
+    wait_until("the request to be finished") { @api.finished.any? }
+    wait_until("tries to send") { @api.output_calls.size >= 3 }
+    assert_empty @api.output(12)
+
+    @api.output_unreachable = false
+    wait_until("the lines") { ended_line?(12) }
+    assert_equal 0, stop_worker(pid)
+
+    output = @api.output(12)
+    assert_match(/Created the workspace/, output.first)
+    assert_equal 1, output.grep(/Starting session/).size
+    assert_equal output.uniq, output
+  end
+
+  test "Goalner hangs on the output: the run ends and the next request runs without waiting for it, and the worker stops within its wait" do
+    @api.output_hang = true
+    modes("finish", "finish")
+    give_request(12)
+    pid = start_worker(agent_id.to_s)
+    wait_until("request 12 to be finished") { @api.finished.size == 1 }
+    @api.synchronize { @api.waiting << StandInGoalner.request(13, kind: "reply") }
+    wait_until("request 13 to be finished", timeout: 5) { @api.finished.size == 2 }
+
+    started = Time.now
+    assert_equal 0, stop_worker(pid)
+    assert_operator Time.now - started, :<, 4
+    assert_equal 1, @api.calls("DELETE", %r{/api/runner/leases/}).size
+  ensure
+    @api.output_hang = false
+  end
+
+  test "after an archive request: removing the change's workspace is printed, and not sent" do
+    pid = run_one("finish", kind: "archive")
+    wait_until("the workspace to be removed") { @api.workspaces[42]&.fetch("state") == "removed" }
+    wait_until("the run's end in the output") { ended_line?(12) }
+    assert_equal 0, stop_worker(pid)
+
+    assert_match(/Removed the workspace of export-csv/, output_of(pid))
+    assert_empty @api.output(12).grep(/Removed the workspace/)
+  end
+
+  test "a worker stopped during a run sends the lines of its stop before it releases the agent" do
+    pid = run_one("hang")
+    wait_until("the run") { fake_calls.any? }
+
+    assert_equal 0, stop_worker(pid, "INT")
+
+    assert @api.output(12).any? { |line| line.end_with?("] Stopping the run") }
+    release = @api.requests.index { |request| request[:method] == "DELETE" }
+    assert_operator @api.requests.rindex { |request| request[:path].end_with?("/output") }, :<, release
+  end
+end
