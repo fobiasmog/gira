@@ -119,7 +119,7 @@ Only agents SHALL take requests; a person's attempt SHALL be refused with HTTP 4
 3. when the agent is on no open change: the oldest waiting request of a change of the project that has the agent picked;
 4. when the agent is on no open change: the oldest waiting request of a change of the project with no agent.
 
-A request found in steps 2 to 4 SHALL be marked as taken by the agent, and in steps 3 and 4 the agent SHALL be on its change from then on. A request of a change that another agent is on or has picked SHALL never be returned, and no request of a blocked change (requirement "Full context") SHALL be returned at all. When no request is found, the response SHALL be HTTP 200 and SHALL say that there is no request, so that an agent cannot mistake it for a taken one. Two calls SHALL never take the same request. The returned request SHALL name its change and the change's phase. Taking an explore request SHALL move a change in Idea to Exploring, and taking an implement request SHALL move its change to Implementing, each recorded in the change's history as a move by the agent (spec `changes`, "Change history").
+A request found in steps 2 to 4 SHALL be marked as taken by the agent, and in steps 3 and 4 the agent SHALL be on its change from then on. A request of a change that another agent is on or has picked SHALL never be returned, and no request of a blocked change (requirement "Full context") SHALL be returned at all. A request of a change whose workspace is active (spec `agent-workspaces`) SHALL be returned only to a take made with a run token of the runner that holds the workspace (spec `agent-runners`, "Run tokens"), and SHALL never be returned to any other take. When no request is found, the response SHALL be HTTP 200 and SHALL say that there is no request, so that an agent cannot mistake it for a taken one. Two calls SHALL never take the same request. The returned request SHALL name its change, the change's phase and base branch (spec `changes`, "Base branch of a change"), the session of the agent's stint on it (spec `agent-workspaces`, "Session of a stint"), and the change's workspace, or `null` (spec `agent-workspaces`, "Workspace in change responses"). Taking an explore request SHALL move a change in Idea to Exploring, and taking an implement request SHALL move its change to Implementing, each recorded in the change's history as a move by the agent (spec `changes`, "Change history").
 
 #### Scenario: Oldest in the shared pool
 - **WHEN** TEST has waiting explore requests on `fix-login`, asked for yesterday, and on `export-csv`, asked for today, neither with an agent, and agent Fish, on no change, takes a request
@@ -164,6 +164,18 @@ A request found in steps 2 to 4 SHALL be marked as taken by the agent, and in st
 #### Scenario: Blocked change
 - **WHEN** Fish's change `export-csv` is blocked with its implement request taken by Fish, and Fish takes a request
 - **THEN** Fish gets no request, and the implement request stays taken
+
+#### Scenario: Workspace on another runner
+- **WHEN** `export-csv` has no agent, a waiting implement request and an active workspace on Bob's runner "laptop", and agent Heron, free and leased to "desktop", takes a request with its run token
+- **THEN** Heron gets no request, and the implement request stays waiting
+
+#### Scenario: Token that is not a run token
+- **WHEN** Fish is on `export-csv`, whose workspace is active on "laptop", `export-csv` has a waiting reply request, and Fish takes a request with a token that Bob issued for it
+- **THEN** Fish gets no request, and the reply request stays waiting
+
+#### Scenario: Base branch, session and workspace
+- **WHEN** Fish, leased to "laptop", takes the reply request of `export-csv`, whose base branch is `main` and whose workspace is active on "laptop"
+- **THEN** the returned request names `export-csv`, its phase, the base branch `main`, the session of Fish's stint and the workspace on "laptop"
 
 ### Requirement: Finish a request
 The agent that took a request SHALL be able to finish it as done or failed, with a comment of 1 to 10,000 characters that SHALL be posted on the change as the agent's comment. Finishing SHALL be refused with a validation error, changing nothing, when the request is not taken, was taken by someone else, or comes without a comment. Finishing an archive request as done SHALL archive the change (spec `changes`, "Archive a change") after the comment is posted. Otherwise, when a person commented on the change after the request was taken, finishing SHALL create a reply request asked for by the author of the newest such comment.
