@@ -186,6 +186,28 @@ export interface ChangeRequest {
   finished_at: Timestamp | null
 }
 
+// A request of a change with the output its worker sent (spec run-logs,
+// "Read output"): how many lines, whether lines were dropped at the cap,
+// and when the last one arrived.
+export interface RequestWithOutput extends ChangeRequest {
+  output: { lines_count: number; cut: boolean; last_at: Timestamp }
+}
+
+// A line of a request's output, as the worker printed it. Ids grow in the
+// order Goalner received the lines.
+export interface OutputLine {
+  id: Id
+  text: string
+}
+
+// Lines of a request's output after a given one: at most 1,000, with more
+// when others follow.
+export interface OutputPage {
+  lines: OutputLine[]
+  more: boolean
+  cut: boolean
+}
+
 // The agent of a change: on it once it took the change's first request,
 // picked before. blocked_at: since when its context is full.
 export interface ChangeAgent {

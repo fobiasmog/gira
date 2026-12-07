@@ -32,6 +32,12 @@ class ChangeRequestSerializer
       created_at: @request.created_at, taken_at: @request.taken_at, finished_at: @request.finished_at }
   end
 
+  # For the Log tab (spec run-logs, "Read output"): its output's number of
+  # lines, whether it was cut, and when its last line arrived.
+  def with_output
+    as_json.merge(output: { lines_count: @request.output_lines_count, cut: @request.output_cut, last_at: @request.output_at })
+  end
+
   # For the agent that takes it: what its worker needs to continue the work.
   def taken
     workspace = @change.workspace

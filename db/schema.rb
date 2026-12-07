@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_090300) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -140,6 +140,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_090300) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.integer "output_lines_count", default: 0, null: false
+    t.boolean "output_cut", default: false, null: false
+    t.datetime "output_at"
     t.index ["change_id"], name: "index_change_requests_on_change_id"
     t.index ["change_id"], name: "index_change_requests_open", unique: true, where: "((state)::text = ANY ((ARRAY['waiting'::character varying, 'taken'::character varying])::text[]))"
     t.index ["created_at", "id"], name: "index_change_requests_waiting", where: "((state)::text = 'waiting'::text)"
@@ -280,6 +283,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_090300) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["owner_id"], name: "index_projects_on_owner_id"
+  end
+
+  create_table "request_output_lines", force: :cascade do |t|
+    t.bigint "change_request_id", null: false
+    t.uuid "stream", null: false
+    t.integer "seq", null: false
+    t.text "text", null: false
+    t.datetime "created_at", null: false
+    t.index ["change_request_id", "id"], name: "index_request_output_lines_reading"
+    t.index ["change_request_id", "stream", "seq"], name: "index_request_output_lines_unique", unique: true
+    t.check_constraint "char_length(text) <= 4000", name: "request_output_lines_text"
+    t.check_constraint "seq > 0", name: "request_output_lines_seq"
   end
 
   create_table "runners", force: :cascade do |t|
@@ -574,6 +589,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_090300) do
   add_foreign_key "oauth_access_tokens", "oauth_applications", column: "application_id", on_delete: :cascade
   add_foreign_key "oauth_access_tokens", "users", column: "resource_owner_id", on_delete: :cascade
   add_foreign_key "projects", "users", column: "owner_id"
+  add_foreign_key "request_output_lines", "change_requests", on_delete: :cascade
   add_foreign_key "runners", "users"
   add_foreign_key "sessions", "users"
   add_foreign_key "solid_queue_batch_executions", "solid_queue_batches", column: "batch_id", on_delete: :cascade

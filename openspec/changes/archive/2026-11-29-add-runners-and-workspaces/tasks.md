@@ -89,9 +89,11 @@
   - First try (change 13): the hook ran 6 seconds into the run, Goalner blocked the change, and no compaction ran. But the run went on, and the model wasn't told, so it finished its request 17 seconds later, before the 30-second heartbeat.
   - Fix: the worker now takes a request as soon as the run's stream reports a compaction (a `status` line). A worker test with a 60-second heartbeat covers it, and it fails on the old worker.
   - Second try (change 14): the change was blocked 6 seconds in, the run was stopped within a second, no `compact_boundary` appeared, and request 14 stayed taken by Fish. Releasing Fish and archiving the change, then starting a worker, removed its workspace.
-- [ ] 8.3 Run the whole test suite, `bin/rubocop`, `bin/brakeman` and `bin/openapi-verify`; verify that all pass.
+- [x] 8.3 Run the whole test suite, `bin/rubocop`, `bin/brakeman` and `bin/openapi-verify`; verify that all pass.
 
   On 2026-11-27, after the 8.2 fix: the suite (1,272 tests, worker tests included) passes, the system tests passed (206, `TZ=UTC`, after `npx vite build --mode test`), and `bin/rubocop` and `bin/openapi-verify` pass. `bin/brakeman` has one warning, which predates this change: Ruby 4.0.7 in `.ruby-version` (CVE-2026-132825, fixed in 4.0.10). Left open until Ruby is upgraded or the warning is accepted.
+
+  On 2026-11-29, Ruby was raised to 4.0.10 in `.ruby-version`, the Dockerfile and `config/deploy.yml`. `bin/brakeman` reports no warnings. The suite (1,284 tests) and the system tests (207, `TZ=UTC`) pass, and `bin/rubocop` and `bin/openapi-verify` pass.
 
 ## 9. Starting agents by name
 

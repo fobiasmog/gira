@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue"
 import { storeToRefs } from "pinia"
-import { useRouter } from "vue-router"
+import { useRoute, useRouter } from "vue-router"
 import AppField from "../components/ui/AppField.vue"
 import AppIcon, { type IconName } from "../components/ui/AppIcon.vue"
 import AppTextarea from "../components/ui/AppTextarea.vue"
@@ -12,6 +12,7 @@ import ArchiveChangeDialog from "../components/changes/ArchiveChangeDialog.vue"
 import { phaseName } from "../components/changes/PhasePill.vue"
 import WaitingMarker from "../components/changes/WaitingMarker.vue"
 import ChangeWorkspace from "../components/changes/ChangeWorkspace.vue"
+import ChangeLog from "../components/changes/ChangeLog.vue"
 import { agentOption, historyText, statusText } from "../components/changes/requestTexts.ts"
 import { changesApi, type ChangeFields } from "../api/changes.ts"
 import { activeAgents, agentsApi } from "../api/agents.ts"
@@ -31,12 +32,14 @@ import { formatDate, formatDateTime } from "../i18n/format.ts"
 
 // A change's page (spec web-client, "Change page" and "Requests on the
 // change page"): its phases, its open request and agent with their actions,
-// the button for the next step, its idea, its thread with its history, and
-// the OpenSpec files of its last import. Phases move with the steps agents
-// take, and through the API; the page offers no phase menu. While a request is
-// open the page reloads the change, its thread and the agents. An archived
-// change's page is read-only.
+// the button for the next step, and one panel with three tabs: Thread (its
+// idea, and its thread with its history), OpenSpec (the files of its last
+// import) and Log (the output of its requests). Phases move with the steps
+// agents take, and through the API; the page offers no phase menu. While a
+// request is open the page reloads the change, its thread and the agents. An
+// archived change's page is read-only.
 const props = defineProps<{ projectId: number; changeRef: string }>()
+const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
 const board = useBoardStore()
@@ -319,6 +322,43 @@ function onFileKey(event: KeyboardEvent) {
   document.getElementById(fileTabId(path))?.focus()
 }
 
+// Tabs (add-change-run-log design.md, decision 7): the address names the
+// tab other than Thread, and choosing one replaces the address. Hidden tabs
+// keep their state, such as the comment draft and the selected file.
+
+const PAGE_TABS = ["thread", "openspec", "log"] as const
+type PageTab = (typeof PAGE_TABS)[number]
+
+const tab = computed<PageTab>(() => {
+  const asked = route.query.tab
+  return PAGE_TABS.find((each) => each !== "thread" && each === asked) ?? "thread"
+})
+
+const pageTabId = (each: PageTab) => `change-tab-${each}`
+const pagePanelId = (each: PageTab) => `change-panel-${each}`
+
+function showTab(each: PageTab) {
+  if (each === tab.value) return
+  const query = { ...route.query }
+  if (each === "thread") delete query.tab
+  else query.tab = each
+  void router.replace({ query })
+}
+
+function onTabKey(event: KeyboardEvent) {
+  const index = PAGE_TABS.indexOf(tab.value)
+  const last = PAGE_TABS.length - 1
+  const target = ({ ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: last } as Record<string, number>)[event.key]
+  if (target === undefined) return
+  event.preventDefault()
+  const next = PAGE_TABS[(target + PAGE_TABS.length) % PAGE_TABS.length]!
+  showTab(next)
+  document.getElementById(pageTabId(next))?.focus()
+}
+
+// While an agent works on a request, its output may grow.
+const live = computed(() => change.value?.request?.state === "taken")
+
 // Archive
 
 const archiving = ref(false)
@@ -404,99 +444,128 @@ async function archive() {
 
     <ChangeWorkspace v-if="change.workspace" :workspace="change.workspace" />
 
-    <div class="change-page__main panel">
-      <section class="change-section" aria-labelledby="change-idea">
-        <div class="row">
-          <h2 id="change-idea" class="section-title grow">{{ t("changePage.idea") }}</h2>
-          <button v-if="ideaEditable && !editingIdea" type="button" class="icon-button" :aria-label="t('changePage.editIdea')" @click="editIdea">
-            <AppIcon name="edit" :size="20" />
-          </button>
-        </div>
-        <form v-if="editingIdea" class="stack" @submit.prevent="saveIdea">
-          <AppField :label="t('changePage.idea')" :hint="t('changes.ideaHint')" :errors="ideaErrors" hide-label>
-            <template #default="{ control }">
-              <AppTextarea v-model="ideaDraft" v-bind="control" />
-            </template>
-          </AppField>
-          <div class="row">
-            <button type="submit" class="button" :disabled="savingIdea">{{ t("common.save") }}</button>
-            <button type="button" class="button button--text" @click="editingIdea = false">{{ t("common.cancel") }}</button>
-          </div>
-        </form>
-        <MarkdownView v-else-if="change.idea" :source="change.idea" class="change-idea" />
-        <p v-else class="muted small">{{ t("changePage.noIdea") }}</p>
-      </section>
-
-      <section class="change-section" aria-labelledby="change-thread">
-        <h2 id="change-thread" class="section-title">
-          {{ t("changePage.thread") }} <span v-if="comments.length" class="badge">{{ comments.length }}</span>
-        </h2>
-        <ol v-if="entries.length" role="list" class="thread">
-          <template v-for="entry in entries" :key="entry.kind === 'comment' ? `comment-${entry.comment.id}` : eventKey(entry.at, entry.event)">
-            <CommentItem
-              v-if="entry.kind === 'comment'"
-              :comment="entry.comment"
-              :editable="isOpen && entry.comment.author.id === profile?.id"
-              :save="(body: string) => saveComment(entry.comment, body)"
-              :remove="() => removeComment(entry.comment)"
-            />
-            <li v-else class="thread-event">
-              <AppIcon :name="EVENT_ICONS[entry.event.kind]" :size="16" />
-              <span>
-                {{ historyText(entry.event) }}
-                <time :datetime="entry.event.created_at" class="thread-event__time">· {{ formatDateTime(language, entry.event.created_at) }}</time>
-              </span>
-            </li>
+    <div class="change-page__content panel">
+      <div role="tablist" :aria-label="t('changePage.tabs.label')" class="change-page__tabs" @keydown="onTabKey">
+        <button
+          v-for="each in PAGE_TABS"
+          :id="pageTabId(each)"
+          :key="each"
+          type="button"
+          role="tab"
+          class="change-page__tab"
+          :aria-selected="tab === each ? 'true' : 'false'"
+          :aria-controls="pagePanelId(each)"
+          :tabindex="tab === each ? 0 : -1"
+          @click="showTab(each)"
+        >
+          {{ t(`changePage.tabs.${each}`) }}
+          <template v-if="each === 'log' && live">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span class="visually-hidden">({{ t("changePage.tabs.live") }})</span>
           </template>
-        </ol>
-        <p v-else class="muted small">{{ t("changePage.noComments") }}</p>
-        <CommentForm v-if="isOpen" v-model:body="draft" :post="postComment" :note="replyNote" />
-      </section>
-    </div>
+        </button>
+      </div>
 
-    <aside class="change-page__aside panel" aria-labelledby="change-files">
-      <h2 id="change-files" class="section-title">{{ t("changePage.files") }}</h2>
-      <template v-if="fileTabs.length">
-        <div class="row row--wrap change-files__bar">
-          <div role="tablist" :aria-label="t('changePage.files')" class="change-files__tabs grow" @keydown="onFileKey">
-            <button
-              v-for="path in fileTabs"
-              :id="fileTabId(path)"
-              :key="path"
-              type="button"
-              role="tab"
-              class="change-files__tab"
-              :aria-selected="selectedFile === path ? 'true' : 'false'"
-              aria-controls="change-file-panel"
-              :tabindex="selectedFile === path ? 0 : -1"
-              @click="selectedFile = path"
-            >
-              {{ path }}
+      <div v-show="tab === 'thread'" :id="pagePanelId('thread')" role="tabpanel" :aria-labelledby="pageTabId('thread')" class="change-page__panel">
+        <section class="change-section" aria-labelledby="change-idea">
+          <div class="row">
+            <h2 id="change-idea" class="section-title grow">{{ t("changePage.idea") }}</h2>
+            <button v-if="ideaEditable && !editingIdea" type="button" class="icon-button" :aria-label="t('changePage.editIdea')" @click="editIdea">
+              <AppIcon name="edit" :size="20" />
             </button>
           </div>
-          <button type="button" class="button button--text change-files__source" :aria-pressed="source ? 'true' : 'false'" @click="source = !source">
-            <AppIcon name="code" :size="18" />{{ t("changePage.source") }}
-          </button>
-        </div>
-        <div
-          id="change-file-panel"
-          role="tabpanel"
-          class="change-file"
-          :aria-labelledby="selectedFile ? fileTabId(selectedFile) : undefined"
-          tabindex="0"
-        >
-          <template v-if="selectedText !== null">
-            <pre v-if="source" class="change-file__source">{{ selectedText }}</pre>
-            <MarkdownView v-else :source="selectedText" />
+          <form v-if="editingIdea" class="stack" @submit.prevent="saveIdea">
+            <AppField :label="t('changePage.idea')" :hint="t('changes.ideaHint')" :errors="ideaErrors" hide-label>
+              <template #default="{ control }">
+                <AppTextarea v-model="ideaDraft" v-bind="control" />
+              </template>
+            </AppField>
+            <div class="row">
+              <button type="submit" class="button" :disabled="savingIdea">{{ t("common.save") }}</button>
+              <button type="button" class="button button--text" @click="editingIdea = false">{{ t("common.cancel") }}</button>
+            </div>
+          </form>
+          <MarkdownView v-else-if="change.idea" :source="change.idea" class="change-idea" />
+          <p v-else class="muted small">{{ t("changePage.noIdea") }}</p>
+        </section>
+
+        <section class="change-section" aria-labelledby="change-thread">
+          <h2 id="change-thread" class="section-title">
+            {{ t("changePage.thread") }} <span v-if="comments.length" class="badge">{{ comments.length }}</span>
+          </h2>
+          <ol v-if="entries.length" role="list" class="thread">
+            <template v-for="entry in entries" :key="entry.kind === 'comment' ? `comment-${entry.comment.id}` : eventKey(entry.at, entry.event)">
+              <CommentItem
+                v-if="entry.kind === 'comment'"
+                :comment="entry.comment"
+                :editable="isOpen && entry.comment.author.id === profile?.id"
+                :save="(body: string) => saveComment(entry.comment, body)"
+                :remove="() => removeComment(entry.comment)"
+              />
+              <li v-else class="thread-event">
+                <AppIcon :name="EVENT_ICONS[entry.event.kind]" :size="16" />
+                <span>
+                  {{ historyText(entry.event) }}
+                  <time :datetime="entry.event.created_at" class="thread-event__time">· {{ formatDateTime(language, entry.event.created_at) }}</time>
+                </span>
+              </li>
+            </template>
+          </ol>
+          <p v-else class="muted small">{{ t("changePage.noComments") }}</p>
+          <CommentForm v-if="isOpen" v-model:body="draft" :post="postComment" :note="replyNote" />
+        </section>
+      </div>
+
+      <div v-show="tab === 'openspec'" :id="pagePanelId('openspec')" role="tabpanel" :aria-labelledby="pageTabId('openspec')" class="change-page__panel">
+        <section class="change-files" aria-labelledby="change-files">
+          <h2 id="change-files" class="section-title">{{ t("changePage.files") }}</h2>
+          <template v-if="fileTabs.length">
+            <div class="row row--wrap change-files__bar">
+              <div role="tablist" :aria-label="t('changePage.files')" class="change-files__tabs grow" @keydown="onFileKey">
+                <button
+                  v-for="path in fileTabs"
+                  :id="fileTabId(path)"
+                  :key="path"
+                  type="button"
+                  role="tab"
+                  class="change-files__tab"
+                  :aria-selected="selectedFile === path ? 'true' : 'false'"
+                  aria-controls="change-file-panel"
+                  :tabindex="selectedFile === path ? 0 : -1"
+                  @click="selectedFile = path"
+                >
+                  {{ path }}
+                </button>
+              </div>
+              <button type="button" class="button button--text change-files__source" :aria-pressed="source ? 'true' : 'false'" @click="source = !source">
+                <AppIcon name="code" :size="18" />{{ t("changePage.source") }}
+              </button>
+            </div>
+            <div
+              id="change-file-panel"
+              role="tabpanel"
+              class="change-file"
+              :aria-labelledby="selectedFile ? fileTabId(selectedFile) : undefined"
+              tabindex="0"
+            >
+              <template v-if="selectedText !== null">
+                <pre v-if="source" class="change-file__source">{{ selectedText }}</pre>
+                <MarkdownView v-else :source="selectedText" />
+              </template>
+              <p v-else class="muted small">{{ t("common.loading") }}</p>
+            </div>
+            <p v-if="change.imported_by && change.imported_at" class="small muted">
+              {{ t("changePage.imported", { name: personName(change.imported_by), date: formatDateTime(language, change.imported_at) }) }}
+            </p>
           </template>
-          <p v-else class="muted small">{{ t("common.loading") }}</p>
-        </div>
-        <p v-if="change.imported_by && change.imported_at" class="small muted">
-          {{ t("changePage.imported", { name: personName(change.imported_by), date: formatDateTime(language, change.imported_at) }) }}
-        </p>
-      </template>
-      <p v-else class="muted small">{{ t("changePage.noFiles") }}</p>
-    </aside>
+          <p v-else class="muted small">{{ t("changePage.noFiles") }}</p>
+        </section>
+      </div>
+
+      <div v-show="tab === 'log'" :id="pagePanelId('log')" role="tabpanel" :aria-labelledby="pageTabId('log')" class="change-page__panel">
+        <ChangeLog :project-id="projectId" :change="change" :shown="tab === 'log'" />
+      </div>
+    </div>
 
     <ArchiveChangeDialog v-model:open="archiving" :change="change" :unfinished="unfinished(progress)" :on-confirm="archive" />
   </article>
@@ -525,11 +594,6 @@ async function archive() {
 .change-request__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .change-request__pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .change-request__pick select { inline-size: auto; max-inline-size: 20rem; }
-
-@media (min-width: 1100px) {
-  .change-page { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
-  .change-page__aside { position: sticky; top: var(--space-4); }
-}
 
 .change-header {
   display: flex;
@@ -582,20 +646,56 @@ async function archive() {
 .phase-steps__step--passed { border-color: transparent; background: var(--color-main-lighter); color: var(--color-main-darker); }
 .phase-steps__step--current { border-color: transparent; background: var(--color-primary); color: #fff; font-weight: 500; }
 
-.change-page__main,
-.change-page__aside {
-  display: grid;
-  gap: var(--space-6);
+/* One panel the width of the page, with its tabs along its top. */
+.change-page__content { display: grid; gap: var(--space-5); min-inline-size: 0; padding: var(--space-2) var(--space-5) var(--space-5); }
+
+.change-page__tabs {
+  display: flex;
+  gap: var(--space-1);
   min-inline-size: 0;
-  padding: var(--space-5);
+  border-block-end: 1px solid var(--color-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar { display: none; }
 }
 
-.change-page__aside { gap: var(--space-3); }
+.change-page__tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--target-size);
+  margin-block-end: -1px;
+  padding: var(--space-1) var(--space-3);
+  border: none;
+  border-block-end: 2px solid transparent;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover { background: var(--color-main-tint); color: var(--color-text); }
+  &[aria-selected="true"] { border-block-end-color: var(--color-primary); color: var(--color-text); }
+}
+
+/* Next to the Log tab's name while an agent works on a request. */
+.live-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+
+.change-page__panel { display: grid; gap: var(--space-6); min-inline-size: 0; }
+.change-files { display: grid; gap: var(--space-3); min-inline-size: 0; }
 
 @media (max-width: 600px) {
-  .change-header,
-  .change-page__main,
-  .change-page__aside { padding: var(--space-4); }
+  .change-header { padding: var(--space-4); }
+  .change-page__content { padding: var(--space-2) var(--space-4) var(--space-4); }
 }
 
 .change-section { display: grid; gap: var(--space-3); }

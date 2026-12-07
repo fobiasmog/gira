@@ -18,13 +18,20 @@ class ChangeRequest < ApplicationRecord
   STATES = %w[waiting taken done failed cancelled].freeze
   OPEN_STATES = %w[waiting taken].freeze
   OUTCOMES = %w[done failed].freeze
+  # Lines of output kept per request, and characters per line (spec
+  # run-logs, "Output cap" and "Send output").
+  OUTPUT_CAP = 20_000
+  OUTPUT_LINE_LENGTH = 4_000
 
   belongs_to :change
   belongs_to :requested_by, class_name: "User"
   belongs_to :taken_by, class_name: "User", optional: true
   belongs_to :finished_by, class_name: "User", optional: true
+  # Deleted with the request by the foreign key.
+  has_many :output_lines, -> { order(:id) }, class_name: "RequestOutputLine", inverse_of: :change_request, dependent: nil
 
   scope :unfinished, -> { where(state: OPEN_STATES) }
+  scope :with_output, -> { where.not(output_at: nil) }
   scope :waiting, -> { where(state: "waiting") }
   scope :taken, -> { where(state: "taken") }
   scope :oldest_first, -> { order(:created_at, :id) }
@@ -147,6 +154,30 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
+  # Adds a batch of a worker's lines to the request's output (spec run-logs,
+  # "Send output" and "Output cap"; add-change-run-log design.md, decisions
+  # 4 and 5), in any state of the request and its change. lines: [{seq:,
+  # text:}] printed by the worker process stream. Under the request's row
+  # lock: lines of stream already received are skipped, so a batch sent
+  # again adds nothing; each line is cut to OUTPUT_LINE_LENGTH characters;
+  # and lines beyond OUTPUT_CAP are dropped, marking the output as cut.
+  # Returns the number of lines added.
+  def add_output!(stream:, lines:)
+    with_lock do
+      batch = lines.uniq { |line| line[:seq] }.sort_by { |line| line[:seq] }
+      received = output_lines.where(stream:, seq: batch.map { |line| line[:seq] }).pluck(:seq).to_set
+      fresh = batch.reject { |line| received.include?(line[:seq]) }
+      kept = fresh.first([ OUTPUT_CAP - output_lines_count, 0 ].max)
+      now = Time.current
+      if kept.any?
+        RequestOutputLine.insert_all!(kept.map { |line| { change_request_id: id, stream:, seq: line[:seq], text: output_text(line[:text]), created_at: now } })
+      end
+      cut = output_cut || kept.size < fresh.size
+      update_columns(output_lines_count: output_lines_count + kept.size, output_cut: cut, output_at: kept.any? ? now : output_at) if kept.any? || cut != output_cut
+      kept.size
+    end
+  end
+
   # Marks a waiting request taken by agent; on its change's first request
   # the agent is on the change from now on, with a new session for its
   # stint. Taking an explore request moves a change in Idea to Exploring,
@@ -179,4 +210,11 @@ class ChangeRequest < ApplicationRecord
   def close!(state, by:)
     update!(state:, finished_by: by, finished_at: Time.current)
   end
+
+  private
+    # A line as kept: at most OUTPUT_LINE_LENGTH characters, without the
+    # null characters a text column cannot hold.
+    def output_text(text)
+      text.delete("\u0000")[0, OUTPUT_LINE_LENGTH]
+    end
 end

@@ -3,18 +3,25 @@ require "socket"
 
 # A stand-in for Goalner's API, for tests of bin/goalner-worker (spec
 # agent-worker): the runner endpoints, taking and finishing requests,
-# opening a change, and reporting a full context, served over HTTP from a
-# thread, with the state a test arranges and reads. Requests are recorded
-# with their Authorization header.
+# opening a change, reporting a full context, and the output of requests,
+# served over HTTP from a thread, with the state a test arranges and reads.
+# Requests are recorded with their Authorization header.
 #
 # One agent, one runner secret and one project by default. The agent's
 # requests: #waiting are handed out by takes, #taken is the one it holds.
+#
+# Output batches are recorded in #output_batches, and their lines kept once
+# per stream and number, as Goalner keeps them (#output). As told, the
+# output endpoint answers #output_refusal (such as 404), closes the
+# connection without an answer (#output_unreachable), or does not answer
+# until told otherwise or stopped (#output_hang).
 class StandInGoalner
   SECRET = "glnr_runner_#{'s' * 40}".freeze
   PROJECT = { "id" => 1, "short_name" => "TEST" }.freeze
 
-  attr_reader :requests, :finished, :workspaces, :leases, :checkpoints
+  attr_reader :requests, :finished, :workspaces, :leases, :checkpoints, :output_batches
   attr_accessor :agent, :projects, :waiting, :taken, :lease_refusal, :claim_status, :down, :blocked, :session_id, :earlier_takes
+  attr_accessor :output_refusal, :output_unreachable, :output_hang
   # The agents the runner can run, when a test lists others than the one agent.
   attr_accessor :agent_list
 
@@ -25,6 +32,8 @@ class StandInGoalner
     @workspaces = {}
     @leases = []
     @checkpoints = []
+    @output_batches = []
+    @output_lines = Hash.new { |hash, key| hash[key] = [] }
     @agent = { "id" => 6, "name" => "Fish", "model" => nil, "instructions" => nil }
     @projects = [ PROJECT ]
     @waiting = []
@@ -38,6 +47,7 @@ class StandInGoalner
   def url = "http://127.0.0.1:#{@server.addr[1]}"
 
   def stop
+    @stopped = true
     @thread.kill
     @server.close
   end
@@ -58,6 +68,13 @@ class StandInGoalner
 
   def calls(method, pattern) = synchronize { @requests.select { |request| request[:method] == method && request[:path].match?(pattern) } }
 
+  # The output of the request with id as Goalner keeps it: its lines' texts,
+  # in the order received.
+  def output(id) = synchronize { @output_lines[id].map { |line| line["text"] } }
+
+  # Calls to the output endpoint, answered or not.
+  def output_calls = calls("POST", %r{\A/api/runner/requests/\d+/output\z})
+
   private
     def serve(client)
       method, target = client.gets.to_s.split(" ")
@@ -70,6 +87,8 @@ class StandInGoalner
       path, query = target.to_s.split("?", 2)
       token = headers["authorization"].to_s.delete_prefix("Bearer ")
       params = body.to_s.empty? ? {} : JSON.parse(body)
+      return unless answer_output?(method, path, query, token, params)
+
       status, answer = synchronize do
         @requests << { method:, path:, query:, token:, params: }
         down ? [ 503, { "error" => { "code" => "internal_error" } } ] : route(method, path, query, token, params)
@@ -99,6 +118,7 @@ class StandInGoalner
       in [ "POST", %r{\A/api/projects/(\d+)/requests/context_full\z} ] then (@blocked = true) && [ 200, { "blocked" => true } ]
       in [ "GET", "/api/projects" ] then [ 200, @projects ]
       in [ "GET", %r{\A/api/projects/(\d+)/changes/(\d+)\z} ] then change_detail
+      in [ "POST", %r{\A/api/runner/requests/(\d+)/output\z} ] then add_output(Integer($1), params)
       else [ 404, { "error" => { "code" => "not_found" } } ]
       end
     end
@@ -178,6 +198,30 @@ class StandInGoalner
         workspace["checkpoint"] = { "head_commit" => params["head_commit"], "uncommitted" => params["uncommitted"], "at" => "2026-11-27T14:10:00Z" }
       end
       [ 200, workspace ]
+    end
+
+    # Whether to answer a call: a call to the output endpoint that is told
+    # to fail without an answer is recorded, and is closed at once or held
+    # until the hang is over.
+    def answer_output?(method, path, query, token, params)
+      return true unless method == "POST" && path.match?(%r{\A/api/runner/requests/\d+/output\z})
+
+      unreachable, hang = synchronize { [ @output_unreachable, @output_hang ] }
+      return true unless unreachable || hang
+
+      synchronize { @requests << { method:, path:, query:, token:, params: } }
+      sleep 0.05 while synchronize { @output_hang } && !@stopped if hang
+      false
+    end
+
+    def add_output(id, params)
+      @output_batches << { "request_id" => id, "stream" => params["stream"], "lines" => params["lines"], "at" => Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+      return [ @output_refusal, { "error" => { "code" => "not_found" } } ] if @output_refusal
+
+      kept = @output_lines[id]
+      fresh = params["lines"].reject { |line| kept.any? { |each| each.values_at("stream", "seq") == [ params["stream"], line["seq"] ] } }
+      kept.concat(fresh.map { |line| line.merge("stream" => params["stream"]) })
+      [ 200, { "received" => fresh.size, "cut" => false } ]
     end
 
     def change_detail

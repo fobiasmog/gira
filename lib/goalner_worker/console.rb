@@ -5,14 +5,26 @@ module GoalnerWorker
   # request"): a line with the time for each of its own events, the run's
   # text, one short line per tool call, and the run's duration and cost at
   # its end. Secrets never reach it.
+  #
+  # While the worker works on a request (request_id), each line it prints is
+  # also handed to the sink, as printed, with the request's id: the request's
+  # output in Goalner (spec agent-worker, "Send the output to Goalner";
+  # add-change-run-log design.md, decisions 1 and 2). Lines printed while no
+  # request is current are only printed.
   class Console
-    def initialize(out = $stdout)
+    # The request the worker works on, or nil.
+    attr_accessor :request_id
+    # Takes call(request_id, line) for each line printed for a request.
+    attr_accessor :sink
+
+    def initialize(out = $stdout, sink: nil)
       @out = out
       @out.sync = true if @out.respond_to?(:sync=)
+      @sink = sink
     end
 
     def event(message)
-      @out.puts "[#{Time.now.strftime('%H:%M:%S')}] #{message}"
+      say "[#{Time.now.strftime('%H:%M:%S')}] #{message}"
     end
 
     # One line of a run's stream-json output.
@@ -24,15 +36,24 @@ module GoalnerWorker
       when "result" then result(message)
       end
     rescue JSON::ParserError
-      @out.puts "  #{line.chomp}" unless line.strip.empty?
+      say "  #{line.chomp}" unless line.strip.empty?
     end
 
     private
+      def say(text)
+        @out.puts text
+        request_id = @request_id
+        return unless @sink && request_id
+
+        lines = text.to_s.chomp.split("\n", -1)
+        (lines.empty? ? [ "" ] : lines).each { |line| @sink.call(request_id, line) }
+      end
+
       def assistant(message)
         Array(message.dig("message", "content")).each do |block|
           case block["type"]
-          when "text" then @out.puts block["text"].to_s.strip.gsub(/^/, "  ") unless block["text"].to_s.strip.empty?
-          when "tool_use" then @out.puts "  → #{block['name']}#{tool_summary(block['input'])}"
+          when "text" then say block["text"].to_s.strip.gsub(/^/, "  ") unless block["text"].to_s.strip.empty?
+          when "tool_use" then say "  → #{block['name']}#{tool_summary(block['input'])}"
           end
         end
       end

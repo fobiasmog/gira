@@ -64,6 +64,7 @@ Rails.application.routes.draw do
       put "changes/:change_id/workspace", to: "workspaces#record", as: :change_workspace
       get "workspaces", to: "workspaces#index", as: :workspaces
       patch "workspaces/:id", to: "workspaces#update", as: :workspace
+      post "requests/:id/output", to: "request_outputs#create", as: :request_output
     end
 
     resources :teammates, only: :index
@@ -112,7 +113,10 @@ Rails.application.routes.draw do
             resources :tasks, only: :index
             resource :file, only: :show
             resources :comments, only: %i[index create]
-            resources :requests, only: :create
+            # Reading output is session only, and not in the API document.
+            resources :requests, only: %i[index create] do
+              resource :output, only: :show, module: :requests
+            end
             resource :agent_release, only: :create
           end
         end

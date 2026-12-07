@@ -359,6 +359,23 @@ export const ru: Messages = {
     checkpointClean: "На коммите {commit}, {date}",
     workspacePath: "Путь",
     copyPath: "Скопировать путь",
+    tabs: { label: "Разделы изменения", thread: "Обсуждение", openspec: "OpenSpec", log: "Журнал", live: "идёт работа" },
+  },
+  changeLog: {
+    empty: "Ни один агент ещё не работал над этим изменением через bin/goalner-worker.",
+    steps: {
+      explore: "Исследование",
+      propose: "Написание предложения",
+      implement: "Реализация",
+      archive: "Архивация и синхронизация спецификаций",
+      reply: "Ответ",
+    },
+    states: { waiting: "Ожидает", taken: "В работе", done: "Готово", failed: "Не удалось", cancelled: "Отменено" },
+    started: "начато {time}",
+    finished: "завершено {time}",
+    output: "Вывод: {step}",
+    jumpToEnd: "К концу",
+    cut: "Вывод обрезан на 20 000 строк. Остальное — в терминале воркера и в его лог-файлах на раннере.",
   },
   archive: {
     title: "Архив",
