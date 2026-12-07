@@ -34,15 +34,19 @@ jobs:
         with:
           bundler-cache: true
 
+      # pnpm's version comes from packageManager in package.json.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Set up Node
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
+          cache: pnpm
 
       # System tests drive the real SPA build (with the test-only fixture pages).
       - name: Build the frontend
-        run: npm ci --ignore-scripts && npx vite build --mode test
+        run: pnpm install --frozen-lockfile && pnpm exec vite build --mode test
 
       - name: Run tests
         env:
@@ -65,29 +69,34 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
+      # pnpm's version comes from packageManager in package.json.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Set up Node
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
+          cache: pnpm
 
+      # Dependency build scripts are denied in pnpm-workspace.yaml.
       - name: Install packages without install scripts
-        run: npm ci --ignore-scripts
+        run: pnpm install --frozen-lockfile
 
       - name: Verify registry signatures
-        run: npm audit signatures
+        run: pnpm audit signatures
 
       - name: Dependency and rendering policy
         run: node script/check-frontend-policy.mjs
 
       - name: Type check
-        run: npx vue-tsc --noEmit
+        run: pnpm exec vue-tsc --noEmit
 
       - name: Unit tests
-        run: npm test
+        run: pnpm test
 
       - name: Build
-        run: npx vite build
+        run: pnpm exec vite build
 
   security:
     runs-on: ubuntu-latest
@@ -120,7 +129,7 @@ jobs:
       # The application lockfiles: gems and the frontend packages.
       - name: Known vulnerabilities in lockfiles (OSV)
         run: |
-          args=(--config osv-scanner.toml --lockfile Gemfile.lock --lockfile package-lock.json)
+          args=(--config osv-scanner.toml --lockfile Gemfile.lock --lockfile pnpm-lock.yaml)
           # osv-scanner can exit 0 when the OSV API is unreachable; treat any
           # extraction error as a failure instead of a clean result.
           set +e

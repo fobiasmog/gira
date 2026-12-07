@@ -2,7 +2,7 @@
 
 ## Development
 
-Prerequisites: Ruby (see `.ruby-version`), Node 22.18 or newer, PostgreSQL 18 and libvips.
+Prerequisites: Ruby (see `.ruby-version`), Node 22.18 or newer, pnpm (see `packageManager` in `package.json`), PostgreSQL 18 and libvips.
 
 libvips is required even for a bare start: every new user gets a generated
 default avatar. Without it, creating a user fails with the misleading
@@ -17,7 +17,7 @@ Setup:
 
 ```sh
 bundle install
-npm ci
+pnpm install
 bin/rails db:prepare
 ```
 

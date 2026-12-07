@@ -17,8 +17,8 @@ if [ -z "${GOALNER_TEST_DB_SUFFIX:-}" ]; then
 fi
 
 bundle check > /dev/null || bundle install
-if [ ! -d node_modules ] || [ package-lock.json -nt node_modules ]; then
-  npm install
+if [ ! -d node_modules ] || [ pnpm-lock.yaml -nt node_modules ]; then
+  pnpm install --frozen-lockfile
   touch node_modules
 fi
 RAILS_ENV=test bin/rails db:prepare
