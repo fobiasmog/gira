@@ -38,7 +38,7 @@ for (const name of DEV_REQUIRED) if (!(name in dev)) errors.push(`package.json: 
 for (const [name, version] of [...Object.entries(runtime), ...Object.entries(dev)]) {
   if (!EXACT_VERSION.test(version)) errors.push(`package.json: "${name}" must be pinned to an exact version, not "${version}"`)
 }
-if (!existsSync(join(root, "package-lock.json"))) errors.push("package-lock.json is missing")
+if (!existsSync(join(root, "pnpm-lock.yaml"))) errors.push("pnpm-lock.yaml is missing")
 
 // --- sources --------------------------------------------------------------
 const SOURCE = /\.(ts|vue|js|mjs|css|svg|html)$/

@@ -1,0 +1,8 @@
+# pnpm settings (pnpm reads these here, not from .npmrc).
+# Pin exact versions on `pnpm add`.
+saveExact: true
+# Dependency build scripts never run. Deny each one pnpm reports, so that
+# installs stay strict: a new dependency with a build script fails the install
+# until it is reviewed here.
+allowBuilds:
+  "@scarf/scarf": false

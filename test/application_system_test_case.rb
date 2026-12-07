@@ -28,7 +28,7 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   # Icon-only buttons are named by aria-label.
   Capybara.enable_aria_label = true
 
-  # The SPA needs a real build: run `npx vite build --mode test` first. Other
+  # The SPA needs a real build: run `pnpm exec vite build --mode test` first. Other
   # tests keep the fixture manifest from config/initializers/vite.rb.
   setup do
     @fixture_manifest_path = Rails.configuration.x.vite.manifest_path
