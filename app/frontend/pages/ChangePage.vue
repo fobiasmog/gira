@@ -5,6 +5,7 @@ import { useRoute, useRouter } from "vue-router"
 import AppField from "../components/ui/AppField.vue"
 import AppIcon, { type IconName } from "../components/ui/AppIcon.vue"
 import AppTextarea from "../components/ui/AppTextarea.vue"
+import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
 import MarkdownView from "../components/MarkdownView.vue"
 import CommentItem from "../components/task/CommentItem.vue"
 import CommentForm from "../components/task/CommentForm.vue"
@@ -216,12 +217,25 @@ async function pickAgent(event: Event) {
   }
 }
 
-// Idea, editable while the change is in Idea
+// Idea, editable while the change is in Idea or Exploring. In Exploring,
+// saving a changed idea restarts exploring, so the page asks first, naming
+// the agent whose work stops while it has taken the request
+// (restart-exploring-on-idea-edit design.md, decision 7).
 
 const ideaDraft = ref("")
 const ideaErrors = ref<string[]>([])
 const savingIdea = ref(false)
-const ideaEditable = computed(() => isOpen.value && change.value?.phase === "idea")
+const confirmingRestart = ref(false)
+const ideaEditable = computed(() => isOpen.value && (change.value?.phase === "idea" || change.value?.phase === "exploring"))
+// The idea as the server stores it: no text is no idea.
+const draftIdea = () => (ideaDraft.value.trim() ? ideaDraft.value : null)
+
+const restartMessage = computed(() => {
+  const request = change.value?.request
+  return request?.state === "taken" && request.taken_by
+    ? t("changePage.restartWorking", { name: request.taken_by.name })
+    : t("changePage.restartMessage")
+})
 
 function editIdea() {
   ideaDraft.value = change.value?.idea ?? ""
@@ -229,11 +243,19 @@ function editIdea() {
   editingIdea.value = true
 }
 
-async function saveIdea() {
+function saveIdea() {
+  if (change.value?.phase === "exploring" && draftIdea() !== change.value.idea) {
+    confirmingRestart.value = true
+    return
+  }
+  return storeIdea()
+}
+
+async function storeIdea() {
   savingIdea.value = true
   ideaErrors.value = []
   try {
-    await update({ idea: ideaDraft.value.trim() ? ideaDraft.value : null })
+    await update({ idea: draftIdea() })
     editingIdea.value = false
   } catch (error) {
     if (error instanceof ApiError && error.status === 422) ideaErrors.value = Object.values(error.fields).flat()
@@ -247,7 +269,9 @@ async function saveIdea() {
 
 const entries = computed(() => threadEntries(comments.value, change.value?.history ?? []))
 
-const EVENT_ICONS: Record<ChangeEvent["kind"], IconName> = { phase: "flag", import: "description", request: "robot", release: "logout", block: "close" }
+const EVENT_ICONS: Record<ChangeEvent["kind"], IconName> = {
+  phase: "flag", import: "description", request: "robot", release: "logout", block: "close", restart: "undo",
+}
 
 const eventKey = (at: number, event: ChangeEvent) => `event-${at}-${event.kind}-${event.phase}-${event.step}-${event.state}`
 
@@ -568,6 +592,13 @@ async function archive() {
     </div>
 
     <ArchiveChangeDialog v-model:open="archiving" :change="change" :unfinished="unfinished(progress)" :on-confirm="archive" />
+    <ConfirmDialog
+      v-model:open="confirmingRestart"
+      :title="t('changePage.restartTitle')"
+      :message="restartMessage"
+      :confirm-label="t('changePage.restartConfirm')"
+      :on-confirm="storeIdea"
+    />
   </article>
 </template>
 

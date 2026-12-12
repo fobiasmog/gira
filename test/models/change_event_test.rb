@@ -40,6 +40,16 @@ class ChangeEventTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::StatementInvalid) { event(kind: "release").save!(validate: false) }
   end
 
+  test "a restart names no phase, paths or agent" do
+    fish = create_agent(projects(:goal)).user
+
+    assert event(kind: "restart").tap(&:save!).persisted?
+    [ { kind: "restart", phase: "exploring" }, { kind: "restart", paths: [ "tasks.md" ] }, { kind: "restart", agent: fish } ].each do |attributes|
+      assert_not event(**attributes).valid?, attributes.inspect
+      assert_raises(ActiveRecord::StatementInvalid, attributes.inspect) { event(**attributes).save!(validate: false) }
+    end
+  end
+
   test "an event needs an actor" do
     assert_not @change.events.new(kind: "phase", phase: "exploring").valid?
   end

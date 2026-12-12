@@ -137,6 +137,23 @@ class Api::Runners::LeasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ implement.id, "implement", "taken" ], body["request"].values_at("id", "kind", "state")
   end
 
+  test "restart mark in a lease: the restarted explore request Fish took is named marked, and one asked for as usual is not" do
+    change = @goal.project_changes.create!(name: "export-csv")
+    ChangeRequest.ask!(change:, kind: "explore", by: @bob)
+    ChangeRequest.take!(project: @goal, agent: @fish.user)
+    lease_request
+    assert_equal [ "explore", false ], response.parsed_body.dig("change", "request").values_at("kind", "restart")
+
+    change.restart_exploring!(idea: "Edited", by: @bob)
+    restarted = ChangeRequest.take!(project: @goal, agent: @fish.user, runner: @laptop)
+    lease_request
+
+    assert_response :created
+    body = response.parsed_body["change"]
+    assert_equal [ restarted.id, "explore", "taken", true ], body["request"].values_at("id", "kind", "state", "restart")
+    assert_equal change.reload.agent_session_id, body["session_id"]
+  end
+
   test "agent its owner cannot see, unknown or deleted: 404, and no lease is created" do
     owl = create_agent(projects(:side), name: "Owl", created_by: users(:two))
     gone = create_agent(@goal, name: "Gone").tap(&:delete!)

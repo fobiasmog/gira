@@ -3,12 +3,16 @@ require "support/goalner_worker_harness"
 
 # Running requests (spec agent-worker, "Run a request", "One request per
 # run", "Heartbeat and stopping a run", "After a run" and "Full context
-# during a run"; add-runners-and-workspaces design.md, decision 5).
+# during a run"; add-runners-and-workspaces design.md, decision 5;
+# restart-exploring-on-idea-edit design.md, decision 5).
 class GoalnerWorkerRunTest < ActiveSupport::TestCase
   include GoalnerWorkerHarness
 
   INSTRUCTIONS = File.read(Rails.root.join("lib/goalner_worker/instructions.md"))
   SESSION = "11111111-2222-4333-8444-555555555555".freeze
+  RESTARTED = "99999999-8888-4777-a666-555555555555".freeze
+  RESTARTED_NOTE = /A person edited the change's idea, and exploring started over in this new conversation/
+  CONTEXT_LOST_NOTE = /Your earlier conversation on this change was lost/
 
   setup do
     configure
@@ -101,6 +105,51 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
     assert prompt_of(fake_calls.sole).start_with?(INSTRUCTIONS)
   end
 
+  test "restarted exploring: after a run in the previous session, a new session with --session-id, the instructions, the request and the restarted note, and no context lost note" do
+    modes("finish", "finish")
+    give_request(12)
+    pid = start_worker(agent_id.to_s)
+    wait_until("the first request to be finished") { @api.finished.size == 1 }
+    @api.synchronize do
+      @api.session_id = RESTARTED
+      # The stint had earlier takes: without the restart mark, the missing transcript would read as a lost context.
+      @api.earlier_takes = 1
+      @api.waiting << StandInGoalner.request(13, restart: true)
+    end
+    wait_until("the restarted request to be finished") { @api.finished.size == 2 }
+    assert_equal 0, stop_worker(pid)
+
+    first, restarted = fake_calls
+    assert_equal [ SESSION, nil ], [ option(first, "--session-id"), option(first, "--resume") ]
+    assert_equal [ RESTARTED, nil ], [ option(restarted, "--session-id"), option(restarted, "--resume") ]
+    prompt = prompt_of(restarted)
+    assert prompt.start_with?(INSTRUCTIONS)
+    assert_equal [ 13, true ], JSON.parse(prompt[/```json\n(.*?)\n```/m, 1]).values_at("id", "restart")
+    assert_match(/## Notes\n\n- #{RESTARTED_NOTE.source}.*files of the abandoned attempt/im, prompt)
+    assert_no_match CONTEXT_LOST_NOTE, prompt
+    assert_no_match RESTARTED_NOTE, prompt_of(first)
+  end
+
+  test "restarted request continued: stopped during its first run, the next worker resumes its session with the interrupted note and without the restarted note" do
+    modes("hang", "finish")
+    @api.session_id = RESTARTED
+    @api.synchronize { @api.waiting << StandInGoalner.request(12, restart: true) }
+    first = start_worker(agent_id.to_s)
+    wait_until("the run") { fake_calls.any? }
+    assert_match RESTARTED_NOTE, prompt_of(fake_calls.first)
+    assert_equal 0, stop_worker(first, "INT")
+
+    second = start_worker(agent_id.to_s)
+    wait_until("the request to be finished") { @api.finished.any? }
+    assert_equal 0, stop_worker(second)
+
+    resumed = fake_calls.last
+    assert_equal [ RESTARTED, nil ], [ option(resumed, "--resume"), option(resumed, "--session-id") ]
+    assert_match(/Your previous run of this request was interrupted/, prompt_of(resumed))
+    assert_no_match RESTARTED_NOTE, prompt_of(resumed)
+    assert_no_match CONTEXT_LOST_NOTE, prompt_of(resumed)
+  end
+
   test "the log and the terminal: full output under log/agents, and a short form with the run's text, its tool calls, its duration and cost" do
     pid = run_one("finish")
     finish_and_stop(pid)
@@ -166,6 +215,32 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
     assert_not alive?(fake_calls.first["pid"])
     assert_equal [ 20 ], @api.finished.map { |finished| finished["id"] }
     assert_match(/"id": 20/, prompt_of(fake_calls.last))
+  end
+
+  test "restart during a run: the worker stops the run and starts the restarted explore request in the new session, each run's lines in its request's output" do
+    pid = run_one("hang", "finish")
+    wait_until("the run") { fake_calls.any? }
+    wait_until("the first run's lines") { @api.output(12).include?("  → Bash: git status") }
+
+    @api.synchronize do
+      @api.session_id = RESTARTED
+      @api.taken = StandInGoalner.request(20, restart: true)
+    end
+    wait_until("the restarted request to be finished") { @api.finished.any? }
+    wait_until("the restarted run's end in the output") { @api.output(20).any? { |line| line.include?("The run ended") } }
+    assert_equal 0, stop_worker(pid)
+
+    stopped, restarted = fake_calls
+    assert_not alive?(stopped["pid"])
+    assert_equal [ RESTARTED, nil ], [ option(restarted, "--session-id"), option(restarted, "--resume") ]
+    assert_match RESTARTED_NOTE, prompt_of(restarted)
+    assert_equal [ 20 ], @api.finished.map { |finished| finished["id"] }
+
+    cancelled, fresh = @api.output(12), @api.output(20)
+    assert cancelled.any? { |line| line.end_with?("Goalner hands Fish request 20 instead. Stopping the run") }
+    assert_empty cancelled.grep(/request 20 of export-csv/)
+    assert_match(/Starting session #{RESTARTED} for the explore request 20 of export-csv/, fresh.first)
+    assert_empty fresh.grep(/Stopping the run|Working on request 12/)
   end
 
   test "lease lapsed during a run: the worker leases Fish again, stops the run, and resumes the session with the new run token and the interrupted note" do

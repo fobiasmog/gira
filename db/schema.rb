@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_090000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -117,7 +117,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_100000) do
     t.bigint "agent_id"
     t.index ["actor_id"], name: "index_change_events_on_actor_id"
     t.index ["change_id"], name: "index_change_events_on_change_id"
-    t.check_constraint "kind::text = 'phase'::text AND (phase::text = ANY (ARRAY['idea'::character varying, 'exploring'::character varying, 'proposed'::character varying, 'implementing'::character varying]::text[])) AND paths IS NULL AND agent_id IS NULL OR kind::text = 'import'::text AND phase IS NULL AND paths IS NOT NULL AND agent_id IS NULL OR kind::text = 'release'::text AND phase IS NULL AND paths IS NULL AND agent_id IS NOT NULL OR kind::text = 'block'::text AND phase IS NULL AND paths IS NULL AND agent_id IS NULL", name: "change_events_kind"
+    t.check_constraint "kind::text = 'phase'::text AND (phase::text = ANY (ARRAY['idea'::character varying, 'exploring'::character varying, 'proposed'::character varying, 'implementing'::character varying]::text[])) AND paths IS NULL AND agent_id IS NULL OR kind::text = 'import'::text AND phase IS NULL AND paths IS NOT NULL AND agent_id IS NULL OR kind::text = 'release'::text AND phase IS NULL AND paths IS NULL AND agent_id IS NOT NULL OR (kind::text = ANY (ARRAY['block'::character varying, 'restart'::character varying]::text[])) AND phase IS NULL AND paths IS NULL AND agent_id IS NULL", name: "change_events_kind"
   end
 
   create_table "change_files", force: :cascade do |t|
@@ -143,6 +143,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_100000) do
     t.integer "output_lines_count", default: 0, null: false
     t.boolean "output_cut", default: false, null: false
     t.datetime "output_at"
+    t.boolean "restart", default: false, null: false
     t.index ["change_id"], name: "index_change_requests_on_change_id"
     t.index ["change_id"], name: "index_change_requests_open", unique: true, where: "((state)::text = ANY ((ARRAY['waiting'::character varying, 'taken'::character varying])::text[]))"
     t.index ["created_at", "id"], name: "index_change_requests_waiting", where: "((state)::text = 'waiting'::text)"

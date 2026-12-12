@@ -302,17 +302,124 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert_nil @project.project_changes.find_by!(name: "export-csv").idea
   end
 
-  test "fixed once exploring starts: 422 on the idea, the idea unchanged" do
-    @project.project_changes.create!(name: "export-csv", idea: "First")
+  test "fixed once exploring starts: the agent's edit is 422 on the idea, the idea unchanged, and exploring not restarted" do
+    change = @project.project_changes.create!(name: "export-csv", idea: "First")
     fish = create_agent(@project)
-    update_change("export-csv", phase: "exploring", headers: bearer(issue_agent_token(fish, issuer: users(:one))))
-    assert_response :success
+    fish_token = bearer(issue_agent_token(fish, issuer: users(:one)))
+    ChangeRequest.ask!(change:, kind: "explore", by: users(:one))
+    request = ChangeRequest.take!(project: @project, agent: fish.user)
+    assert_equal "exploring", change.reload.phase
+
+    assert_no_difference [ -> { ChangeEvent.count }, -> { ChangeRequest.count } ] do
+      update_change("export-csv", idea: "Second", headers: fish_token)
+    end
+
+    assert_response :unprocessable_content
+    assert_equal [ "Idea is fixed once exploring starts; write in the thread instead" ], response.parsed_body.dig("error", "fields", "idea")
+    assert_equal [ "First", "taken" ], [ change.reload.idea, request.reload.state ]
+  end
+
+  # export-csv in Exploring with the idea "First", its explore request taken
+  # by Fish.
+  def explored_by_fish
+    change = @project.project_changes.create!(name: "export-csv", idea: "First")
+    fish = create_agent(@project).user
+    ChangeRequest.ask!(change:, kind: "explore", by: users(:one))
+    [ change, ChangeRequest.take!(project: @project, agent: fish), fish ]
+  end
+
+  def entries = response.parsed_body["history"].map { |entry| entry.values_at("kind", "step", "state", "phase") + [ entry.dig("actor", "name") ] }
+
+  test "edit while exploring: the new idea, the explore request cancelled by the member, and a waiting explore request" do
+    change, request, fish = explored_by_fish
+    session = change.agent_session_id
 
     update_change("export-csv", idea: "Second")
 
+    assert_response :success
+    assert_equal [ "Second", "exploring" ], response.parsed_body.values_at("idea", "phase")
+    open = response.parsed_body["request"]
+    assert_equal [ "explore", "waiting", "User One", true ], [ open["kind"], open["state"], open.dig("requested_by", "name"), open["restart"] ]
+    assert_equal [ "Fish", true ], response.parsed_body["agent"].then { |agent| [ agent.dig("user", "name"), agent["on"] ] }
+    assert_equal [ "cancelled", users(:one) ], [ request.reload.state, request.finished_by ]
+    assert_equal [ fish, "Second" ], [ change.reload.agent, change.idea ]
+    assert_not_equal session, change.agent_session_id
+
+    get api_project_change_path(@project, "export-csv")
+    assert_equal "Second", response.parsed_body["idea"]
+  end
+
+  test "restart in the history: the member's restart, the explore request cancelled by the member, and the member asking for exploring" do
+    explored_by_fish
+
+    update_change("export-csv", idea: "Second")
+
+    assert_equal [ [ "request", "explore", "asked", nil, "User One" ], [ "request", "explore", "taken", nil, "Fish" ],
+      [ "phase", nil, nil, "exploring", "Fish" ], [ "restart", nil, nil, nil, "User One" ],
+      [ "request", "explore", "cancelled", nil, "User One" ], [ "request", "explore", "asked", nil, "User One" ] ], entries
+  end
+
+  test "edit while exploring, cleared, or with the phase it is in and the agent it has: each restarts" do
+    change, _, fish = explored_by_fish
+
+    update_change("export-csv", idea: nil)
+    assert_response :success
+    assert_nil change.reload.idea
+
+    update_change("export-csv", idea: "Third", phase: "exploring", agent: fish.id)
+    assert_response :success
+    assert_equal "Third", change.reload.idea
+    assert_equal 2, change.events.where(kind: "restart").count
+  end
+
+  test "same idea: unchanged, the explore request stays taken by Fish, and nothing is added to the history" do
+    change, request, fish = explored_by_fish
+
+    assert_no_difference [ -> { ChangeEvent.count }, -> { ChangeRequest.count } ] do
+      update_change("export-csv", idea: "First")
+    end
+
+    assert_response :success
+    assert_equal [ "taken", fish ], [ request.reload.state, request.taken_by ]
+    assert_equal "First", change.reload.idea
+  end
+
+  test "idea and phase together, or idea and another agent: 422 on the idea, and the idea, phase, agent and request unchanged" do
+    change, request, fish = explored_by_fish
+    heron = create_agent(@project, name: "Heron").user
+
+    [ { phase: "proposed" }, { phase: "idea" }, { phase: "done" }, { agent: heron.id }, { agent: nil } ].each do |other|
+      assert_no_difference [ -> { ChangeEvent.count }, -> { ChangeRequest.count } ] do
+        update_change("export-csv", idea: "Second", **other)
+      end
+      assert_response :unprocessable_content
+      assert response.parsed_body.dig("error", "fields", "idea").present?, other.inspect
+    end
+    assert_equal [ "First", "exploring", fish, "taken" ], [ change.reload.idea, change.phase, change.agent, request.reload.state ]
+  end
+
+  test "fixed once proposed: 422 on the idea, and the idea unchanged" do
+    change = @project.project_changes.create!(name: "export-csv", idea: "First")
+    change.update_column(:phase, "proposed")
+
+    assert_no_difference -> { ChangeRequest.count } do
+      update_change("export-csv", idea: "Second")
+    end
+
     assert_response :unprocessable_content
     assert response.parsed_body.dig("error", "fields", "idea").present?
-    assert_equal "First", @project.project_changes.find_by!(name: "export-csv").idea
+    assert_equal "First", change.reload.idea
+  end
+
+  test "edit while exploring with no agent: restarted, and the explore request in the shared pool" do
+    change = @project.project_changes.create!(name: "export-csv", idea: "First")
+    change.update_column(:phase, "exploring")
+
+    update_change("export-csv", idea: "Second")
+
+    assert_response :success
+    assert_equal [ "explore", "waiting", true ], response.parsed_body["request"].values_at("kind", "state", "restart")
+    assert_nil response.parsed_body["agent"]
   end
 
   test "agent moves the phase: the change is in Exploring, with the agent in its history" do

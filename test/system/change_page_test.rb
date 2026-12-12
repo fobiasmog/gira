@@ -174,13 +174,106 @@ class ChangePageTest < ApplicationSystemTestCase
     assert_equal "People want **CSV** for reports.", @project.project_changes.find_by!(name: "export-csv").idea
   end
 
-  test "idea fixed: in Exploring the idea is shown without an edit action" do
+  test "idea fixed: in Proposed the idea is shown without an edit action" do
     change = @project.project_changes.create!(name: "export-csv", idea: "CSV for weekly reports")
-    change.move_to!("exploring", by: @fish)
+    change.move_to!("proposed", by: @fish)
     visit_change("export-csv")
 
     assert_text "CSV for weekly reports"
     assert_no_button "Edit idea"
+  end
+
+  # Restart exploring by editing the idea (restart-exploring-on-idea-edit
+  # design.md, decision 7)
+
+  def idea_section = find("section[aria-labelledby='change-idea']")
+
+  # export-csv in Exploring with the idea "CSV for weekly reports", its
+  # explore request taken by Fish.
+  def explored_by_fish
+    change = @project.project_changes.create!(name: "export-csv", idea: "CSV for weekly reports")
+    ask(change, "explore")
+    ChangeRequest.take!(project: @project, agent: @fish)
+    check_in(@fish)
+    change.reload
+  end
+
+  test "edit the idea while exploring: confirmed, the new idea, a restart line in the thread, and the explore request waiting for Fish" do
+    change = explored_by_fish
+    visit_change("export-csv")
+    within(request_area) { assert_selector "[role=status]", text: "Fish has been working on it since" }
+
+    click_button "Edit idea"
+    find_field("Idea").set("CSV **and** JSON for weekly reports")
+    click_button "Save"
+    within("dialog[open]") { click_button "Save and restart" }
+
+    within(idea_section) { assert_selector "strong", text: "and" }
+    within(thread) { assert_text "User One edited the idea and restarted exploring" }
+    within(request_area) { assert_selector "[role=status]", text: "Queued for Fish" }
+    assert_equal "CSV **and** JSON for weekly reports", change.reload.idea
+    assert_equal [ "explore", "waiting", true ], change.open_request.then { |request| [ request.kind, request.state, request.restart ] }
+  end
+
+  test "confirmation names the agent: Fish's work stops and exploring starts over" do
+    explored_by_fish
+    visit_change("export-csv")
+
+    click_button "Edit idea"
+    find_field("Idea").set("CSV and JSON")
+    click_button "Save"
+
+    within("dialog[open]") do
+      assert_text "Restart exploring?"
+      assert_text "The work of Fish stops, and exploring starts over with the new idea."
+    end
+  end
+
+  test "restart not confirmed: the edited text stays in the field, and the idea, request and thread are unchanged" do
+    change = explored_by_fish
+    request = change.open_request
+    visit_change("export-csv")
+
+    click_button "Edit idea"
+    find_field("Idea").set("CSV and JSON")
+    click_button "Save"
+    within("dialog[open]") { click_button "Cancel" }
+
+    assert_no_selector "dialog[open]"
+    assert_equal "CSV and JSON", find_field("Idea").value
+    within(thread) { assert_no_text "restarted exploring" }
+    assert_equal [ "CSV for weekly reports", "taken" ], [ change.reload.idea, request.reload.state ]
+    assert_equal 0, change.events.where(kind: "restart").count
+  end
+
+  test "an unchanged idea while exploring is saved without asking, and nothing restarts" do
+    change = explored_by_fish
+    visit_change("export-csv")
+
+    click_button "Edit idea"
+    click_button "Save"
+
+    assert_no_field "Idea"
+    assert_no_selector "dialog[open]"
+    assert_equal "taken", change.open_request.reload.state
+  end
+
+  test "no agent working: the confirmation says only that exploring starts over" do
+    change = @project.project_changes.create!(name: "export-csv", idea: "CSV for weekly reports")
+    change.move_to!("exploring", by: @user)
+    visit_change("export-csv")
+
+    click_button "Edit idea"
+    find_field("Idea").set("")
+    click_button "Save"
+
+    within("dialog[open]") do
+      assert_text "Exploring starts over with the new idea."
+      assert_no_text "Fish"
+      click_button "Save and restart"
+    end
+    within(idea_section) { assert_text "No idea was written for this change." }
+    within(thread) { assert_text "User One edited the idea and restarted exploring" }
   end
 
   # Thread
