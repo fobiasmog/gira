@@ -36,12 +36,18 @@ watch(() => toasts.value.length, (count, previous) => {
 </template>
 
 <style scoped>
+/* The region is as tall as its toasts: `block-size: auto` replaces the
+   browser's `height: fit-content` for popovers, which Safari sized to the
+   window. Should a browser still make it taller, the toasts keep their own
+   height at the bottom edge instead of stretching. */
 .toasts {
   position: fixed;
   inset: auto var(--space-4) var(--space-4) auto;
   display: grid;
+  align-content: end;
   gap: var(--space-2);
   inline-size: min(400px, 100vw - 2 * var(--space-4));
+  block-size: auto;
   overflow: visible;
   background: none;
   pointer-events: none;

@@ -66,4 +66,80 @@ class UiComponentsTest < ApplicationSystemTestCase
     within(region) { click_button "Close" }
     assert_no_text "Changes saved"
   end
+
+  # Spec web-client, "Toast notifications". The toasts close after five
+  # seconds, so each test measures soon after showing them.
+
+  # The toast region's distance from the window's edges: var(--space-4).
+  TOAST_SPACING = 16
+
+  test "a toast sits in the bottom-right corner, only as tall as its message" do
+    click_button "Show toast"
+    assert_selector "[role=status] p", text: "Changes saved"
+
+    layout = toast_layout
+    toast = layout["toasts"].sole
+    assert_in_delta layout["window"]["width"] - TOAST_SPACING, toast["right"], 1
+    assert_in_delta layout["window"]["height"] - TOAST_SPACING, toast["bottom"], 1
+    assert_in_delta toast["top"], layout["region"]["top"], 1, "the region is only as tall as its toast"
+    assert_operator toast["height"], :<, 100, "the toast is only as tall as its message"
+  end
+
+  test "a toast keeps its height when the region is taller than the window" do
+    click_button "Show toast"
+    assert_selector "[role=status] p", text: "Changes saved"
+    before = toast_layout["toasts"].sole
+
+    # Safari gave the region the window's height; this forces it in Chrome.
+    execute_script("document.querySelector('[role=status]').style.minBlockSize = '100vh'")
+
+    layout = toast_layout
+    assert_operator layout["region"]["height"], :>=, layout["window"]["height"], "the region is taller than the window"
+    toast = layout["toasts"].sole
+    assert_in_delta before["height"], toast["height"], 1, "the toast is not stretched"
+    assert_in_delta before["bottom"], toast["bottom"], 1, "the toast stays at the bottom edge"
+
+    x = (toast["left"] + toast["right"]) / 2
+    y = toast["top"] - 40
+    assert_operator y, :>, layout["region"]["top"], "the point is inside the region, above the toast"
+    assert evaluate_script("document.elementFromPoint(#{x}, #{y})?.closest('[role=status]') === null"),
+      "the page above the toast takes the click, not the region"
+  end
+
+  test "several toasts stack upward from the corner, the newest at the bottom" do
+    click_button "Show toast"
+    assert_selector "[role=status] p", text: "Changes saved"
+    single = toast_layout["toasts"].sole["height"]
+
+    click_button "Show error"
+    assert_selector "[role=status] p", count: 2
+
+    layout = toast_layout
+    assert_equal [ "Changes saved", "Could not save" ], layout["toasts"].map { |toast| toast["text"] }
+    saved, error = layout["toasts"]
+    assert_operator saved["bottom"], :<=, error["top"], "the newest toast is below the earlier one"
+    assert_in_delta layout["window"]["height"] - TOAST_SPACING, error["bottom"], 1
+    assert_in_delta single, saved["height"], 1
+    assert_in_delta single, error["height"], 1
+  end
+
+  private
+    # The boxes of the toast region and of its toasts, in CSS pixels, and the
+    # size of the window they are fixed to (without scroll bars).
+    def toast_layout
+      evaluate_script(<<~JS)
+        (() => {
+          const box = (element) => {
+            const { top, right, bottom, left, height } = element.getBoundingClientRect()
+            return { top, right, bottom, left, height }
+          }
+          const region = document.querySelector("[role=status]")
+          return {
+            window: { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight },
+            region: box(region),
+            toasts: [...region.children].map((toast) => ({ ...box(toast), text: toast.firstElementChild.textContent.trim() }))
+          }
+        })()
+      JS
+    end
 end
