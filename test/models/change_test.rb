@@ -263,6 +263,135 @@ class ChangeTest < ActiveSupport::TestCase
     assert @project.project_changes.new(name: "export-csv", idea: "a" * 100_000).valid?
   end
 
+  # Restart exploring (spec change-requests, "Restart exploring" and "Agent
+  # kept across a restart"; restart-exploring-on-idea-edit design.md,
+  # decisions 2 and 3)
+
+  UUID_V4 = /\A\h{8}-\h{4}-4\h{3}-[89ab]\h{3}-\h{12}\z/
+
+  # export-csv in Exploring with the idea "First", Fish on it since an hour
+  # ago, and an open request of kind in state, or none when kind is nil.
+  def exploring_with_fish(kind: "explore", state: "taken")
+    fish = create_agent(@project).user
+    change = @project.project_changes.create!(name: "export-csv", idea: "First")
+    travel_to(1.hour.ago) do
+      change.move_to!("exploring", by: fish)
+      change.update!(agent: fish, agent_taken_at: Time.current, agent_session_id: SecureRandom.uuid)
+    end
+    taken = { taken_by: fish, taken_at: Time.current } if state == "taken"
+    change.requests.create!(kind:, state:, requested_by: users(:one), **taken.to_h) if kind
+    [ change, fish ]
+  end
+
+  def assert_restarted(change, by: users(:one), cancelled: nil)
+    change.reload
+    explore = change.open_request
+    assert_equal [ "exploring", "Second" ], [ change.phase, change.idea ]
+    assert_equal [ "explore", "waiting", by, true ], [ explore.kind, explore.state, explore.requested_by, explore.restart ]
+    assert_equal [ "cancelled", by ], [ cancelled.reload.state, cancelled.finished_by ] if cancelled
+    assert_equal [ "restart", by ], [ change.events.last.kind, change.events.last.actor ]
+  end
+
+  [ %w[explore taken], %w[explore waiting], %w[propose taken], %w[propose waiting], %w[reply taken], %w[reply waiting] ].each do |kind, state|
+    test "restart with a #{state} #{kind} request: it is cancelled by the member, and a waiting explore request is asked for" do
+      change, = exploring_with_fish(kind:, state:)
+      open = change.open_request
+
+      change.restart_exploring!(idea: "Second", by: users(:one))
+
+      assert_restarted(change, cancelled: open)
+      assert_equal 2, change.requests.count
+    end
+  end
+
+  test "restart after the agent's questions: no open request, and a waiting explore request is asked for" do
+    change, = exploring_with_fish(kind: nil)
+
+    change.restart_exploring!(idea: "Second", by: users(:one))
+
+    assert_restarted(change)
+  end
+
+  test "same agent, new stint: Fish stays on the change, with a new session, on it since the restart" do
+    change, fish = exploring_with_fish
+    session = change.agent_session_id
+
+    freeze_time do
+      change.restart_exploring!(idea: "Second", by: users(:one))
+
+      assert_equal [ fish, true, Time.current ], [ change.reload.agent, change.agent_on?, change.agent_taken_at ]
+    end
+    assert_match UUID_V4, change.agent_session_id
+    assert_not_equal session, change.agent_session_id
+  end
+
+  test "restart of a blocked change: the block ends" do
+    change, fish = exploring_with_fish
+    Change.block_for_full_context!(project: @project, agent: fish)
+    assert change.reload.blocked?
+
+    change.restart_exploring!(idea: "Second", by: users(:one))
+
+    assert_not change.reload.blocked?
+    assert_equal fish, change.agent
+  end
+
+  test "restart with no agent on the change: no agent, no session, and a picked agent stays picked" do
+    change = @project.project_changes.create!(name: "export-csv", idea: "First")
+    change.move_to!("exploring", by: users(:one))
+
+    change.restart_exploring!(idea: "Second", by: users(:one))
+    assert_restarted(change)
+    assert_equal [ nil, nil, nil ], change.values_at(:agent_id, :agent_taken_at, :agent_session_id)
+
+    heron = create_agent(@project, name: "Heron").user
+    change.open_request.close!("cancelled", by: users(:one))
+    change.update!(agent: heron)
+    change.restart_exploring!(idea: "Third", by: users(:one))
+    assert_equal [ heron.id, nil, nil ], change.reload.values_at(:agent_id, :agent_taken_at, :agent_session_id)
+  end
+
+  test "restart: the idea can be cleared, as in Idea" do
+    change, = exploring_with_fish
+
+    change.restart_exploring!(idea: "", by: users(:one))
+
+    assert_nil change.reload.idea
+    assert change.open_request.restart
+  end
+
+  test "restart with the same idea: nothing changes" do
+    change, = exploring_with_fish
+    open = change.open_request
+    session = change.agent_session_id
+
+    assert_no_difference [ -> { ChangeEvent.count }, -> { ChangeRequest.count } ] do
+      change.restart_exploring!(idea: "First", by: users(:one))
+    end
+    assert_equal [ open, "taken", session ], [ change.reload.open_request, open.reload.state, change.agent_session_id ]
+  end
+
+  test "restart outside Exploring, of an archived change, or with an idea too long: refused on the idea or the change, and nothing changes" do
+    change, = exploring_with_fish
+    open = change.open_request
+
+    [ -> { change.update_column(:phase, "proposed") }, -> { change.update_column(:phase, "idea") } ].each do |set_up|
+      set_up.call
+      error = assert_raises(ActiveRecord::RecordInvalid) { change.restart_exploring!(idea: "Second", by: users(:one)) }
+      assert error.record.errors.of_kind?(:idea, :fixed)
+    end
+    change.update_column(:phase, "exploring")
+    error = assert_raises(ActiveRecord::RecordInvalid) { change.restart_exploring!(idea: "a" * 100_001, by: users(:one)) }
+    assert error.record.errors.of_kind?(:idea, :too_long)
+    change.update_column(:archived_at, Time.current)
+    error = assert_raises(ActiveRecord::RecordInvalid) { change.restart_exploring!(idea: "Second", by: users(:one)) }
+    assert error.record.errors.of_kind?(:base, :archived)
+
+    assert_equal [ "First", "taken" ], [ change.reload.idea, open.reload.state ]
+    assert_equal [ "phase" ], change.events.map(&:kind)
+    assert_equal [ open ], change.requests.to_a
+  end
+
   # Phase of a change
 
   test "a new change is in Idea" do

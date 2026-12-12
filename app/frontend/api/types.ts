@@ -176,6 +176,8 @@ export interface ChangeRequest {
   id: Id
   kind: RequestKind
   state: RequestState
+  // The explore request a person's edit of the idea in Exploring asked for.
+  restart: boolean
   change: ChangeReference & { phase: ChangePhase }
   requested_by: UserCard
   taken_by: UserCard | null
@@ -219,9 +221,10 @@ export interface ChangeAgent {
 
 // One line of a change's history: a phase move, an import with the files it
 // brought, tasks.md included, a step of a request, the release of the
-// change's agent, or a block because the agent's context is full.
+// change's agent, a block because the agent's context is full, or a
+// person's restart of exploring by editing the idea.
 export interface ChangeEvent {
-  kind: "phase" | "import" | "request" | "release" | "block"
+  kind: "phase" | "import" | "request" | "release" | "block" | "restart"
   actor: UserCard
   phase: ChosenPhase | null
   paths: string[] | null

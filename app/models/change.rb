@@ -11,7 +11,8 @@
 # phase moves and imports (ChangeEvent), and a thread of comments
 # (add-change-conversation design.md, decisions 1, 2, 4, 7 and 8). Done is
 # never stored: it is reported while every card of a change in Implementing
-# is in the done column (#phase_reported).
+# is in the done column (#phase_reported). In Exploring, a person may still
+# edit the idea, which restarts exploring (#restart_exploring!).
 #
 # A change has requests for its steps (ChangeRequest), at most one of them
 # open, and at most one agent, picked or on the change; an agent is on at
@@ -202,6 +203,37 @@ class Change < ApplicationRecord
     end
   end
 
+  # Under the project's lock, restarts exploring as by, a person, with idea
+  # (spec change-requests, "Restart exploring" and "Agent kept across a
+  # restart"; restart-exploring-on-idea-edit design.md, decisions 2 and 3).
+  # In one step, it records the restart, cancels the open request of any
+  # kind and state, begins a new stint with a new session for the agent on
+  # the change, which ends its block, saves the idea and asks for exploring
+  # again, marked as a restart. The change stays in Exploring, and the
+  # agent stays on it. The idea the change already has changes nothing; a
+  # change that is not open and in Exploring, or an invalid idea, is a
+  # validation error and changes nothing.
+  def restart_exploring!(idea:, by:)
+    project.with_lock do
+      reload
+      self.idea = idea
+      next unless will_save_change_to_idea?
+
+      # The event first, so that the history reads it before the cancelled
+      # request and the new one.
+      events.create!(kind: "restart", actor: by)
+      open_request&.close!("cancelled", by:)
+      assign_attributes(agent_session_id: SecureRandom.uuid, agent_taken_at: Time.current, agent_blocked_at: nil) if agent_on?
+      begin
+        @restarting = true
+        save!
+      ensure
+        @restarting = false
+      end
+      requests.create!(kind: "explore", requested_by: by, restart: true)
+    end
+  end
+
   # Under the project's lock, blocks the open change of project that agent
   # is on, because its context is full (spec change-requests, "Full
   # context"; decision 13), and records the block once. Returns whether the
@@ -246,9 +278,13 @@ class Change < ApplicationRecord
 
   private
     # Later corrections go into the thread, where an agent sees them as new
-    # input (add-change-conversation design.md, decision 1).
+    # input (add-change-conversation design.md, decision 1). In Exploring,
+    # only #restart_exploring! saves an edit, so that no other path changes
+    # the idea without restarting (restart-exploring-on-idea-edit design.md,
+    # decision 6).
     def idea_fixed_once_exploring
-      errors.add(:idea, :fixed) unless phase_in_database == "idea"
+      editable = @restarting ? phase_in_database == "exploring" : phase_in_database == "idea"
+      errors.add(:idea, :fixed) unless editable
     end
 
     # Archiving itself is the last update of a change.

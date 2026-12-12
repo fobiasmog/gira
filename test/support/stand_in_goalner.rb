@@ -54,9 +54,12 @@ class StandInGoalner
 
   def synchronize(&) = @mutex.synchronize(&)
 
-  # A request of the agent's, as Goalner returns a taken one.
-  def self.request(id, kind: "explore", change_id: 42, change: "export-csv", base_branch: "main")
-    { "id" => id, "kind" => kind, "state" => "waiting", "change" => { "id" => change_id, "name" => change, "phase" => "exploring", "base_branch" => base_branch } }
+  # A request of the agent's, as Goalner returns a taken one; restart marks
+  # the explore request a restart of exploring created, which comes with a
+  # new #session_id.
+  def self.request(id, kind: "explore", change_id: 42, change: "export-csv", base_branch: "main", restart: false)
+    { "id" => id, "kind" => kind, "state" => "waiting", "restart" => restart,
+      "change" => { "id" => change_id, "name" => change, "phase" => "exploring", "base_branch" => base_branch } }
   end
 
   def live_lease = synchronize { @leases.reverse.find { |lease| !lease["ended"] } }

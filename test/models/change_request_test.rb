@@ -704,6 +704,79 @@ class ChangeRequestTest < ActiveSupport::TestCase
     assert_match UUID_V4, waiting.reload.agent_session_id
   end
 
+  # Take after a restart of exploring (spec change-requests, "Agent kept
+  # across a restart" and "Full context"; spec agent-workspaces, "Session of
+  # a stint"; restart-exploring-on-idea-edit design.md, decision 3)
+
+  # export-csv in Exploring with the idea "First" and its explore request
+  # taken by Fish at 14:05.
+  def explored_by_fish
+    change = create_change("export-csv", idea: "First")
+    ask(change, "explore")
+    travel_to(Time.zone.parse("2026-12-11 14:05")) { take(@fish) }
+    change.reload
+  end
+
+  test "same agent, new session: Fish's next take returns the new explore request, on the change since the restart" do
+    change = explored_by_fish
+    old = change.open_request
+    session = change.agent_session_id
+    assert_equal Time.zone.parse("2026-12-11 14:05"), change.agent_taken_at
+
+    restarted_at = Time.current
+    change.restart_exploring!(idea: "Second", by: @member)
+    request = take(@fish)
+
+    assert_equal [ "explore", "taken", @fish, true ], [ request.kind, request.state, request.taken_by, request.restart ]
+    assert_not_equal old, request
+    assert_equal "cancelled", old.reload.state
+    assert_match UUID_V4, request.change.agent_session_id
+    assert_not_equal session, request.change.agent_session_id
+    assert_equal [ @fish, true, "exploring" ], [ change.reload.agent, change.agent_on?, change.phase ]
+    assert_operator change.agent_taken_at, :>=, restarted_at
+    assert_equal request.change.agent_session_id, change.agent_session_id
+  end
+
+  test "kept for the agent: Heron, free, gets nothing, and the explore request stays waiting for Fish" do
+    change = explored_by_fish
+    change.restart_exploring!(idea: "Second", by: @member)
+
+    assert_nil take(@heron)
+    assert_equal "waiting", change.reload.open_request.state
+    assert_equal change.open_request, take(@fish)
+  end
+
+  test "restart of a blocked change: no longer blocked, the earlier request cancelled, and Fish gets the new explore request" do
+    change = explored_by_fish
+    old = change.open_request
+    Change.block_for_full_context!(project: @project, agent: @fish)
+    assert_nil take(@fish)
+
+    change.restart_exploring!(idea: "Second", by: @member)
+    request = take(@fish)
+
+    assert_not change.reload.blocked?
+    assert_equal "cancelled", old.reload.state
+    assert_equal [ "explore", true ], [ request.kind, request.restart ]
+  end
+
+  test "restart with no agent on the change: Heron, free, gets the explore request and is on the change" do
+    change = create_change("export-csv", idea: "First", phase: "exploring")
+    change.restart_exploring!(idea: "Second", by: @member)
+
+    request = take(@heron)
+
+    assert_equal [ change, "explore", true ], [ request.change, request.kind, request.restart ]
+    assert_equal [ @heron, true ], [ change.reload.agent, change.agent_on? ]
+  end
+
+  test "asked for as usual: the request is not marked as a restart" do
+    change = create_change("add-tags")
+    ask(change, "explore")
+
+    assert_not take(@fish).restart
+  end
+
   # Take a request: workspaces (add-runners-and-workspaces design.md,
   # decision 3)
 

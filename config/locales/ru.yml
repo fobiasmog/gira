@@ -207,6 +207,7 @@ ru:
               archived: Изменение в архиве менять нельзя
             idea:
               fixed: не меняется после начала исследования; напишите в обсуждении
+              restart_alone: в исследовании перезапускает его, поэтому не меняется вместе с фазой или агентом
             phase:
               inclusion: должна быть idea, exploring, proposed или implementing
             agent:

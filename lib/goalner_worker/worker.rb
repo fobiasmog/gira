@@ -49,7 +49,10 @@ module GoalnerWorker
       files_lost: "The workspace's files were lost: its worktree was created again from the change's branch, so anything that was " \
         "not committed is gone. Check what is missing before you go on.",
       context_lost: "Your earlier conversation on this change was lost. Read the change (`showChange`), its thread " \
-        "(`listChangeComments`) and the branch's commits to catch up before you go on."
+        "(`listChangeComments`) and the branch's commits to catch up before you go on.",
+      restarted: "A person edited the change's idea, and exploring started over in this new conversation. The change's thread " \
+        "and history before the restart (its `restart` entry) concern the earlier idea: explore the idea as it is now. Files of " \
+        "the abandoned attempt may still be in the workspace; keep them only where they fit the new idea."
     }.freeze
     QUOTE = 2_000
 
@@ -468,7 +471,7 @@ module GoalnerWorker
         change = request.fetch("change")
         session = change.fetch("session_id")
         resuming = transcript?(session)
-        notes += [ :context_lost ] if !resuming && earlier_requests_in_stint?(project, change)
+        notes += new_session_notes(request, project, change) unless resuming
         command = claude_command(request, project, session, resuming:, notes:)
         log = File.join(@home, "log", "agents", @agent_id.to_s, "#{request['id']}.jsonl")
         @console.event("#{resuming ? 'Continuing' : 'Starting'} session #{session} for the #{request['kind']} request #{request['id']} " \
@@ -571,6 +574,17 @@ module GoalnerWorker
       def transcript?(session)
         claude_home = @env["CLAUDE_CONFIG_DIR"].to_s.empty? ? File.join(Dir.home, ".claude") : @env["CLAUDE_CONFIG_DIR"]
         Dir.glob(File.join(claude_home, "projects", "*", "#{session}.jsonl")).any?
+      end
+
+      # The notes for a run that creates its session: a restarted request's
+      # (restart-exploring-on-idea-edit design.md, decision 5), which starts
+      # over and so never lost a context; otherwise a lost context's, when
+      # the stint had earlier runs. A continued session needs neither: the
+      # restarted note was in its first prompt.
+      def new_session_notes(request, project, change)
+        return [ :restarted ] if request["restart"]
+
+        earlier_requests_in_stint?(project, change) ? [ :context_lost ] : []
       end
 
       # Whether the agent took another request of change in this stint

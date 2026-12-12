@@ -1,7 +1,8 @@
 # JSON for a request for a step of a change (spec change-requests;
-# add-change-requests design.md, decision 6): its kind and state, its change
-# with the change's reported phase, and who asked for it, took it and
-# finished or cancelled it, and when.
+# add-change-requests design.md, decision 6): its kind and state, whether a
+# restart of exploring created it (restart-exploring-on-idea-edit design.md,
+# decision 4), its change with the change's reported phase, and who asked
+# for it, took it and finished or cancelled it, and when.
 #
 # users: the users it names, by id, with what their cards need, where the
 # caller loaded them for many requests at once.
@@ -26,7 +27,7 @@ class ChangeRequestSerializer
   end
 
   def as_json(*)
-    { id: @request.id, kind: @request.kind, state: @request.state,
+    { id: @request.id, kind: @request.kind, state: @request.state, restart: @request.restart,
       change: { id: @change.id, name: @change.name, phase: @phase },
       requested_by: card(@request.requested_by_id), taken_by: card(@request.taken_by_id), finished_by: card(@request.finished_by_id),
       created_at: @request.created_at, taken_at: @request.taken_at, finished_at: @request.finished_at }

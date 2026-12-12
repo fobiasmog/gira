@@ -46,6 +46,18 @@ class Api::Projects::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "waiting", newer.reload.state
   end
 
+  test "restart mark: a restarted explore request is marked on take, and one asked for as usual is not" do
+    login = create_change("fix-login")
+    ask(login, "explore")
+    assert_equal false, claim(fish)["restart"]
+
+    login.restart_exploring!(idea: "Edited", by: users(:one))
+    taken = claim(fish)
+
+    assert_equal [ "explore", "taken", true ], taken.values_at("kind", "state", "restart")
+    assert_equal login.reload.agent_session_id, taken.dig("change", "session_id")
+  end
+
   test "nothing waiting: 200 with no request" do
     post claim_api_project_requests_path(@project), headers: fish, as: :json
 

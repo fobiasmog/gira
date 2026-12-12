@@ -35,6 +35,7 @@ export function historyText(event: ChangeEvent): string {
     case "import": return t("changePage.importedLine", { name, files: (event.paths ?? []).join(", ") })
     case "release": return t("changePage.releaseLine", { name, agent: event.agent ? personName(event.agent) : "" })
     case "block": return t("changePage.blockLine", { name })
+    case "restart": return t("changePage.restartLine", { name })
     case "request": {
       const step = t(`changePage.requestSteps.${event.step!}`)
       return t(`changePage.${event.state!}Line`, { name, step })

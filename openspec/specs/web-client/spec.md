@@ -415,8 +415,10 @@ Each change SHALL have a page, reached from the "Open the change" link of the bo
 - below them, and below the change's request and workspace (requirements "Requests on the change page" and "Workspace on the change page"), one panel the width of the page with three tabs: Thread, OpenSpec and Log.
 
 The Thread tab SHALL show:
-- the change's idea, formatted, with an edit action while the change is in Idea;
-- its thread, oldest first: each comment with its author, marked as an agent where it is one (requirement "Agent marker"), and each entry of its history as a line among the comments at its time, naming who moved the change to which phase or who imported which files; and, for an open change, a field to add a comment.
+- the change's idea, formatted, with an edit action while the change is in Idea or Exploring;
+- its thread, oldest first: each comment with its author, marked as an agent where it is one (requirement "Agent marker"), and each entry of its history as a line among the comments at its time, naming who moved the change to which phase, who imported which files, or who edited the idea and restarted exploring; and, for an open change, a field to add a comment.
+
+While the change is in Exploring, saving an edited idea SHALL first ask the member to confirm that exploring starts over (spec `change-requests`, "Restart exploring"). While an agent has taken the change's request, the confirmation SHALL name the agent and say that its work stops. Cancelling the confirmation SHALL keep the edited text in the field and change nothing. Saving an idea that is unchanged SHALL ask for no confirmation.
 
 The OpenSpec tab SHALL show the change's files: a tab for each file and one for `tasks.md` with the change's marked text, each shown formatted, with a switch that shows the file's text exactly as imported; and who imported the change last, and when.
 
@@ -458,8 +460,20 @@ The page SHALL offer no menu to choose a phase: a change's phase moves with the 
 - **WHEN** a member opens the page of `export-csv`, which is open and in Proposed
 - **THEN** the page marks Proposed as current, and offers no menu to choose a phase
 
+#### Scenario: Edit the idea while exploring
+- **WHEN** Fish is working on the explore request of `export-csv`, and a member edits its idea, saves it and confirms
+- **THEN** the page shows the new idea, a thread line saying that the member edited the idea and restarted exploring, and the explore request as waiting for Fish
+
+#### Scenario: Confirmation names the agent
+- **WHEN** Fish is working on the explore request of `export-csv`, and a member edits its idea and saves it
+- **THEN** the page asks the member to confirm, saying that Fish's work stops and exploring starts over
+
+#### Scenario: Restart not confirmed
+- **WHEN** a member edits the idea of `export-csv`, which is in Exploring, saves it, and cancels the confirmation
+- **THEN** the edited text is still in the field, and the idea, the request and the thread of `export-csv` are unchanged
+
 #### Scenario: Idea fixed
-- **WHEN** a member opens the page of `export-csv` while it is in Exploring
+- **WHEN** a member opens the page of `export-csv` while it is in Proposed
 - **THEN** its idea is shown without an edit action
 
 #### Scenario: Archived change
