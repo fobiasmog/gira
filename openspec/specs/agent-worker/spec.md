@@ -134,8 +134,9 @@ The worker SHALL finish the request as failed (spec `change-requests`, "Finish a
 
 ### Requirement: Run a request
 Each request SHALL be one run of `claude -p` in the workspace:
-- its prompt SHALL hold the request as JSON. On the first run of a session it SHALL also hold the worker's instructions for requests (requirement "One request per run"). It SHALL end with any notes: that the previous run was interrupted, or that the workspace's files or the session's context were lost;
-- it SHALL continue the session of the agent's stint (spec `agent-workspaces`, "Session of a stint") with `--resume <session id>` when a transcript of that session exists under `~/.claude/projects/`, and otherwise create it with `--session-id <session id>`. When the stint had earlier runs and no transcript exists, the "context lost" note SHALL be added;
+- its prompt SHALL hold the request as JSON. On the first run of a session it SHALL also hold the worker's instructions for requests (requirement "One request per run"). It SHALL end with any notes: that the previous run was interrupted, that the workspace's files or the session's context were lost, or that exploring was restarted;
+- it SHALL continue the session of the agent's stint (spec `agent-workspaces`, "Session of a stint") with `--resume <session id>` when a transcript of that session exists under `~/.claude/projects/`, and otherwise create it with `--session-id <session id>`. When the stint had earlier runs and no transcript exists, the "context lost" note SHALL be added, but never for a request marked as a restart (spec `change-requests`, "Restart mark on a request");
+- when it creates the session for a request marked as a restart, the "restarted" note SHALL be added. It SHALL say that a person edited the idea and exploring started over in a new conversation, that the change's thread and history before the restart concern the earlier idea, and that files of the abandoned attempt may still be in the workspace and should be kept only where they fit the new idea;
 - it SHALL get, on every run, the MCP configuration `.claude/goalner-worker.mcp.json` and the settings `.claude/goalner-worker.settings.json` of the worker's own checkout with `--strict-mcp-config`, and the agent's model and instructions when they are set;
 - its environment SHALL be the worker's, with `GOALNER_TOKEN` set to the run token, `GOALNER_URL` and `GOALNER_MCP_URL` to the runner's Goalner, `GOALNER_WORKER_HOME` to the worker's checkout, and `GOALNER_TEST_DB_SUFFIX` to `c` followed by the change's id.
 
@@ -156,6 +157,18 @@ The worker SHALL save each run's full output under `log/agents/<agent id>/<reque
 #### Scenario: Model
 - **WHEN** Fish's model is `opus`
 - **THEN** every run of Fish's worker is started with `--model opus`
+
+#### Scenario: Restarted exploring
+- **WHEN** Fish's worker runs the explore request of `export-csv` that a restart created, after earlier requests of `export-csv` ran in Fish's previous session
+- **THEN** `claude -p` is started with `--session-id` and the new session id, and its prompt holds the worker's instructions, the request and the "restarted" note, and not the "context lost" note
+
+#### Scenario: Restart during a run
+- **WHEN** a member changes the idea of `export-csv` while Fish's run works on its explore request
+- **THEN** within 30 seconds the worker stops the run and starts the restarted explore request in the new session
+
+#### Scenario: Restarted request continued
+- **WHEN** the worker was stopped during the first run of a restarted explore request, after its transcript was written, and starts again for Fish
+- **THEN** the worker continues the session with `--resume` and the "interrupted" note, and without the "restarted" note
 
 ### Requirement: One request per run
 The worker's instructions SHALL tell the agent to do the step that the request's kind asks for on its change (explore, propose, reply, implement or archive) in the workspace. They SHALL tell it to commit only on the change's branch and never to push, open pull requests or merge. They SHALL tell it to finish the request with `finishRequest` and one comment, and to end its turn after finishing. They SHALL also tell it never to take another request, and to stop without finishing when it is told that its context is full and its change is blocked. The worker SHALL never finish a request that its run finished.

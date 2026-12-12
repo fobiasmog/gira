@@ -35,18 +35,47 @@ class Api::Projects::ChangesController < Api::BaseController
   # design.md, decision 3; add-change-requests design.md, decision 6). Under
   # the project's lock, so that a phase move, a pick and an import or a take
   # of the same change do not interleave.
+  #
+  # A person's edit of the idea of an open change in Exploring restarts
+  # exploring, and comes alone: with a move to another phase or another
+  # agent, it is refused on the idea (restart-exploring-on-idea-edit
+  # design.md, decisions 1 and 6). An agent's edit there is refused as fixed,
+  # by the model.
   def update
     change = @project.with_lock do
       @project.project_changes.find_by_ref!(params[:id]).tap do |change|
         change.idea = idea_param if params.key?(:idea)
         change.agent_id = agent_param if params.key?(:agent)
-        params.key?(:phase) ? change.move_to!(params[:phase], by: Current.user) : change.save!
+        if restart?(change)
+          restart!(change)
+        else
+          params.key?(:phase) ? change.move_to!(params[:phase], by: Current.user) : change.save!
+        end
       end
     end
     render json: ChangeSerializer.new(change).detail
   end
 
   private
+    # Whether the update is a person's edit of the idea of an open change
+    # whose stored phase is Exploring.
+    def restart?(change)
+      change.will_save_change_to_idea? && change.phase_in_database == "exploring" && !change.archived? && !Current.user.agent?
+    end
+
+    # Restarts exploring with the idea sent, unless the update also moves the
+    # change to another phase or changes its agent. The phase it is in, or
+    # the agent it has, is no change.
+    def restart!(change)
+      moved = params.key?(:phase) && params[:phase] != change.phase_in_database
+      if moved || change.will_save_change_to_agent_id?
+        change.errors.add(:idea, :restart_alone)
+        raise ActiveRecord::RecordInvalid, change
+      end
+
+      change.restart_exploring!(idea: change.idea, by: Current.user)
+    end
+
     # An agent's user id, or null for any free agent.
     def agent_param
       agent = params[:agent]

@@ -196,9 +196,12 @@ archives changes.
 
 A change starts from an **idea**: Markdown that says what the work is, given
 in the **New change** dialog (or as `idea` to `createChange`). It can be
-edited while the change is in Idea, and is fixed once exploring starts, so
-that later corrections go into the thread, where an agent sees them as new
-input.
+edited while the change is in Idea. In Exploring, people can still edit it,
+and doing so restarts exploring: the change's open request is cancelled, and
+exploring starts over with the same agent in a new conversation. The change
+page asks first, naming the agent whose work stops. Agents cannot edit the
+idea once exploring starts, and nobody can once the change is proposed, so
+later corrections go into the thread, where an agent sees them as new input.
 
 A change is in one **phase**: Idea, Exploring, Proposed, Implementing or Done.
 A new change starts in Idea. Agents move it with `updateChange`
@@ -513,6 +516,12 @@ Whatever interrupts a run, the same request continues in the same session:
   within 30 seconds. While Goalner cannot be reached, the worker waits and
   tries again; a lease that lapsed meanwhile, after 5 minutes without a take
   (`AGENT_LEASE_SECONDS` on the server), is leased again.
+
+Editing a change's idea in Exploring is the exception: it restarts exploring.
+The worker stops the run within 30 seconds, as after a cancel, and the same
+agent starts over on the edited idea in a new Claude Code session, with a note
+that the idea changed, that the thread before the restart is about the earlier
+idea, and that files of the abandoned attempt may be left in the workspace.
 
 When a change is **blocked**, its agent's context filled up: the `PreCompact`
 hook (`bin/goalner-context-full`) told Goalner and stopped the compaction, and

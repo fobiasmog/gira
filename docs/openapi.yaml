@@ -895,11 +895,19 @@ paths:
         move is recorded in the change's history with who made it; moving to
         the phase the change is in records nothing.
 
-        The idea can only be changed while the change is in Idea: corrections
-        later go into its thread (`createChangeComment`). The agent can be
-        picked or cleared only while no agent is on the change; release it
-        first (`releaseChangeAgent`). An archived change cannot be changed.
-        The API also accepts PUT.
+        The idea can be changed while the change is in Idea. While it is in
+        Exploring, people, and not agents, can still change it, and doing so
+        restarts exploring: the change's open request is cancelled, a waiting
+        `explore` request marked `restart` is asked for in their name, and the
+        agent on the change stays on it with a new session (`session_id`), its
+        block ended. Such an update cannot also move the change to another
+        phase or change its agent; sending the phase or the agent it already
+        has is no change. Sending the idea the change already has changes
+        nothing. Later, and for agents once exploring starts, corrections go
+        into its thread (`createChangeComment`). The agent can be picked or
+        cleared only while no agent is on the change; release it first
+        (`releaseChangeAgent`). An archived change cannot be changed. The API
+        also accepts PUT.
       parameters:
         - $ref: "#/components/parameters/ProjectId"
         - $ref: "#/components/parameters/ChangeIdAsId"
@@ -1997,7 +2005,7 @@ components:
     ChangeIdea:
       type: [string, "null"]
       maxLength: 100000
-      description: Markdown that says what the work is, stored exactly as written. It can be changed only while the change is in Idea.
+      description: Markdown that says what the work is, stored exactly as written. It can be changed while the change is in Idea, and by people while it is in Exploring, which restarts exploring (`updateChange`).
 
     ChangePhase:
       type: string
@@ -2067,7 +2075,8 @@ components:
               type: array
               description: |
                 Every phase move, import, request asked for, taken, finished
-                and cancelled, release and block of the change, oldest first.
+                and cancelled, release, block and restart of exploring of the
+                change, oldest first.
               items:
                 $ref: "#/components/schemas/ChangeEvent"
             files:
@@ -2141,18 +2150,19 @@ components:
         since:
           type: [string, "null"]
           format: date-time
-          description: When the agent took the change's first request.
+          description: When the agent took the change's first request, or when a person last restarted exploring on the change (`updateChange`).
         blocked_at:
           type: [string, "null"]
           format: date-time
           description: |
             Since when the change is blocked because the agent's context is
             full (`reportContextFull`); `null` when it is not. A blocked
-            change gives its agent no request until a person releases it.
+            change gives its agent no request until a person releases it or
+            restarts exploring by changing its idea (`updateChange`).
 
     RequestFields:
       type: object
-      required: [id, kind, state, change, requested_by, taken_by, finished_by, created_at, taken_at, finished_at]
+      required: [id, kind, state, restart, change, requested_by, taken_by, finished_by, created_at, taken_at, finished_at]
       properties:
         id: { type: integer }
         kind:
@@ -2161,6 +2171,13 @@ components:
           type: string
           enum: [waiting, taken, done, failed, cancelled]
           description: Waiting until an agent takes it, then taken, then done, failed or cancelled. A waiting or taken request is open.
+        restart:
+          type: boolean
+          description: |
+            True for the `explore` request a person's change of the idea in
+            Exploring asked for (`updateChange`): exploring starts over, in a
+            new session, and the thread and history before the restart
+            concern the earlier idea. False for every other request.
         requested_by:
           $ref: "#/components/schemas/UserCard"
         taken_by:
@@ -2226,8 +2243,10 @@ components:
                   format: uuid
                   description: |
                     The session of your stint on the change: the same for every
-                    request you take on it, until you are released or the change
-                    is archived. The next agent on the change gets another.
+                    request you take on it, until you are released, the change
+                    is archived, or a person restarts exploring on it, which
+                    gives you a new one. The next agent on the change gets
+                    another.
                 workspace:
                   description: The change's workspace; `null` until a runner records one.
                   oneOf:
@@ -2319,11 +2338,12 @@ components:
       properties:
         kind:
           type: string
-          enum: [phase, import, request, release, block]
+          enum: [phase, import, request, release, block, restart]
           description: |
             A move to another phase, an import, a step of a request, the
-            release of the change's agent, or a block because the agent's
-            context is full.
+            release of the change's agent, a block because the agent's
+            context is full, or a person's restart of exploring by changing
+            the idea in Exploring.
         actor:
           $ref: "#/components/schemas/UserCard"
         phase:

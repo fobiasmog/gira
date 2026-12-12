@@ -236,6 +236,7 @@ en:
               archived: Archived changes cannot be changed
             idea:
               fixed: is fixed once exploring starts; write in the thread instead
+              restart_alone: restarts exploring in Exploring, so it cannot change together with the phase or the agent
             phase:
               inclusion: must be idea, exploring, proposed or implementing
             agent:
