@@ -30,9 +30,12 @@ module GoalnerWorker
 
     attr_reader :url
 
-    def initialize(url)
+    # user_agent names the program calling: bin/goalner-worker, or
+    # bin/sync-specs (spec openspec-sync).
+    def initialize(url, user_agent: "goalner-worker")
       @url = url
       @base = URI(url)
+      @user_agent = user_agent
     end
 
     def get(path, token:, query: nil) = request(Net::HTTP::Get, path, token:, query:)
@@ -49,7 +52,7 @@ module GoalnerWorker
         request = type.new(uri)
         request["Authorization"] = "Bearer #{token}"
         request["Accept"] = "application/json"
-        request["User-Agent"] = "goalner-worker"
+        request["User-Agent"] = @user_agent
         if body
           request["Content-Type"] = "application/json"
           request.body = JSON.generate(body)

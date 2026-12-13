@@ -2,7 +2,7 @@
 
 ## 1. Command, environment and project <!-- goalner:TEST-6 -->
 
-- [ ] 1.1 Give `GoalnerWorker::Api.new` a `user_agent:` keyword defaulting to `goalner-worker`, and verify the worker's tests in `test/worker/` still pass <!-- goalner:TEST-7 -->
+- [x] 1.1 Give `GoalnerWorker::Api.new` a `user_agent:` keyword defaulting to `goalner-worker`, and verify the worker's tests in `test/worker/` still pass <!-- goalner:TEST-7 -->
 - [ ] 1.2 Add `bin/sync-specs` (executable, standard library only) and `lib/goalner_sync/cli.rb`: parse `[<name>...] [--dry-run]`, reject unknown options with the usage, read `GOALNER_URL` and `GOALNER_TOKEN`, explain a missing one, and refuse before any request an address that is not `https://` or `http://` to `localhost`, `127.0.0.0/8` or `::1`; verify with tests in `test/sync/sync_specs_test.rb` that run the command as a process ("Run the command", "Goalner address and token", "Only encrypted or local addresses") <!-- goalner:TEST-8 -->
 - [ ] 1.3 Add the test harness in `test/sync/`: serve the application with Puma as `test/mcp/http_transport_test.rb` does, build temporary working copies with `openspec/changes/<name>/` folders, run `bin/sync-specs` with the fixture tokens, and return exit status and output; verify one smoke test passes <!-- goalner:TEST-9 -->
 - [ ] 1.4 Resolve the token's project with `GET /api/projects`: exactly one project or exit 1 asking for a personal token, and exit 1 when the token is rejected; verify the "Personal token", "Rejected token" and "Token of several projects" scenarios <!-- goalner:TEST-10 -->
