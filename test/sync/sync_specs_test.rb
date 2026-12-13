@@ -259,4 +259,82 @@ class SyncSpecsTest < ActiveSupport::TestCase
     assert_match(/GOALNER_TOKEN reaches 2 projects, and bin\/sync-specs syncs into one: use a personal API token/, output)
     assert_nil open_change("export-csv")
   end
+
+  # Changes already in Goalner
+
+  # An open change of GOAL imported as its people would: by two, with the
+  # harness's tasks.md.
+  def import_change(name, artifacts = { "tasks" => TASKS, "proposal" => "# In Goalner\n" })
+    Change::Import.new(project: goal, user: users(:two), name:, artifacts:).run!.change
+  end
+
+  def posts(goalner) = goalner.requests.select { |request| request[:method] == "POST" }
+
+  test "open change of that name: skipped as already open, and Goalner's change unchanged" do
+    change = import_change("add-labels")
+    write_change("add-labels", { "proposal.md" => "# Rewritten in a terminal\n", "tasks.md" => TASKS + "- [ ] 1.3 More\n" })
+    write_change("export-csv")
+
+    assert_no_difference -> { change.events.count } do
+      status, output = sync
+
+      assert_equal 0, status, output
+      assert_match(/^add-labels: skipped, already open in Goalner\.$/, output)
+      assert_match(/^export-csv: imported/, output)
+    end
+    assert_equal [ "# In Goalner\n" ], change.files.pluck(:text)
+    assert_equal 1, change.tasks.roots.count
+    assert_equal 2, change.tasks.where.not(parent_id: nil).count
+    assert_equal TASKS + "- [ ] 1.3 More\n", change_file("add-labels", "tasks.md")
+  end
+
+  test "named and already open: skipped with that message, and exit status 0" do
+    import_change("add-labels")
+    write_change("add-labels")
+    write_change("export-csv")
+
+    status, output = sync("add-labels")
+
+    assert_equal 0, status, output
+    assert_equal [ "add-labels: skipped, already open in Goalner.\n" ], folder_lines(output)
+    assert_match(/^GOAL: 0 imported, 1 skipped, 0 refused$/, output)
+    assert_nil open_change("export-csv")
+  end
+
+  test "marked tasks.md: skipped as marked by a change no longer open, and nothing sent for it" do
+    goalner = scripted
+    marked = TASKS.sub("## 1. Model", "## 1. Model <!-- goalner:TEST-40 -->")
+    write_change("fix-login", { "proposal.md" => "x", "tasks.md" => marked })
+
+    status, output = sync(url: goalner.url)
+
+    assert_equal 0, status, output
+    assert_match(/^fix-login: skipped, its tasks\.md carries Goalner marks of a change that is no longer open in Goalner/, output)
+    assert_empty posts(goalner)
+    assert_equal marked, change_file("fix-login", "tasks.md")
+  end
+
+  test "name of an archived change: an unmarked folder is imported as a new open change" do
+    archived = import_change("add-tags")
+    archived.archive!(by: users(:two))
+    write_change("add-tags")
+
+    status, output = sync
+
+    assert_equal 0, status, output
+    assert_match(/^add-tags: imported with 1 card/, output)
+    assert_not_equal archived, open_change("add-tags")
+    assert open_change("add-tags")
+  end
+
+  test "the open changes are listed once for every folder" do
+    goalner = scripted(changes: [ { "name" => "add-labels" }, { "name" => "export-csv" } ])
+    write_change("add-labels")
+    write_change("export-csv")
+
+    status, output = sync(url: goalner.url)
+
+    assert_equal 0, status, output
+    assert_equal [ [ "GET", "/api/projects" ], [ "GET", "/api/projects/1/changes" ] ], goalner.requests.map { |request| request.values_at(:method, :path) }
+  end
 end
