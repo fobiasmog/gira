@@ -25,4 +25,4 @@
 ## 4. Documentation and checks <!-- goalner:TEST-22 -->
 
 - [x] 4.1 Add "Syncing from a working copy" to the README's "OpenSpec changes" section: creating a read-write personal token, `GOALNER_URL` and `GOALNER_TOKEN`, the `https://`-or-localhost rule with an SSH tunnel for an instance on another machine, running `bin/sync-specs` from another project's clone, `--dry-run`, committing the marked `tasks.md`, and merging the folder into `main` before asking Goalner's agents for its next step; verify the documented commands run as written against the development instance <!-- goalner:TEST-23 -->
-- [ ] 4.2 Run `bin/sync-specs --dry-run` and then `bin/sync-specs` in a scratch working copy against the development instance, and check that the change appears on its page with its files and cards; then run `bin/rubocop` and `bin/rails test` and verify both pass <!-- goalner:TEST-24 -->
+- [x] 4.2 Run `bin/sync-specs --dry-run` and then `bin/sync-specs` in a scratch working copy against the development instance, and check that the change appears on its page with its files and cards; then run `bin/rubocop` and `bin/rails test` and verify both pass <!-- goalner:TEST-24 -->
