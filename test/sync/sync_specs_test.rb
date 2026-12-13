@@ -446,4 +446,99 @@ class SyncSpecsTest < ActiveSupport::TestCase
     assert_equal TASKS, change_file("export-csv", "tasks.md")
     assert_equal [ "proposal.md", "tasks.md" ], Dir.children(locked).sort
   end
+
+  # Refused imports
+
+  test "invalid name: refused with Goalner's validation error on the name, and the next folder imported" do
+    write_change("Add_Labels")
+    write_change("export-csv")
+
+    status, output = sync
+
+    assert_equal 1, status, output
+    assert_match(/^Add_Labels: refused by Goalner: Some fields are invalid\.\n    name: Name is invalid$/, output)
+    assert_match(/^export-csv: imported with 1 card/, output)
+    assert_equal TASKS, change_file("Add_Labels", "tasks.md")
+    assert open_change("export-csv")
+  end
+
+  test "over a limit: refused with Goalner's error on the proposal, tasks.md unchanged, and the command goes on" do
+    write_change("export-csv", { "proposal.md" => "x" * 100_001, "tasks.md" => TASKS })
+    write_change("import-csv")
+
+    status, output = sync
+
+    assert_equal 1, status, output
+    assert_match(/^export-csv: refused by Goalner: Some fields are invalid\.\n    proposal: Proposal is too long \(maximum is 100000 characters\)$/, output)
+    assert_match(/^import-csv: imported with 1 card/, output)
+    assert_nil open_change("export-csv")
+    assert_equal TASKS, change_file("export-csv", "tasks.md")
+  end
+
+  test "a conflict or a missing project refuses only that folder, with Goalner's message" do
+    goalner = scripted(imports: [ [ 409, { "error" => { "code" => "keys_missing", "message" => "This change already has tasks." }, "tasks_text" => "x" } ],
+      [ 404, { "error" => { "code" => "not_found", "message" => "Not found." } } ], ScriptedGoalner.imported(9, TASKS) ])
+    write_change("add-labels")
+    write_change("export-csv")
+    write_change("fix-login")
+
+    status, output = sync(url: goalner.url)
+
+    assert_equal 1, status, output
+    assert_equal [ "add-labels: refused by Goalner: This change already has tasks.\n", "export-csv: refused by Goalner: Not found.\n" ], folder_lines(output).first(2)
+    assert_match(/^fix-login: imported with 1 card/, output)
+    assert_equal TASKS, change_file("add-labels", "tasks.md")
+  end
+
+  # Problems that stop the command
+
+  test "read-only token: stops asking for a read-write token, and imports nothing" do
+    write_change("add-labels")
+    write_change("export-csv")
+
+    status, output = sync(token: "glnr_two_goal_read")
+
+    assert_equal 1, status, output
+    assert_match(/^Stopped: GOALNER_TOKEN is read-only, and importing needs a read-write token\./, output)
+    assert_match(/^Nothing was imported\.$/, output)
+    assert_empty folder_lines(output)
+    assert_nil open_change("add-labels")
+    assert_nil open_change("export-csv")
+    assert_equal TASKS, change_file("add-labels", "tasks.md")
+  end
+
+  test "Goalner goes away: stops saying so and naming the folders imported, and takes no further folder" do
+    marked = TASKS.sub("## 1. Model", "## 1. Model <!-- goalner:TEST-20 -->")
+    goalner = scripted(imports: [ ScriptedGoalner.imported(7, marked), :close, ScriptedGoalner.imported(8, TASKS) ])
+    write_change("add-labels")
+    write_change("export-csv")
+    write_change("fix-login")
+
+    status, output = sync(url: goalner.url)
+
+    assert_equal 1, status, output
+    assert_match(/^Stopped: Goalner at #{Regexp.escape(goalner.url)} cannot be reached \(.+\)\.$/, output)
+    assert_match(/^Imported before stopping: add-labels\. Commit their tasks\.md\.$/, output)
+    assert_equal [ "add-labels", "export-csv" ], posts(goalner).map { |request| request[:body]["name"] }
+    assert_equal marked, change_file("add-labels", "tasks.md")
+    assert_equal TASKS, change_file("fix-login", "tasks.md")
+  end
+
+  test "a server error or a rate limit stops the command before the next folder" do
+    { 500 => /^Stopped: Goalner answered HTTP 500\. Try again later\.$/,
+      503 => /^Stopped: Goalner answered HTTP 503\. Try again later\.$/,
+      429 => /^Stopped: Goalner's request limit for this token is reached\. Try again in a minute\.$/ }.each do |answer, message|
+      goalner = scripted(imports: [ [ answer, { "error" => { "code" => "x", "message" => "x" } } ], ScriptedGoalner.imported(8, TASKS) ])
+      write_change("add-labels")
+      write_change("export-csv")
+
+      status, output = sync(url: goalner.url)
+      goalner.stop
+
+      assert_equal 1, status, output
+      assert_match message, output
+      assert_match(/^Nothing was imported\.$/, output)
+      assert_equal [ "add-labels" ], posts(goalner).map { |request| request[:body]["name"] }
+    end
+  end
 end

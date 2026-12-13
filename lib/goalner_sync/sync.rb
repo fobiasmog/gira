@@ -80,7 +80,7 @@ module GoalnerSync
 
       def import(folder, artifacts)
         response = call(:post, "/api/projects/#{@project['id']}/openspec_changes", body: { name: folder.name, artifacts: })
-        return report(folder, :refused, "refused, #{refusal(response)}") unless response.ok?
+        return report(folder, :refused, "refused by Goalner: #{refusal(response)}") unless response.ok?
 
         change = response.json
         @imported << folder.name
