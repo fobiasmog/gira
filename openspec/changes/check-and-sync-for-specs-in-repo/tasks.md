@@ -9,9 +9,9 @@
 
 ## 2. Working copy <!-- goalner:TEST-11 -->
 
-- [ ] 2.1 Add `lib/goalner_sync/repository.rb`: find the nearest `openspec/changes/` at or above the current directory, list change folders in name order without `archive` and dot folders, and read a folder's `proposal.md`, `design.md`, `tasks.md` and `specs/**/spec.md` keyed by capability path; verify with the "Run inside a repository", "Uncommitted change", "No OpenSpec folder" and "Every folder" scenarios <!-- goalner:TEST-12 -->
-- [ ] 2.2 Check named folders before anything is sent: unknown names and `archive` end with exit 1, naming them and listing the folders found, and repeated names are taken once; verify the "Named folder" and "Unknown name" scenarios <!-- goalner:TEST-13 -->
-- [ ] 2.3 Refuse files that are not valid UTF-8 locally, naming the file, and skip folders with no OpenSpec file; verify the "Not UTF-8" and "No OpenSpec files" scenarios <!-- goalner:TEST-14 -->
+- [x] 2.1 Add `lib/goalner_sync/repository.rb`: find the nearest `openspec/changes/` at or above the current directory, list change folders in name order without `archive` and dot folders, and read a folder's `proposal.md`, `design.md`, `tasks.md` and `specs/**/spec.md` keyed by capability path; verify with the "Run inside a repository", "Uncommitted change", "No OpenSpec folder" and "Every folder" scenarios <!-- goalner:TEST-12 -->
+- [x] 2.2 Check named folders before anything is sent: unknown names and `archive` end with exit 1, naming them and listing the folders found, and repeated names are taken once; verify the "Named folder" and "Unknown name" scenarios <!-- goalner:TEST-13 -->
+- [x] 2.3 Refuse files that are not valid UTF-8 locally, naming the file, and skip folders with no OpenSpec file; verify the "Not UTF-8" and "No OpenSpec files" scenarios <!-- goalner:TEST-14 -->
 
 ## 3. Sync <!-- goalner:TEST-15 -->
 

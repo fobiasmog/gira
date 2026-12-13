@@ -33,6 +33,35 @@ class SyncSpecsTest < ActiveSupport::TestCase
     assert_match(/^export-csv: would import proposal\.md, tasks\.md$/, output)
   end
 
+  test "uncommitted change: a folder never committed is taken as it is on disk" do
+    git("init", "-q", "-b", "main")
+    write_change("add-labels")
+    git("add", ".")
+    git("commit", "-q", "-m", "First")
+    write_change("export-csv", { "proposal.md" => "# Not committed\n" })
+
+    status, output = sync("--dry-run")
+
+    assert_equal 0, status, output
+    assert_match(/^add-labels: would import proposal\.md, tasks\.md$/, output)
+    assert_match(/^export-csv: would import proposal\.md$/, output)
+  end
+
+  test "every folder: change folders in name order, without archive, dot folders or files" do
+    write_change("export-csv", { "proposal.md" => "x", "design.md" => "x", "tasks.md" => TASKS,
+      "specs/identity/user-auth/spec.md" => "x", "specs/export/spec.md" => "x", "notes.txt" => "x" })
+    write_change("add-labels")
+    write_change("archive/2026-11-01-old-change")
+    write_change(".drafts")
+    File.write(File.join(changes_dir, "README.md"), "x")
+
+    status, output = sync("--dry-run")
+
+    assert_equal 0, status, output
+    assert_equal [ "add-labels: would import proposal.md, tasks.md\n",
+      "export-csv: would import proposal.md, design.md, specs/export/spec.md, specs/identity/user-auth/spec.md, tasks.md\n" ], folder_lines(output)
+  end
+
   test "no OpenSpec folder: exit status 1 saying so, with the usage, and no request" do
     goalner = scripted
 
@@ -42,6 +71,67 @@ class SyncSpecsTest < ActiveSupport::TestCase
     assert_match(/No openspec\/changes\/ folder in #{Regexp.escape(@tmp)} or above it/, output)
     assert_match(/Usage: bin\/sync-specs/, output)
     assert_empty goalner.requests
+  end
+
+  # Change folders
+
+  test "named folder: only that folder is taken, once however often named" do
+    write_change("add-labels")
+    write_change("export-csv")
+
+    status, output = sync("export-csv", "--dry-run", "export-csv")
+
+    assert_equal 0, status, output
+    assert_equal [ "export-csv: would import proposal.md, tasks.md\n" ], folder_lines(output)
+  end
+
+  test "unknown name: exit status 1 naming it and listing the folders, and nothing imported or sent" do
+    goalner = scripted
+    write_change("add-labels")
+    write_change("export-csv")
+
+    status, output = sync("export-csv", "no-such-change", url: goalner.url)
+
+    assert_equal 1, status
+    assert_match(/No change folder named no-such-change in #{Regexp.escape(changes_dir)}\. The change folders of openspec\/changes\/ are: add-labels, export-csv\./, output)
+    assert_empty goalner.requests
+    assert_equal TASKS, change_file("export-csv", "tasks.md")
+  end
+
+  test "archive is no change folder" do
+    write_change("export-csv")
+    write_change("archive/2026-11-01-old-change")
+
+    status, output = sync("archive")
+
+    assert_equal 1, status
+    assert_match(/No change folder named archive/, output)
+  end
+
+  # Files that cannot be sent
+
+  test "not UTF-8: refused naming the file, nothing sent for it, and the command goes on" do
+    goalner = scripted(imports: [ ScriptedGoalner.imported(7, TASKS) ])
+    write_change("add-labels")
+    write_change("export-csv", { "proposal.md" => "x", "design.md" => "caf\xE9\n".b, "tasks.md" => TASKS })
+
+    status, output = sync(url: goalner.url)
+
+    assert_equal 1, status
+    assert_match(/^export-csv: refused, design\.md is not valid UTF-8 text\.$/, output)
+    assert_match(/^add-labels: imported with 1 card/, output)
+    assert_equal [ "add-labels" ], goalner.requests.select { |request| request[:method] == "POST" }.map { |request| request[:body]["name"] }
+  end
+
+  test "no OpenSpec files: skipped with a message, and nothing sent for it" do
+    goalner = scripted
+    write_change("notes", { "README.txt" => "Ideas.\n" })
+
+    status, output = sync(url: goalner.url)
+
+    assert_equal 0, status, output
+    assert_match(/^notes: skipped, it holds no OpenSpec file \(proposal\.md, design\.md, tasks\.md or specs\/<capability>\/spec\.md\)\.$/, output)
+    assert_empty goalner.requests.select { |request| request[:method] == "POST" }
   end
 
   # Goalner address and token

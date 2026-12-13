@@ -58,6 +58,15 @@ module SyncSpecsHarness
 
   def change_file(name, path) = File.binread(File.join(changes_dir, name, path))
 
+  # Runs git in the working copy, as a stand-in committer.
+  def git(*args)
+    env = { "GIT_AUTHOR_NAME" => "Test", "GIT_AUTHOR_EMAIL" => "test@example.com", "GIT_COMMITTER_NAME" => "Test",
+      "GIT_COMMITTER_EMAIL" => "test@example.com", "GIT_CONFIG_GLOBAL" => File::NULL }
+    output, status = Open3.capture2e(env, "git", "-C", @repo, *args)
+    assert status.success?, "git #{args.join(' ')}: #{output}"
+    output
+  end
+
   # Runs bin/sync-specs to its end: [exit status, output]. A nil token or
   # url leaves the variable unset.
   def sync(*args, token: "glnr_two_goal_read_write", url: goalner_url, dir: @repo)
@@ -65,6 +74,9 @@ module SyncSpecsHarness
     output, status = Bundler.with_unbundled_env { Open3.capture2e(env, SYNC, *args, chdir: dir) }
     [ status.exitstatus, output ]
   end
+
+  # The output's line for each folder, without the header and the summary.
+  def folder_lines(output) = output.lines.grep(/\A\S+: (imported|skipped|refused|failed|would import)\b/)
 
   def goal = projects(:goal)
 
