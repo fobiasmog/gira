@@ -1,0 +1,12 @@
+#!/usr/bin/env ruby
+# Brings the OpenSpec changes of a working copy into Goalner (spec
+# openspec-sync; check-and-sync-for-specs-in-repo design.md). Run it inside a
+# project's repository, with a read-write personal API token for the project:
+#
+#   GOALNER_URL=https://goalner.example.com GOALNER_TOKEN=glnr_... bin/sync-specs
+#   GOALNER_URL=http://localhost:3000 GOALNER_TOKEN=glnr_... ~/dev/goalner/bin/sync-specs export-csv --dry-run
+#
+# Ruby's standard library only, so that it runs without the app's bundle.
+require_relative "../lib/goalner_sync/cli"
+
+exit GoalnerSync::Cli.new(ARGV).run

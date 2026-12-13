@@ -1,0 +1,172 @@
+require "test_helper"
+require "support/sync_specs_harness"
+
+# bin/sync-specs (spec openspec-sync; check-and-sync-for-specs-in-repo
+# design.md), run as a process in a temporary working copy against this
+# test's application, or against a ScriptedGoalner. two's tokens reach GOAL.
+class SyncSpecsTest < ActiveSupport::TestCase
+  include SyncSpecsHarness
+
+  # Run the command
+
+  test "unknown option: exit status 1 with the usage, and no request" do
+    goalner = scripted
+    write_change("export-csv")
+
+    status, output = sync("--force", url: goalner.url)
+
+    assert_equal 1, status
+    assert_match(/invalid option: --force/, output)
+    assert_match(/Usage: bin\/sync-specs/, output)
+    assert_empty goalner.requests
+  end
+
+  test "run inside a repository: the nearest openspec/changes/ at or above the current directory is used" do
+    write_change("export-csv")
+    nested = File.join(@repo, "app", "models")
+    FileUtils.mkdir_p(nested)
+
+    status, output = sync("--dry-run", dir: nested)
+
+    assert_equal 0, status, output
+    assert_includes output, "Syncing the changes of #{changes_dir} into GOAL"
+    assert_match(/^export-csv: would import proposal\.md, tasks\.md$/, output)
+  end
+
+  test "no OpenSpec folder: exit status 1 saying so, with the usage, and no request" do
+    goalner = scripted
+
+    status, output = sync(url: goalner.url, dir: @tmp)
+
+    assert_equal 1, status
+    assert_match(/No openspec\/changes\/ folder in #{Regexp.escape(@tmp)} or above it/, output)
+    assert_match(/Usage: bin\/sync-specs/, output)
+    assert_empty goalner.requests
+  end
+
+  # Goalner address and token
+
+  test "token missing: exit status 1 naming GOALNER_TOKEN and how to create one, and no request" do
+    goalner = scripted
+    write_change("export-csv")
+
+    status, output = sync(token: nil, url: goalner.url)
+
+    assert_equal 1, status
+    assert_match(/GOALNER_TOKEN is not set/, output)
+    assert_match(/read-write personal API token .* Settings, API tokens/, output)
+    assert_empty goalner.requests
+  end
+
+  test "address missing: exit status 1 naming GOALNER_URL" do
+    write_change("export-csv")
+
+    status, output = sync(url: nil)
+
+    assert_equal 1, status
+    assert_match(/GOALNER_URL is not set/, output)
+  end
+
+  test "the token never appears in the output" do
+    write_change("export-csv")
+    write_change("Add_Labels")
+
+    _, output = sync
+    _, rejected = sync(token: "glnr_not_a_token")
+
+    assert_not_includes output, "glnr_two_goal_read_write"
+    assert_not_includes rejected, "glnr_not_a_token"
+  end
+
+  # Only encrypted or local addresses
+
+  test "unencrypted address: exit status 1 asking for https://" do
+    write_change("export-csv")
+
+    status, output = sync(url: "http://goalner.example.com")
+
+    assert_equal 1, status
+    assert_match(/token would travel unencrypted/, output)
+    assert_match(/must be reached over https:\/\//, output)
+  end
+
+  test "unencrypted address on the local network: refused in the same way" do
+    write_change("export-csv")
+
+    status, output = sync(url: "http://192.168.1.20:3000")
+
+    assert_equal 1, status
+    assert_match(/192\.168\.1\.20 over http:\/\/, so the token would travel unencrypted/, output)
+  end
+
+  test "local address: localhost and 127.0.0.1 are reached over http://" do
+    goalner = scripted(projects: [ { "id" => 1, "short_name" => "TEST" } ], changes: [ { "name" => "export-csv" } ])
+    write_change("export-csv")
+    port = URI(goalner.url).port
+
+    [ "http://localhost:#{port}", "http://127.0.0.1:#{port}/" ].each do |url|
+      status, output = sync(url:)
+
+      assert_equal 0, status, output
+      assert_no_match(/unencrypted/, output)
+      assert_match(/^export-csv: skipped, already open in Goalner\.$/, output)
+    end
+    assert_equal 4, goalner.requests.size
+  end
+
+  test "https address: accepted, and contacted" do
+    write_change("export-csv")
+
+    status, output = sync(url: "https://127.0.0.1:1")
+
+    assert_equal 1, status
+    assert_match(/Goalner at https:\/\/127\.0\.0\.1:1 cannot be reached/, output)
+  end
+
+  test "other scheme or none: exit status 1 saying the address must start with https://" do
+    write_change("export-csv")
+
+    [ "ftp://goalner.example.com", "goalner.example.com" ].each do |url|
+      status, output = sync(url:)
+
+      assert_equal 1, status
+      assert_match(/GOALNER_URL must start with https:\/\/, or with http:\/\/ for a Goalner on this machine/, output)
+    end
+  end
+
+  # The token's project
+
+  test "personal token: the command syncs into its project and says so" do
+    write_change("export-csv")
+
+    status, output = sync("--dry-run")
+
+    assert_equal 0, status, output
+    assert_match(/into GOAL at #{Regexp.escape(goalner_url)}\./, output)
+    assert_match(/^GOAL \(dry run\): 1 to import, 0 skipped, 0 refused$/, output)
+  end
+
+  test "rejected token: exit status 1 saying so, and nothing imported" do
+    write_change("export-csv")
+
+    [ "glnr_two_goal_expired", "glnr_not_a_token" ].each do |token|
+      status, output = sync(token:)
+
+      assert_equal 1, status
+      assert_match(/Goalner rejected GOALNER_TOKEN: it is unknown, expired or revoked/, output)
+      assert_match(/Nothing was imported\./, output)
+    end
+    assert_nil open_change("export-csv")
+  end
+
+  test "token of several projects: exit status 1 asking for a personal token, and nothing imported" do
+    write_change("export-csv")
+    connection = create_connection_token(users(:two)).first
+
+    status, output = sync(token: connection.value)
+
+    assert_equal 1, status
+    assert_match(/GOALNER_TOKEN reaches 2 projects, and bin\/sync-specs syncs into one: use a personal API token/, output)
+    assert_nil open_change("export-csv")
+  end
+end
