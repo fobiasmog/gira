@@ -10,6 +10,7 @@ OpenSpec changes are also written outside Goalner: in a terminal with `openspec`
 - **It reads the working copy as it is**, uncommitted files included. It reads the nearest `openspec/changes/` folder at or above the current directory and doesn't use git.
 - **Without a name**, it takes every change folder directly under `openspec/changes/`, leaving out `archive/`. **With names**, it takes only those folders. A name with no folder ends the command with exit status 1 before anything is imported.
 - **Credential and project.** It reads Goalner's address from `GOALNER_URL` and a personal read-write API token from `GOALNER_TOKEN`. The token's one project is the project it syncs. Nothing else is needed, so it works the same against a local or a hosted Goalner.
+- **The token never travels unencrypted.** The address must use `https://`, or `http://` to `localhost` or a loopback address. Any other address stops the command with an error before anything is sent.
 - **What is "already in Goalner".** A folder is skipped, with a message saying why, when either:
   - the project has an open change of that name, even when the folder is named on the command line; or
   - its `tasks.md` already carries Goalner marks, which means it was imported before into a change that is no longer open.

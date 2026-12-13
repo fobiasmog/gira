@@ -22,7 +22,7 @@ Defines `bin/sync-specs`, the command that brings the OpenSpec changes written i
 - **THEN** the command ends with exit status 1, saying that it found no `openspec/changes/` folder, and sends no request
 
 ### Requirement: Goalner address and token
-The command SHALL read Goalner's address from `GOALNER_URL` and a personal API token from `GOALNER_TOKEN`. When either is missing, it SHALL end with exit status 1, naming it and saying that a read-write personal token for the project is created in Goalner's settings. It SHALL never print the token. For an `http://` address whose host is not `localhost` or a loopback address, it SHALL warn that the token is sent unencrypted.
+The command SHALL read Goalner's address from `GOALNER_URL` and a personal API token from `GOALNER_TOKEN`. When either is missing, it SHALL end with exit status 1, naming it and saying that a read-write personal token for the project is created in Goalner's settings. It SHALL never print the token.
 
 #### Scenario: Token missing
 - **WHEN** a person runs `bin/sync-specs` with `GOALNER_URL` set and no `GOALNER_TOKEN`
@@ -32,13 +32,24 @@ The command SHALL read Goalner's address from `GOALNER_URL` and a personal API t
 - **WHEN** `GOALNER_URL` is `https://goalner.example.com` and `GOALNER_TOKEN` holds a read-write token for TEST
 - **THEN** the command works with that Goalner as with a local one
 
+### Requirement: Only encrypted or local addresses
+The command SHALL accept a `GOALNER_URL` that uses `https://`, or one that uses `http://` with the host `localhost` or a loopback address (`127.0.0.0/8`, `::1`). For any other address, it SHALL end with exit status 1 before sending any request, saying that the token would travel unencrypted and that a non-local Goalner must be reached over `https://`.
+
 #### Scenario: Unencrypted address
 - **WHEN** `GOALNER_URL` is `http://goalner.example.com`
-- **THEN** the command warns that the token is sent unencrypted, and goes on
+- **THEN** the command ends with exit status 1, saying that a non-local Goalner must be reached over `https://`, and sends no request
+
+#### Scenario: Unencrypted address on the local network
+- **WHEN** `GOALNER_URL` is `http://192.168.1.20:3000`
+- **THEN** the command ends with exit status 1 in the same way, and sends no request
 
 #### Scenario: Local address
-- **WHEN** `GOALNER_URL` is `http://localhost:3000`
-- **THEN** the command prints no warning about encryption
+- **WHEN** `GOALNER_URL` is `http://localhost:3000` or `http://127.0.0.1:3000`
+- **THEN** the command goes on and contacts that Goalner
+
+#### Scenario: Other scheme
+- **WHEN** `GOALNER_URL` is `ftp://goalner.example.com` or `goalner.example.com`
+- **THEN** the command ends with exit status 1, saying that the address must start with `https://`, or `http://` for a local Goalner, and sends no request
 
 ### Requirement: The token's project
 The command SHALL sync into the one project the token reaches, and SHALL name it by its short name in its output. When Goalner rejects the token, it SHALL end with exit status 1, saying so. When the token reaches more or fewer than one project, it SHALL end with exit status 1, saying that a personal token for one project is needed. In both cases it SHALL import nothing.

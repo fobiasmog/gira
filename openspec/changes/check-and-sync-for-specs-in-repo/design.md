@@ -26,7 +26,7 @@
 ### 1. A standalone script beside the worker, sharing its HTTP client
 
 `bin/sync-specs` is a Ruby script that requires `lib/goalner_sync/cli.rb`. The code lives in `lib/goalner_sync/`:
-- `cli.rb`: parses the arguments and the environment, and maps problems to exit statuses;
+- `cli.rb`: parses the arguments and the environment, checks the address (decision 8), and maps problems to exit statuses;
 - `repository.rb`: finds the `openspec/changes/` root and the change folders, and reads a folder's files;
 - `sync.rb`: works through the folders against Goalner and prints the report.
 
@@ -93,9 +93,17 @@ A file that isn't valid UTF-8 is refused by the command, naming the file, becaus
 
 ### 7. Output
 
-There is one line per folder, starting with the folder's name and its outcome: `imported`, `skipped`, `refused`, `failed`, `would import`. The reason follows on the same line, and a validation error's fields follow on indented lines. A summary line ends the run: `TEST: 1 imported, 2 skipped, 0 refused`. The command never prints the token. The `http://` warning is printed once before anything is sent.
+There is one line per folder, starting with the folder's name and its outcome: `imported`, `skipped`, `refused`, `failed`, `would import`. The reason follows on the same line, and a validation error's fields follow on indented lines. A summary line ends the run: `TEST: 1 imported, 2 skipped, 0 refused`. The command never prints the token.
 
-### 8. Tests
+### 8. Only `https://`, or `http://` to this machine
+
+The address is checked before any request, so the token is never sent over an unencrypted connection to another machine. `URI(GOALNER_URL)` must have the scheme `https`, or the scheme `http` with the host `localhost`, an IPv4 address in `127.0.0.0/8` or `::1`. Anything else ends the command with exit status 1. That includes another scheme, no scheme, no host, or `http://` to any other host, even on the local network. The check uses `IPAddr#loopback?` for literal addresses and compares the name `localhost` as it is. It doesn't resolve names, so a host name that happens to point at `127.0.0.1` is still refused.
+
+Alternatives:
+- *Warn and go on.* This was proposed first. People decided that a token must not leave the machine unencrypted.
+- *Resolve the host and accept any name that resolves to a loopback address.* That adds DNS to the check, and a name can resolve differently later, when the request is made.
+
+### 9. Tests
 
 `test/sync/sync_specs_test.rb` serves the application with Puma, as `http_transport_test.rb` does. It runs `bin/sync-specs` as a process with `GOALNER_URL` and `GOALNER_TOKEN`, in a temporary directory holding `openspec/changes/<name>/` folders. It then asserts on the exit status, the output, the database and the files. A stand-in server is used only for answers the application can't easily be made to give: unreachable, 5xx and 429.
 
@@ -105,4 +113,4 @@ There is one line per folder, starting with the folder's name and its outcome: `
 - **[The marks are written but never committed]** → A later import by an agent from another working copy would then get 409 `keys_missing`, which carries the marked text to save, so nothing is duplicated. The report line says to commit `tasks.md`.
 - **[A folder without `tasks.md` is recorded as importing `tasks.md`]** → The change's history lists `tasks.md` among the import's paths (spec `changes`, "Change history"), although the folder had none. This is accepted as harmless, and avoids a server change.
 - **[Two people sync the same folder at once]** → The second import finds the open change. When the first created cards, the second's unmarked text is refused with 409 `keys_missing`, so no card is created twice. When the folder has no `tasks.md`, both imports land, and the change's history shows both.
-- **[An unencrypted address leaks the token]** → The command warns for `http://` to a non-loopback host. It doesn't refuse, because LAN development instances are common.
+- **[A development instance on another machine, served over plain `http://`, can't be synced to]** → The README shows two ways round it: an SSH tunnel to `localhost` (`ssh -L 3000:localhost:3000 <host>`, then `GOALNER_URL=http://localhost:3000`), or serving that instance over `https://`. This is the price of never sending the token unencrypted.
