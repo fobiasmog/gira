@@ -84,7 +84,9 @@ module GoalnerSync
 
         change = response.json
         @imported << folder.name
-        page = "#{@url}/projects/#{@project['id']}/changes/#{change['id']}"
+        # The change's page in the web app, which serves every page under
+        # /app; a change's id always names it.
+        page = "#{@url}/app/projects/#{@project['id']}/changes/#{change['id']}"
         cards = change["cards"].size
         imported = "imported with #{cards} #{cards == 1 ? 'card' : 'cards'}: #{page}"
         return report(folder, :imported, "#{imported}.") unless folder.tasks?

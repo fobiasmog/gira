@@ -68,7 +68,7 @@ POST /api/projects/{id}/openspec_changes
 
 `proposal`, `design` and `specs` are only present when the folder has them.
 
-On 200 or 201, when the folder has `tasks.md`, the command writes the response's `tasks_text` byte for byte. It writes to a temporary file in the same folder and renames it over `tasks.md`, so an interruption never leaves a half-written file. The report line then gives the number of cards and the change's page, `<GOALNER_URL>/projects/<id>/changes/<change id>`, and says to commit `tasks.md`. A 200 can only come from a race, when someone created the change between the listing and the import. It is reported as imported like a 201. When that change already has cards from `tasks.md`, the import gets 409 `keys_missing` instead, and the folder is reported as refused.
+On 200 or 201, when the folder has `tasks.md`, the command writes the response's `tasks_text` byte for byte. It writes to a temporary file in the same folder and renames it over `tasks.md`, so an interruption never leaves a half-written file. The report line then gives the number of cards and the change's page, `<GOALNER_URL>/app/projects/<id>/changes/<change id>`, and says to commit `tasks.md`. A 200 can only come from a race, when someone created the change between the listing and the import. It is reported as imported like a 201. When that change already has cards from `tasks.md`, the import gets 409 `keys_missing` instead, and the folder is reported as refused.
 
 When the write fails, the folder is reported as failed, and the line says where to recover the marks. Opening the change returns them, and an agent's next import would get them back through 409 `keys_missing`.
 

@@ -161,11 +161,18 @@ class SyncSpecsTest < ActiveSupport::TestCase
     write_change("export-csv")
     write_change("Add_Labels")
 
+    _, dry_run = sync("--dry-run")
     _, output = sync
     _, rejected = sync(token: "glnr_not_a_token")
+    write_change("fix-login")
+    _, read_only = sync(token: "glnr_two_goal_read")
 
+    assert_match(/^export-csv: imported/, output)
+    assert_match(/^Add_Labels: refused by Goalner/, output)
+    assert_not_includes dry_run, "glnr_two_goal_read_write"
     assert_not_includes output, "glnr_two_goal_read_write"
     assert_not_includes rejected, "glnr_not_a_token"
+    assert_not_includes read_only, "glnr_two_goal_read"
   end
 
   # Only encrypted or local addresses
@@ -540,5 +547,45 @@ class SyncSpecsTest < ActiveSupport::TestCase
       assert_match(/^Nothing was imported\.$/, output)
       assert_equal [ "add-labels" ], posts(goalner).map { |request| request[:body]["name"] }
     end
+  end
+
+  # Report and exit status
+
+  test "mixed run: a line for each folder, the imported one with its page, the summary, and exit status 1" do
+    import_change("add-labels")
+    write_change("add-labels")
+    write_change("Add_Labels")
+    write_change("export-csv")
+
+    status, output = sync
+
+    assert_equal 1, status, output
+    page = "#{goalner_url}/app/projects/#{goal.id}/changes/#{open_change('export-csv').id}"
+    assert_equal [ "Add_Labels: refused by Goalner: Some fields are invalid.\n", "add-labels: skipped, already open in Goalner.\n",
+      "export-csv: imported with 1 card: #{page}. Its tasks.md now carries Goalner's marks: commit it.\n" ], folder_lines(output)
+    assert_equal({ controller: "spa", action: "show", path: "projects/#{goal.id}/changes/#{open_change('export-csv').id}" },
+      Rails.application.routes.recognize_path(URI(page).path))
+    assert_equal "GOAL: 1 imported, 1 skipped, 1 refused\n", output.lines.last
+  end
+
+  test "nothing to do: every folder is listed as skipped, and exit status 0" do
+    import_change("add-labels")
+    import_change("export-csv")
+    write_change("add-labels")
+    write_change("export-csv")
+
+    status, output = sync
+
+    assert_equal 0, status, output
+    assert_equal [ "add-labels: skipped, already open in Goalner.\n", "export-csv: skipped, already open in Goalner.\n" ], folder_lines(output)
+    assert_equal "GOAL: 0 imported, 2 skipped, 0 refused\n", output.lines.last
+  end
+
+  test "no change folder: nothing is imported, and exit status 0" do
+    status, output = sync
+
+    assert_equal 0, status, output
+    assert_empty folder_lines(output)
+    assert_equal "GOAL: 0 imported, 0 skipped, 0 refused\n", output.lines.last
   end
 end
