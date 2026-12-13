@@ -322,6 +322,8 @@ jq -n --arg name add-labels --argjson artifacts "$artifacts" '{name: $name, arti
 The response lists the paths of the stored files but not their text; read one
 with `showChangeFile` (`GET /api/projects/{project_id}/changes/{change}/file?path=proposal.md`).
 A file that the last import did not send no longer belongs to the change.
+To import every change folder of a working copy at once, use `bin/sync-specs`
+(see "Syncing from a working copy" below).
 
 The returned text is the file as sent, with each heading and item ending in
 its task's key and each item done in Goalner checked:
@@ -400,6 +402,87 @@ below.
 
 This repository is developed this way: its own OpenSpec changes go on a
 Goalner board, and agents work their cards through MCP.
+
+### Syncing from a working copy
+
+Changes written outside Goalner, in a terminal with `openspec` or
+`/opsx:propose` or in another harness, reach Goalner with `bin/sync-specs`.
+Run inside a project's repository, it imports each change folder of the
+working copy that the project has no open change of, as the recipe above does,
+and writes the marked `tasks.md` back into the folder. It reads the files as
+they are on disk, uncommitted ones included, and never uses git. It needs Ruby
+alone, not the app's bundle, and works the same with a local or a hosted
+Goalner.
+
+1. Create a read-write personal API token for the project in the app, under
+   **Settings → API tokens**. The token's project is where the changes go.
+2. Put Goalner's address and the token in your environment, never in the
+   repository:
+
+   ```sh
+   export GOALNER_URL=https://goalner.example.com
+   export GOALNER_TOKEN=glnr_...
+   ```
+
+   The address must use `https://`, or `http://` to `localhost`, `127.0.0.1`
+   or `::1`, so that the token never travels unencrypted. Any other address,
+   `http://192.168.1.20:3000` included, is refused before anything is sent.
+   For a development instance on another machine, tunnel its port to this one
+   and use the local address, or serve it over `https://`:
+
+   ```sh
+   ssh -N -L 3000:localhost:3000 devbox &
+   export GOALNER_URL=http://localhost:3000
+   ```
+
+3. Run it anywhere inside the project's clone: it works on the nearest
+   `openspec/changes/` at or above the current directory. For another
+   project, run it from the Goalner checkout:
+
+   ```sh
+   cd ~/dev/mynewthing
+   ~/dev/goalner/bin/sync-specs --dry-run     # what it would do; changes nothing
+   ~/dev/goalner/bin/sync-specs               # every change folder but archive/
+   ~/dev/goalner/bin/sync-specs export-csv    # only the folders named
+   ```
+
+   It prints a line for each folder and a summary:
+
+   ```
+   Syncing the changes of /home/me/dev/mynewthing/openspec/changes into MNT at https://goalner.example.com.
+   add-labels: skipped, already open in Goalner.
+   export-csv: imported with 2 cards: https://goalner.example.com/app/projects/4/changes/31. Its tasks.md now carries Goalner's marks: commit it.
+   MNT: 1 imported, 1 skipped, 0 refused
+   ```
+
+4. Commit the marked `tasks.md` files. Later imports, by an agent or by
+   hand, find the cards by their marks.
+5. Before you ask Goalner's agents for a step of a synced change, such as
+   Implement, merge its folder with the marked `tasks.md` into `main`: the
+   worker cuts the change's branch from `main`, so a folder that lives only on
+   your feature branch is missing from the agent's worktree. The worker also
+   refuses a change whose name is already a branch in its clone, so delete
+   or rename a local branch named after the change first.
+
+What it does with each folder:
+
+- **skips** it when the project has an open change of its name, even when the
+  folder is named on the command line, or when its `tasks.md` already carries
+  Goalner marks, as after an import into a change since archived. Nothing is
+  sent for it and it is not changed. To update a change Goalner already has,
+  import it as shown above;
+- **imports** it otherwise: `proposal.md`, `design.md`, each
+  `specs/<capability>/spec.md` and `tasks.md`, as they are. A folder without
+  `tasks.md` gets no cards, and no `tasks.md` is written for it;
+- **refuses** it when Goalner does, such as for an invalid name or a file
+  over the limits, with Goalner's reason, and goes on with the next folder. A
+  file that is not UTF-8 is refused before anything is sent.
+
+An unreachable Goalner, a server error, a rejected or read-only token, or the
+rate limit stops the command at once, naming the folders already imported.
+The exit status is 0 when no folder was refused or failed, and 1 otherwise;
+skipped folders are fine. Archived folders (`openspec/changes/archive/`) and
+the main specs (`openspec/specs/`) are never synced.
 
 ## Running agents
 
