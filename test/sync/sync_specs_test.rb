@@ -588,4 +588,43 @@ class SyncSpecsTest < ActiveSupport::TestCase
     assert_empty folder_lines(output)
     assert_equal "GOAL: 0 imported, 0 skipped, 0 refused\n", output.lines.last
   end
+
+  # Dry run
+
+  test "dry run: the open change is skipped, the other listed with its files, and nothing imported or written" do
+    import_change("add-labels")
+    write_change("add-labels")
+    write_change("export-csv")
+
+    assert_no_difference -> { Change.count } do
+      status, output = sync("--dry-run")
+
+      assert_equal 0, status, output
+      assert_match(/^Dry run: nothing is changed\. Syncing the changes of /, output)
+      assert_equal [ "add-labels: skipped, already open in Goalner.\n", "export-csv: would import proposal.md, tasks.md\n" ], folder_lines(output)
+      assert_equal "GOAL (dry run): 1 to import, 1 skipped, 0 refused\n", output.lines.last
+    end
+    assert_nil open_change("export-csv")
+    assert_equal TASKS, change_file("export-csv", "tasks.md")
+  end
+
+  test "dry run: only the GET requests are sent, and local refusals and skips are reported" do
+    goalner = scripted
+    write_change("add-labels", { "proposal.md" => "caf\xE9\n".b, "tasks.md" => TASKS })
+    write_change("export-csv", { "tasks.md" => TASKS.sub("## 1. Model", "## 1. Model <!-- goalner:TEST-40 -->") })
+    write_change("fix-login")
+    write_change("notes", { "README.txt" => "x" })
+    before = change_files
+
+    status, output = sync("--dry-run", url: goalner.url)
+
+    assert_equal 1, status, output
+    assert_equal [ "add-labels: refused, proposal.md is not valid UTF-8 text.\n",
+      "export-csv: skipped, its tasks.md carries Goalner marks of a change that is no longer open in Goalner, such as one archived there. Remove the marks to import it as a new change.\n",
+      "fix-login: would import proposal.md, tasks.md\n",
+      "notes: skipped, it holds no OpenSpec file (proposal.md, design.md, tasks.md or specs/<capability>/spec.md).\n" ], folder_lines(output)
+    assert_equal "TEST (dry run): 1 to import, 2 skipped, 1 refused\n", output.lines.last
+    assert_equal [ "GET" ], goalner.requests.map { |request| request[:method] }.uniq
+    assert_equal before, change_files
+  end
 end

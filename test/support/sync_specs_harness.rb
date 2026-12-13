@@ -58,6 +58,15 @@ module SyncSpecsHarness
 
   def change_file(name, path) = File.binread(File.join(changes_dir, name, path))
 
+  # Every file under openspec/changes/ with its bytes, to show that a run
+  # wrote nothing.
+  def change_files
+    Dir.glob("**/*", File::FNM_DOTMATCH, base: changes_dir).sort.filter_map do |path|
+      full = File.join(changes_dir, path)
+      [ path, File.binread(full) ] if File.file?(full)
+    end
+  end
+
   # Runs git in the working copy, as a stand-in committer.
   def git(*args)
     env = { "GIT_AUTHOR_NAME" => "Test", "GIT_AUTHOR_EMAIL" => "test@example.com", "GIT_COMMITTER_NAME" => "Test",
