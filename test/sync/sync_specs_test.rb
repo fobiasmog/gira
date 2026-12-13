@@ -337,4 +337,48 @@ class SyncSpecsTest < ActiveSupport::TestCase
     assert_equal 0, status, output
     assert_equal [ [ "GET", "/api/projects" ], [ "GET", "/api/projects/1/changes" ] ], goalner.requests.map { |request| request.values_at(:method, :path) }
   end
+
+  # Import a folder
+
+  test "every file: the change is imported with its files as read, its cards, and by the token's owner" do
+    tasks = TASKS + "\n## 2. API\n\n- [ ] 2.1 Add the route\n"
+    files = { "proposal.md" => "# Proposal\n\nCaf\u00e9, with \u201cquotes\u201d.\r\n", "design.md" => "# Design\n", "specs/export/spec.md" => "# Export\n",
+      "specs/identity/user-auth/spec.md" => "# User auth\n", "tasks.md" => tasks }
+    write_change("export-csv", files)
+
+    status, output = sync
+
+    assert_equal 0, status, output
+    assert_match(/^export-csv: imported with 2 cards/, output)
+    change = open_change("export-csv")
+    assert_equal "proposed", change.phase
+    assert_equal users(:two), change.imported_by
+    assert_equal [ "export-csv: 1. Model", "export-csv: 2. API" ], change.tasks.roots.in_column_order.map(&:title)
+    assert_equal files.except("tasks.md").to_a, change.files.in_order.pluck(:path, :text)
+  end
+
+  test "no tasks.md: the change is imported with its files and no cards, and no tasks.md is written" do
+    write_change("add-tags", { "proposal.md" => "# Tags\n" })
+
+    status, output = sync
+
+    assert_equal 0, status, output
+    assert_match(/^add-tags: imported with 0 cards: \S+\.$/, output)
+    change = open_change("add-tags")
+    assert_equal [ [ "proposal.md", "# Tags\n" ] ], change.files.pluck(:path, :text)
+    assert_empty change.tasks
+    assert_not File.exist?(File.join(changes_dir, "add-tags", "tasks.md"))
+  end
+
+  test "only the files that exist are sent, and an empty tasks text without tasks.md" do
+    goalner = scripted(imports: [ ScriptedGoalner.imported(7, "", cards: 0), ScriptedGoalner.imported(8, TASKS) ])
+    write_change("add-tags", { "design.md" => "# Design\n" })
+    write_change("export-csv", { "specs/export/spec.md" => "# Export\n", "tasks.md" => TASKS })
+
+    status, output = sync(url: goalner.url)
+
+    assert_equal 0, status, output
+    assert_equal [ { "name" => "add-tags", "artifacts" => { "tasks" => "", "design" => "# Design\n" } },
+      { "name" => "export-csv", "artifacts" => { "tasks" => TASKS, "specs" => { "export" => "# Export\n" } } } ], posts(goalner).map { |request| request[:body] }
+  end
 end
