@@ -381,4 +381,69 @@ class SyncSpecsTest < ActiveSupport::TestCase
     assert_equal [ { "name" => "add-tags", "artifacts" => { "tasks" => "", "design" => "# Design\n" } },
       { "name" => "export-csv", "artifacts" => { "tasks" => TASKS, "specs" => { "export" => "# Export\n" } } } ], posts(goalner).map { |request| request[:body] }
   end
+
+  # Marks written back
+
+  test "marked: tasks.md is replaced by the marked text Goalner returned, and is otherwise unchanged" do
+    write_change("export-csv")
+    File.chmod(0o640, File.join(changes_dir, "export-csv", "tasks.md"))
+
+    status, output = sync
+
+    assert_equal 0, status, output
+    assert_match(/^export-csv: imported with 1 card: \S+\. Its tasks\.md now carries Goalner's marks: commit it\.$/, output)
+    change = open_change("export-csv")
+    card = change.tasks.roots.sole
+    marked = change_file("export-csv", "tasks.md")
+    assert_equal change.current_tasks_text, marked
+    assert_includes marked, "## 1. Model <!-- goalner:#{card.key} -->\n"
+    assert_includes marked, "- [ ] 1.1 Add the table <!-- goalner:#{card.subtasks.first.key} -->\n"
+    assert_equal TASKS, marked.gsub(/ <!-- goalner:GOAL-\d+ -->/, "")
+    assert_equal 0o640, File.stat(File.join(changes_dir, "export-csv", "tasks.md")).mode & 0o7777
+    assert_equal [ "proposal.md", "tasks.md" ], Dir.children(File.join(changes_dir, "export-csv")).sort
+  end
+
+  test "synced again: the imported folder is skipped as already open, and no card is created" do
+    write_change("export-csv")
+    sync
+
+    assert_no_difference -> { Task.count } do
+      status, output = sync
+
+      assert_equal 0, status, output
+      assert_equal [ "export-csv: skipped, already open in Goalner.\n" ], folder_lines(output)
+    end
+  end
+
+  test "not committed: the marked tasks.md is changed in the working copy, and nothing is staged or committed" do
+    git("init", "-q", "-b", "main")
+    write_change("export-csv")
+    git("add", ".")
+    git("commit", "-q", "-m", "First")
+    head = git("rev-parse", "HEAD")
+
+    status, output = sync
+
+    assert_equal 0, status, output
+    assert_equal " M openspec/changes/export-csv/tasks.md\n", git("status", "--porcelain")
+    assert_equal head, git("rev-parse", "HEAD")
+  end
+
+  test "a failed write: the folder is reported as failed, saying where its marks are, and the command goes on" do
+    write_change("export-csv")
+    write_change("fix-login")
+    locked = File.join(changes_dir, "export-csv")
+    File.chmod(0o555, locked)
+
+    status, output = sync
+    File.chmod(0o755, locked)
+
+    assert_equal 1, status, output
+    assert_match(/^export-csv: failed: imported with 1 card: \S+, but writing tasks\.md failed \(.*Permission denied.*\)\. Copy its marked text from the change in Goalner into tasks\.md before you edit it\.$/, output)
+    assert_match(/^fix-login: imported with 1 card/, output)
+    assert_match(/^GOAL: 1 imported, 0 skipped, 0 refused, 1 failed$/, output)
+    assert open_change("export-csv")
+    assert_equal TASKS, change_file("export-csv", "tasks.md")
+    assert_equal [ "proposal.md", "tasks.md" ], Dir.children(locked).sort
+  end
 end
