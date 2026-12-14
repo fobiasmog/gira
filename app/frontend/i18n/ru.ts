@@ -285,6 +285,7 @@ export const ru: Messages = {
     waiting: "Ждёт вас",
     phase: "Фаза: {phase}",
     phases: { idea: "Идея", exploring: "Исследование", proposed: "Предложено", implementing: "Реализация", done: "Готово" },
+    changeCount: { one: "{count} изменение", few: "{count} изменения", many: "{count} изменений", other: "{count} изменения" },
     agent: "Агент",
     agentHint: "Агент, который будет работать над изменением. Выбор пока ничего не запрашивает.",
     anyAgent: "Любой свободный агент",

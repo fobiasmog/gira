@@ -21,6 +21,7 @@ class RequestClaimRaceTest < ActionDispatch::IntegrationTest
     ChangeEvent.where(change: @change).delete_all
     ChangeRequest.where(change: @change).delete_all
     @change.delete
+    @agents.each { |agent| agent.user.avatar.purge } # every new user gets one, and delete_all would leave its blob
     ApiToken.where(user_id: user_ids).delete_all
     Membership.where(user_id: user_ids).delete_all
     Agent.where(user_id: user_ids).delete_all

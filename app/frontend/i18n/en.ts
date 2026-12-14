@@ -293,6 +293,7 @@ export const en = {
     waiting: "Waiting for you",
     phase: "Phase: {phase}",
     phases: { idea: "Idea", exploring: "Exploring", proposed: "Proposed", implementing: "Implementing", done: "Done" },
+    changeCount: { one: "{count} change", other: "{count} changes" },
     agent: "Agent",
     agentHint: "The agent that will work on the change. Picking it asks for nothing yet.",
     anyAgent: "Any free agent",

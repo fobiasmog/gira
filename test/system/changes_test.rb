@@ -1,7 +1,9 @@
 require "application_system_test_case"
 
 # Spec web-client: "Board change tabs", "Board change summary", "Archiving a
-# change", "Changes screen" and "New change dialog".
+# change", "Changes screen", "Moving tasks on the changes screen", "Archived
+# changes on the changes screen", "Changes grouped by phase", "Collapsible
+# phase groups" and "New change dialog".
 class ChangesTest < ApplicationSystemTestCase
   setup do
     @project = projects(:goal)
@@ -372,6 +374,22 @@ class ChangesTest < ApplicationSystemTestCase
     within(".column", text: "Work", match: :first) { assert_text "TEST-9" }
   end
 
+  test "move a task into another change: it is listed under that change and keeps its column" do
+    login = create_change("fix-login")
+    export = create_change("export-csv")
+    task("TEST-9", change: login, status: :goal_work)
+    visit "/app/projects/#{@project.id}/changes"
+
+    within(change_section("fix-login")) { click_button "Move GOAL-1" }
+    within(".menu__heading + [role=group]") { click_button "export-csv" }
+
+    assert_text "GOAL-1 moved to export-csv"
+    within(change_section("fix-login")) { assert_text "No tasks in this change yet." }
+    within(change_section("export-csv")) { assert_text "TEST-9" }
+    moved = Task.find_by!(title: "TEST-9")
+    assert_equal [ export, statuses(:goal_work) ], [ moved.change, moved.status ]
+  end
+
   test "cards of tasks.md offer no move menu, a task added by hand does" do
     labels = import("add-labels", "## 1. Model\n- [ ] 1.1 Table\n")
     task("Added by hand", change: labels)
@@ -417,6 +435,24 @@ class ChangesTest < ApplicationSystemTestCase
     end
   end
 
+  test "archived changes: most recently archived first, each linking to its page, its tasks hidden until expanded" do
+    login = create_change("fix-login")
+    labels = create_change("add-labels")
+    task("Login task", change: login)
+    travel_to(1.day.ago) { login.archive! }
+    labels.archive!
+    visit "/app/projects/#{@project.id}/changes"
+
+    find("summary", text: "Archived changes (2)").click
+
+    assert_equal [ "add-labels", "fix-login" ], all(".archived-change .change__name").map(&:text)
+    assert_link "add-labels", href: "/app/projects/#{@project.id}/changes/#{labels.id}"
+    assert_link "fix-login", href: "/app/projects/#{@project.id}/changes/#{login.id}"
+    assert_no_text "Login task"
+    within(".archived-change", text: "fix-login") { click_button "Tasks of fix-login" }
+    assert_text "Login task"
+  end
+
   test "a section can be closed and opened again" do
     labels = create_change("add-labels")
     task("Model", change: labels)
@@ -450,6 +486,133 @@ class ChangesTest < ApplicationSystemTestCase
 
     click_link "export-csv"
     assert_current_path "/app/projects/#{@project.id}/changes/export-csv"
+  end
+
+  # Changes grouped by phase
+
+  def changes_path = "/app/projects/#{@project.id}/changes"
+
+  def in_phase(name, phase)
+    create_change(name).tap { |change| change.update!(phase: phase) }
+  end
+
+  # An implementing change whose cards are all done, which the list reports as Done.
+  def done_change(name)
+    in_phase(name, "implementing").tap { |change| task("Finished #{name}", change: change, status: :goal_done) }
+  end
+
+  # Each shown group: its phase, its count, and the names of its changes in order.
+  def phase_groups
+    all(".phase-group").map do |group|
+      [ group.find(".phase-group__name").text, group.find(".phase-group__title .badge [aria-hidden]").text, group.all(".change__name").map(&:text) ]
+    end
+  end
+
+  test "groups: Done, Implementing, Proposed, Exploring, Idea, each heading with its count, and none for a phase with no change" do
+    create_change("fix-login")
+    in_phase("export-csv", "implementing")
+    in_phase("add-labels", "proposed")
+    done_change("old-work")
+    travel(1.minute) { create_change("dark-mode") }
+    visit changes_path
+
+    assert_equal [
+      [ "Done", "1", [ "old-work" ] ], [ "Implementing", "1", [ "export-csv" ] ], [ "Proposed", "1", [ "add-labels" ] ],
+      [ "Idea", "2", [ "dark-mode", "fix-login" ] ]
+    ], phase_groups
+    assert_equal [ "Done", "Implementing", "Proposed", "Idea" ], all("h2.phase-group__title .phase-group__name").map(&:text)
+    within(".phase-group", text: "old-work") { assert_selector ".badge .visually-hidden", text: "1 change", visible: :all }
+    within(".phase-group", text: "dark-mode") { assert_selector ".badge .visually-hidden", text: "2 changes", visible: :all }
+    assert_selector "h3.change__title", text: "export-csv"
+  end
+
+  test "in a group, the changes waiting for people come first" do
+    labels = in_phase("add-labels", "proposed")
+    travel(1.minute) { in_phase("export-csv", "proposed") }
+    waiting_for_people(labels)
+    visit changes_path
+
+    assert_equal [ [ "Proposed", "2", [ "add-labels", "export-csv" ] ] ], phase_groups
+  end
+
+  test "in a group, newest first" do
+    create_change("fix-login")
+    travel(1.minute) { create_change("dark-mode") }
+    visit changes_path
+
+    assert_equal [ [ "Idea", "2", [ "dark-mode", "fix-login" ] ] ], phase_groups
+  end
+
+  test "archiving a group's last change removes its heading and lists the change under the archived ones" do
+    done_change("old-work")
+    create_change("fix-login")
+    visit changes_path
+    assert_equal [ "Done", "Idea" ], phase_groups.map(&:first)
+
+    within(change_section("old-work")) { click_button "Archive only: old-work" }
+    within("dialog[open]") { click_button "Archive only" }
+
+    assert_text "“old-work” was archived"
+    assert_equal [ [ "Idea", "1", [ "fix-login" ] ] ], phase_groups
+    find("summary", text: "Archived changes (1)").click
+    assert_selector ".archived-change", text: "old-work"
+  end
+
+  # Collapsible phase groups
+
+  def group_toggle(phase) = find(".phase-group__toggle", text: phase)
+
+  test "collapse a group and open it again: its sections hide, its heading and count stay, the other groups do not change" do
+    create_change("fix-login")
+    in_phase("export-csv", "implementing")
+    visit changes_path
+    assert_selector ".phase-group__toggle[aria-expanded=true]", count: 2
+    assert_equal "phase-idea", group_toggle("Idea")["aria-controls"]
+
+    group_toggle("Idea").click
+
+    assert_selector ".phase-group__toggle[aria-expanded=false]", text: "Idea"
+    assert_no_selector ".change__name", text: "fix-login"
+    assert_equal [ [ "Implementing", "1", [ "export-csv" ] ], [ "Idea", "1", [] ] ], phase_groups
+
+    group_toggle("Idea").click
+
+    assert_selector ".phase-group__toggle[aria-expanded=true]", text: "Idea"
+    assert_equal [ [ "Implementing", "1", [ "export-csv" ] ], [ "Idea", "1", [ "fix-login" ] ] ], phase_groups
+  end
+
+  test "a section closed before its group collapses is still closed when the group opens again" do
+    task("Login task", change: create_change("fix-login"))
+    task("Dark task", change: travel(1.minute) { create_change("dark-mode") })
+    visit changes_path
+    assert_text "Dark task"
+    within(change_section("fix-login")) { click_button "Tasks of fix-login" }
+    assert_no_text "Login task"
+
+    group_toggle("Idea").click
+    assert_no_text "Dark task"
+    group_toggle("Idea").click
+
+    within(change_section("fix-login")) do
+      assert_selector "button.change__toggle[aria-expanded=false]"
+      assert_no_text "Login task"
+    end
+    within(change_section("dark-mode")) do
+      assert_selector "button.change__toggle[aria-expanded=true]"
+      assert_text "Dark task"
+    end
+  end
+
+  test "every group starts open when the screen loads again" do
+    create_change("fix-login")
+    visit changes_path
+    group_toggle("Idea").click
+    assert_no_selector ".change__name", text: "fix-login"
+
+    refresh
+
+    assert_selector ".phase-group__toggle[aria-expanded=true]", text: "Idea"
+    assert_selector ".change__name", text: "fix-login"
   end
 
   test "with an idea: the change's page shows it" do

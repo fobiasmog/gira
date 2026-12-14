@@ -105,8 +105,9 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
 
   # Change lists and statistics
 
-  test "open changes newest first with root task counts; none of them is active" do
+  test "open changes newest first whatever their phase, with root task counts; none of them is active" do
     labels = create_change("add-labels")
+    labels.update!(phase: "implementing")
     travel 1.minute
     create_change("export-csv")
     cards = [ create_task("A", change: labels), create_task("B", change: labels), create_task("C", change: labels, status: statuses(:goal_done)) ]
@@ -116,6 +117,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_equal %w[export-csv add-labels], names
+    assert_equal %w[idea implementing], response.parsed_body.map { it["phase"] }
     assert_equal({ "by_status" => { statuses(:goal_todo).id.to_s => 2, statuses(:goal_done).id.to_s => 1 }, "total" => 3 },
       response.parsed_body.last["task_counts"])
     assert response.parsed_body.none? { |change| change.key?("active") }

@@ -1,10 +1,10 @@
 import { mock, test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  agentState, asksForReply, boardProgress, canAskStep, countsProgress, nextStep, refresher, statusLine, threadEntries,
-  typedChangeName, unfinished,
+  agentState, asksForReply, boardProgress, canAskStep, countsProgress, nextStep, PHASE_GROUP_ORDER, phaseGroups, refresher, statusLine,
+  threadEntries, typedChangeName, unfinished,
 } from "./changes.ts"
-import type { ChangeAgent, ChangeEvent, ChangeRequest, Comment, ProjectAgent, UserCard } from "../api/types.ts"
+import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, ProjectAgent, UserCard } from "../api/types.ts"
 
 const columns = [{ id: 1, done: false }, { id: 2, done: false }, { id: 3, done: true }]
 
@@ -23,6 +23,35 @@ test("listed progress: from the counts per column, keyed by column id", () => {
 test("unfinished cards: those not in the done column", () => {
   assert.equal(unfinished({ done: 1, total: 4 }), 3)
   assert.equal(unfinished({ done: 2, total: 2 }), 0)
+})
+
+// Changes as the list gives them, newest first.
+const inList = (phase: ChangePhase, name: string, waiting = false) => ({ name, phase, waiting_for_people: waiting })
+const grouped = (groups: { phase: ChangePhase; changes: { name: string }[] }[]) =>
+  groups.map((group) => [group.phase, group.changes.map((change) => change.name)])
+
+test("phase groups: Done, Implementing, Proposed, Exploring, Idea, leaving out the phases with no change", () => {
+  assert.deepEqual(PHASE_GROUP_ORDER, ["done", "implementing", "proposed", "exploring", "idea"])
+  const changes = [inList("idea", "fix-login"), inList("implementing", "export-csv"), inList("proposed", "add-labels"), inList("done", "old-work")]
+
+  assert.deepEqual(grouped(phaseGroups(changes)), [
+    ["done", ["old-work"]], ["implementing", ["export-csv"]], ["proposed", ["add-labels"]], ["idea", ["fix-login"]],
+  ])
+})
+
+test("phase groups: in a group, the changes waiting for people first, each part in the list's order", () => {
+  const changes = [
+    inList("proposed", "newest"), inList("proposed", "waiting-new", true), inList("idea", "dark-mode"),
+    inList("proposed", "older"), inList("proposed", "waiting-old", true), inList("idea", "fix-login"),
+  ]
+
+  assert.deepEqual(grouped(phaseGroups(changes)), [
+    ["proposed", ["waiting-new", "waiting-old", "newest", "older"]], ["idea", ["dark-mode", "fix-login"]],
+  ])
+})
+
+test("phase groups: none for no change", () => {
+  assert.deepEqual(phaseGroups([]), [])
 })
 
 test("a typed name: capitals to lowercase and spaces to hyphens, one character for one", () => {
