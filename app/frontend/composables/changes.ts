@@ -30,6 +30,28 @@ export function unfinished(progress: ChangeProgress): number {
   return progress.total - progress.done
 }
 
+// The order of the phase groups on the changes screen (spec web-client,
+// "Changes grouped by phase"): the changes furthest along first, ideas last.
+export const PHASE_GROUP_ORDER: readonly ChangePhase[] = ["done", "implementing", "proposed", "exploring", "idea"]
+
+export interface PhaseGroup<T> {
+  phase: ChangePhase
+  changes: T[]
+}
+
+// Open changes grouped by their reported phase, in PHASE_GROUP_ORDER, leaving
+// out the phases with no change. In a group, the changes waiting for people
+// come first, then the others, each part in the given order: the list's
+// newest first.
+export function phaseGroups<T extends Pick<Change, "phase" | "waiting_for_people">>(changes: readonly T[]): PhaseGroup<T>[] {
+  return PHASE_GROUP_ORDER
+    .map((phase) => {
+      const inPhase = changes.filter((change) => change.phase === phase)
+      return { phase, changes: [...inPhase.filter((change) => change.waiting_for_people), ...inPhase.filter((change) => !change.waiting_for_people)] }
+    })
+    .filter((group) => group.changes.length > 0)
+}
+
 // A change name as it is typed: capitals become lowercase and spaces become
 // hyphens (spec web-client, "New change dialog"). One character stays one
 // character, so the caret can stay where it was; anything else the server
