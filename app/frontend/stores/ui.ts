@@ -2,6 +2,7 @@ import { defineStore } from "pinia"
 import { computed, nextTick, ref } from "vue"
 import { ApiError } from "../api/client.ts"
 import { errorMessage } from "../api/errors.ts"
+import type { ThreadOrder } from "../composables/changes.ts"
 
 export interface Toast {
   id: number
@@ -11,6 +12,7 @@ export interface Toast {
 
 const TOAST_MS = 5000
 const SIDEBAR_KEY = "goalner.sidebarCollapsed"
+const THREAD_ORDER_KEY = "goalner.threadOrder"
 
 // Storage can be blocked (private mode, site data disabled); the preference
 // is then kept for this page only.
@@ -47,6 +49,16 @@ export const useUiStore = defineStore("ui", () => {
   function toggleSidebar() {
     sidebarCollapsed.value = !sidebarCollapsed.value
     writeStored(SIDEBAR_KEY, String(sidebarCollapsed.value))
+  }
+
+  // The order of change threads, one choice for every change; anything but
+  // a remembered "newest" is oldest first (spec web-client, "Remembered
+  // thread order").
+  const threadOrder = ref<ThreadOrder>(readStored(THREAD_ORDER_KEY) === "newest" ? "newest" : "oldest")
+
+  function setThreadOrder(order: ThreadOrder) {
+    threadOrder.value = order
+    writeStored(THREAD_ORDER_KEY, order)
   }
 
   async function announce(message: string) {
@@ -89,5 +101,6 @@ export const useUiStore = defineStore("ui", () => {
 
   return {
     loading, notFound, load, fail, toasts, toast, dismiss, announcement, announce, sidebarCollapsed, toggleSidebar,
+    threadOrder, setThreadOrder,
   }
 })

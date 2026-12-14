@@ -59,6 +59,28 @@ test("the thread: a history line comes before a comment of the same time, and or
   assert.deepEqual(threadEntries([], []), [])
 })
 
+const entryNames = (entries: ReturnType<typeof threadEntries>) =>
+  entries.map((entry) => (entry.kind === "comment" ? `comment ${entry.comment.id}` : `event ${entry.event.kind} ${entry.event.phase}`))
+
+test("the thread in both orders: oldest first by default, and newest first the same entries reversed", () => {
+  const comments = [comment(2, "2026-11-17T10:48:00.000Z"), comment(3, "2026-11-17T11:02:00.000Z")]
+  const history = [event("exploring", "2026-11-17T10:42:00.000Z"), event(null, "2026-11-17T14:05:00.000Z"), event("proposed", "2026-11-17T14:05:00.000Z")]
+  const oldest = ["event phase exploring", "comment 2", "comment 3", "event import null", "event phase proposed"]
+
+  assert.deepEqual(entryNames(threadEntries(comments, history)), oldest)
+  assert.deepEqual(entryNames(threadEntries(comments, history, "oldest")), oldest)
+  assert.deepEqual(entryNames(threadEntries(comments, history, "newest")), [...oldest].reverse())
+  assert.deepEqual(threadEntries([], [], "newest"), [])
+})
+
+test("the thread newest first: a comment comes before a history line of the same time, and order is reversed within each", () => {
+  const at = "2026-11-17T10:42:00.123Z"
+  const entries = threadEntries([comment(1, at), comment(2, at)], [event("exploring", at)], "newest")
+
+  assert.deepEqual(entries.map((entry) => entry.kind), ["comment", "comment", "event"])
+  assert.deepEqual(entries.flatMap((entry) => (entry.kind === "comment" ? [entry.comment.id] : [])), [2, 1])
+})
+
 
 // Requests and agents
 

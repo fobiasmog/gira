@@ -21,7 +21,7 @@ import { tasksApi } from "../api/tasks.ts"
 import { ApiError } from "../api/client.ts"
 import { CHANGE_PHASES, type ChangeDetail, type ChangeEvent, type Comment, type ProjectAgent } from "../api/types.ts"
 import {
-  asksForReply, boardProgress, canAskStep, nextStep, refresher, statusLine, threadEntries, unfinished,
+  asksForReply, boardProgress, canAskStep, nextStep, refresher, statusLine, threadEntries, unfinished, type ThreadOrder,
 } from "../composables/changes.ts"
 import { boardLocation, changeLocation } from "../router/routes.ts"
 import { OTHER_TAB, useBoardStore } from "../stores/board.ts"
@@ -265,9 +265,33 @@ async function storeIdea() {
   }
 }
 
-// Thread
+// Thread, in the order the member chose (spec web-client, "Thread order"
+// and "Remembered thread order"). The comment field and the list are two
+// keyed blocks that swap places, so that switching moves the field with its
+// attached files instead of creating it again (change-spec-thread-order
+// design.md, decision 4).
 
-const entries = computed(() => threadEntries(comments.value, change.value?.history ?? []))
+const THREAD_ORDERS: ThreadOrder[] = ["oldest", "newest"]
+const entries = computed(() => threadEntries(comments.value, change.value?.history ?? [], ui.threadOrder))
+const threadParts = computed(() => {
+  if (!isOpen.value) return ["list"] as const
+  return ui.threadOrder === "newest" ? (["form", "list"] as const) : (["list", "form"] as const)
+})
+
+// "Jump to newest", offered while the thread is oldest first: it scrolls the
+// newest entry to the top of the window and focuses it, and leaves the
+// comment field below it alone (spec web-client, "Jump to newest";
+// change-spec-thread-order design.md, decision 5).
+const NEWEST_ENTRY_ID = "change-thread-newest"
+const isNewest = (index: number) => index === (ui.threadOrder === "newest" ? 0 : entries.value.length - 1)
+const canJump = computed(() => ui.threadOrder === "oldest" && entries.value.length > 0)
+
+function jumpToNewest() {
+  const newest = document.getElementById(NEWEST_ENTRY_ID)
+  if (!newest) return
+  newest.scrollIntoView({ block: "start" })
+  newest.focus({ preventScroll: true })
+}
 
 const EVENT_ICONS: Record<ChangeEvent["kind"], IconName> = {
   phase: "flag", import: "description", request: "robot", release: "logout", block: "close", restart: "undo",
@@ -514,29 +538,49 @@ async function archive() {
         </section>
 
         <section class="change-section" aria-labelledby="change-thread">
-          <h2 id="change-thread" class="section-title">
-            {{ t("changePage.thread") }} <span v-if="comments.length" class="badge">{{ comments.length }}</span>
-          </h2>
-          <ol v-if="entries.length" role="list" class="thread">
-            <template v-for="entry in entries" :key="entry.kind === 'comment' ? `comment-${entry.comment.id}` : eventKey(entry.at, entry.event)">
-              <CommentItem
-                v-if="entry.kind === 'comment'"
-                :comment="entry.comment"
-                :editable="isOpen && entry.comment.author.id === profile?.id"
-                :save="(body: string) => saveComment(entry.comment, body)"
-                :remove="() => removeComment(entry.comment)"
-              />
-              <li v-else class="thread-event">
-                <AppIcon :name="EVENT_ICONS[entry.event.kind]" :size="16" />
-                <span>
-                  {{ historyText(entry.event) }}
-                  <time :datetime="entry.event.created_at" class="thread-event__time">· {{ formatDateTime(language, entry.event.created_at) }}</time>
-                </span>
-              </li>
-            </template>
-          </ol>
-          <p v-else class="muted small">{{ t("changePage.noComments") }}</p>
-          <CommentForm v-if="isOpen" v-model:body="draft" :post="postComment" :note="replyNote" />
+          <div class="row row--wrap thread-heading">
+            <h2 id="change-thread" class="section-title grow">
+              {{ t("changePage.thread") }} <span v-if="comments.length" class="badge">{{ comments.length }}</span>
+            </h2>
+            <button v-if="canJump" type="button" class="button button--text thread-heading__jump" @click="jumpToNewest">
+              <AppIcon name="expand_more" :size="18" />{{ t("changePage.jumpToNewest") }}
+            </button>
+            <div role="group" class="segmented" :aria-label="t('changePage.threadOrder')">
+              <button
+                v-for="each in THREAD_ORDERS"
+                :key="each"
+                type="button"
+                :aria-pressed="ui.threadOrder === each ? 'true' : 'false'"
+                @click="ui.setThreadOrder(each)"
+              >
+                {{ t(`changePage.${each}First`) }}
+              </button>
+            </div>
+          </div>
+          <template v-for="part in threadParts" :key="part">
+            <CommentForm v-if="part === 'form'" v-model:body="draft" :post="postComment" :note="replyNote" />
+            <ol v-else-if="entries.length" role="list" class="thread">
+              <template v-for="(entry, index) in entries" :key="entry.kind === 'comment' ? `comment-${entry.comment.id}` : eventKey(entry.at, entry.event)">
+                <CommentItem
+                  v-if="entry.kind === 'comment'"
+                  :id="isNewest(index) ? NEWEST_ENTRY_ID : undefined"
+                  :tabindex="isNewest(index) ? -1 : undefined"
+                  :comment="entry.comment"
+                  :editable="isOpen && entry.comment.author.id === profile?.id"
+                  :save="(body: string) => saveComment(entry.comment, body)"
+                  :remove="() => removeComment(entry.comment)"
+                />
+                <li v-else :id="isNewest(index) ? NEWEST_ENTRY_ID : undefined" :tabindex="isNewest(index) ? -1 : undefined" class="thread-event">
+                  <AppIcon :name="EVENT_ICONS[entry.event.kind]" :size="16" />
+                  <span>
+                    {{ historyText(entry.event) }}
+                    <time :datetime="entry.event.created_at" class="thread-event__time">· {{ formatDateTime(language, entry.event.created_at) }}</time>
+                  </span>
+                </li>
+              </template>
+            </ol>
+            <p v-else class="muted small">{{ t("changePage.noComments") }}</p>
+          </template>
         </section>
       </div>
 
@@ -739,6 +783,8 @@ async function archive() {
 }
 
 .thread { display: grid; gap: var(--space-4); }
+.thread-heading { gap: var(--space-2) var(--space-3); }
+.thread-heading__jump { --target-size: 32px; padding-inline: var(--space-2); }
 
 .thread-event {
   display: flex;
