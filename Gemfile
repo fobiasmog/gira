@@ -48,7 +48,7 @@ gem "doorkeeper", "5.9.9"
 
 # Signs MCP access tokens in the application, and verifies them in the MCP
 # server (decisions 2 and 9) [https://github.com/jwt/ruby-jwt]
-gem "jwt", "~> 3.3", groups: %i[default mcp]
+gem "jwt", "~> 3.4", groups: %i[default mcp]
 
 # The MCP server (mcp/, bin/mcp), a separate process. Rails requires only
 # Rails.groups, so it never loads these [https://github.com/modelcontextprotocol/ruby-sdk]
