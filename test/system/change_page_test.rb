@@ -312,6 +312,215 @@ class ChangePageTest < ApplicationSystemTestCase
     assert_no_selector "[role=tab] .waiting-marker"
   end
 
+  # Thread order (change-spec-thread-order)
+
+  def order_switch = find("[role=group][aria-label='Thread order']")
+
+  def choose_order(name)
+    within(order_switch) do
+      click_button name
+      assert_selector "button[aria-pressed='true']", text: name
+    end
+  end
+
+  # The idea, the comment field and the thread's entries, top to bottom.
+  def thread_layout = evaluate_script(<<~JS)
+    Array.from(document.querySelectorAll("[aria-labelledby='change-idea'], form.comment-form, ol.thread > li"))
+      .map((node) => node.matches("form") ? "comment field" : node.matches("section") ? "idea" : node.textContent.replace(/\\s+/g, " ").trim())
+  JS
+
+  # Fish moved the change to Exploring and asked a question, and the member
+  # replied.
+  def answered(name = "export-csv")
+    change = @project.project_changes.create!(name:, idea: "CSV for weekly reports")
+    travel_to(3.minutes.ago) { change.move_to!("exploring", by: @fish) }
+    travel_to(2.minutes.ago) { change.comments.create!(author: @fish, body: "Should archived tasks go into the file?") }
+    travel_to(1.minute.ago) { change.comments.create!(author: @user, body: "No archived tasks.") }
+    change
+  end
+
+  test "newest first: the idea, the comment field, then the reply, Fish's question and the move to Exploring" do
+    answered
+    visit_change("export-csv")
+    choose_order "Newest first"
+
+    within(order_switch) { assert_selector "button[aria-pressed='false']", text: "Oldest first" }
+    layout = thread_layout
+    assert_equal 5, layout.size, layout.inspect
+    assert_equal [ "idea", "comment field" ], layout.first(2)
+    assert_match(/No archived tasks\./, layout[2])
+    assert_match(/Should archived tasks go into the file\?/, layout[3])
+    assert_match(/Fish \(agent\) moved the change to Exploring/, layout[4])
+  end
+
+  test "back to oldest first: the move to Exploring, Fish's question, the reply, then the comment field" do
+    answered
+    visit_change("export-csv")
+    choose_order "Newest first"
+    choose_order "Oldest first"
+
+    layout = thread_layout
+    assert_equal 5, layout.size, layout.inspect
+    assert_equal "idea", layout[0]
+    assert_match(/Fish \(agent\) moved the change to Exploring/, layout[1])
+    assert_match(/Should archived tasks go into the file\?/, layout[2])
+    assert_match(/No archived tasks\./, layout[3])
+    assert_equal "comment field", layout[4]
+  end
+
+  test "reply with newest first: the comment field stays on top, and the reply is the thread's first comment" do
+    change = @project.project_changes.create!(name: "export-csv")
+    travel_to(2.minutes.ago) { change.move_to!("exploring", by: @fish) }
+    travel_to(1.minute.ago) { change.comments.create!(author: @fish, body: "Should archived tasks go into the file?") }
+    visit_change("export-csv")
+    choose_order "Newest first"
+
+    within(thread) do
+      fill_in "Comment", with: "No archived tasks."
+      click_button "Post comment"
+      assert_selector ".comment", count: 2
+      assert_equal [ "No archived tasks.", "Should archived tasks go into the file?" ], all(".comment .comment__text").map(&:text)
+    end
+    assert_equal [ "idea", "comment field" ], thread_layout.first(2)
+  end
+
+  test "archived change newest first: the thread from newest to oldest right below the idea, with no comment field" do
+    change = answered("fix-login")
+    change.archive!
+    visit_change(change.id)
+    choose_order "Newest first"
+
+    layout = thread_layout
+    assert_equal 4, layout.size, layout.inspect
+    assert_equal "idea", layout[0]
+    assert_match(/No archived tasks\./, layout[1])
+    assert_match(/Should archived tasks go into the file\?/, layout[2])
+    assert_match(/Fish \(agent\) moved the change to Exploring/, layout[3])
+    assert_no_field "Comment"
+  end
+
+  test "switching the order keeps the text and the files in the comment field" do
+    answered
+    visit_change("export-csv")
+    within(thread) do
+      fill_in "Comment", with: "See the plan"
+      attach_file "Attach files", Rails.root.join("tmp", "plan.txt").tap { |path| File.write(path, "step one\n") }.to_s, make_visible: true
+      assert_text "plan.txt"
+    end
+
+    choose_order "Newest first"
+
+    assert_equal [ "idea", "comment field" ], thread_layout.first(2)
+    within(thread) do
+      assert_field "Comment", with: "See the plan"
+      assert_selector ".file-chip", text: "plan.txt"
+    end
+  end
+
+  # Remembered thread order (change-spec-thread-order)
+
+  test "first visit: Oldest first is chosen, and the comment field is below the thread" do
+    answered
+    visit_change("export-csv")
+
+    within(order_switch) do
+      assert_selector "button[aria-pressed='true']", text: "Oldest first"
+      assert_selector "button[aria-pressed='false']", text: "Newest first"
+    end
+    assert_equal "comment field", thread_layout.last
+  end
+
+  test "choice remembered: newest first after a reload, and on another change's page" do
+    answered
+    @project.project_changes.create!(name: "add-tags").comments.create!(author: @fish, body: "Tags per project?")
+    visit_change("export-csv")
+    choose_order "Newest first"
+
+    page.driver.browser.navigate.refresh
+    assert_selector "h2", text: "Thread"
+    within(order_switch) { assert_selector "button[aria-pressed='true']", text: "Newest first" }
+    assert_equal [ "idea", "comment field" ], thread_layout.first(2)
+    assert_match(/No archived tasks\./, thread_layout[2])
+
+    visit_change("add-tags")
+    within(order_switch) { assert_selector "button[aria-pressed='true']", text: "Newest first" }
+    layout = thread_layout
+    assert_equal "comment field", layout[1]
+    assert_match(/Tags per project\?/, layout[2])
+  end
+
+  test "storage unavailable: oldest first, newest first once chosen, and oldest first again after a reload" do
+    answered
+    blocker = page.driver.browser.execute_cdp("Page.addScriptToEvaluateOnNewDocument", source: <<~JS)
+      Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("Storage is blocked", "SecurityError") } })
+    JS
+    begin
+      visit_change("export-csv")
+      assert evaluate_script("(() => { try { window.localStorage; return false } catch { return true } })()"), "local storage is blocked"
+      within(order_switch) { assert_selector "button[aria-pressed='true']", text: "Oldest first" }
+      assert_equal "comment field", thread_layout.last
+
+      choose_order "Newest first"
+      assert_equal [ "idea", "comment field" ], thread_layout.first(2)
+
+      page.driver.browser.navigate.refresh
+      assert_selector "h2", text: "Thread"
+      within(order_switch) { assert_selector "button[aria-pressed='true']", text: "Oldest first" }
+      assert_equal "comment field", thread_layout.last
+    ensure
+      page.driver.browser.execute_cdp("Page.removeScriptToEvaluateOnNewDocument", identifier: blocker["identifier"])
+    end
+  end
+
+  # Jump to newest (change-spec-thread-order)
+
+  # Where the element matching selector is, relative to the window.
+  def in_window(selector) = evaluate_script(<<~JS)
+    (() => {
+      const box = document.querySelector(#{selector.to_json}).getBoundingClientRect()
+      return { top: box.top, bottom: box.bottom, height: window.innerHeight }
+    })()
+  JS
+
+  test "jump to the newest comment: it is in view and focused, and the comment field below it is in view and not focused" do
+    change = @project.project_changes.create!(name: "export-csv")
+    (1..20).each do |index|
+      travel_to((30 - index).minutes.ago) { change.comments.create!(author: @fish, body: "Question #{index}\n\n#{'A long paragraph. ' * 40}") }
+    end
+    change.comments.create!(author: @user, body: "The newest answer.")
+    visit_change("export-csv")
+    assert_operator in_window("form.comment-form")["top"], :>, in_window("form.comment-form")["height"], "the thread is longer than the window"
+
+    click_button "Jump to newest"
+
+    newest = in_window("ol.thread > li:last-child")
+    assert_operator newest["top"], :>=, 0
+    assert_operator newest["bottom"], :<=, newest["height"]
+    field = in_window("form.comment-form textarea")
+    assert_operator field["top"], :<, field["height"]
+    assert_equal "The newest answer.", evaluate_script("document.activeElement.querySelector('.comment__text')?.textContent.trim()")
+    assert_equal "LI", evaluate_script("document.activeElement.tagName")
+    assert_not evaluate_script("document.activeElement.matches('textarea')")
+  end
+
+  test "jump to newest is not offered with newest first" do
+    answered
+    visit_change("export-csv")
+    assert_button "Jump to newest"
+
+    choose_order "Newest first"
+    assert_no_button "Jump to newest"
+  end
+
+  test "jump to newest is not offered on a thread with no comments and no history lines" do
+    @project.project_changes.create!(name: "add-tags")
+    visit_change("add-tags")
+
+    within(thread) { assert_text "No comments yet" }
+    within(order_switch) { assert_selector "button[aria-pressed='true']", text: "Oldest first" }
+    assert_no_button "Jump to newest"
+  end
+
   # Archived and unknown changes
 
   test "archived change: its idea, thread, files and log, and no idea editing, comment field or Archive" do

@@ -416,7 +416,7 @@ Each change SHALL have a page, reached from the "Open the change" link of the bo
 
 The Thread tab SHALL show:
 - the change's idea, formatted, with an edit action while the change is in Idea or Exploring;
-- its thread, oldest first: each comment with its author, marked as an agent where it is one (requirement "Agent marker"), and each entry of its history as a line among the comments at its time, naming who moved the change to which phase, who imported which files, or who edited the idea and restarted exploring; and, for an open change, a field to add a comment.
+- its thread, in the order the member chose, oldest first unless they chose newest first (requirement "Thread order"): each comment with its author, marked as an agent where it is one (requirement "Agent marker"), and each entry of its history as a line among the comments at its time, naming who moved the change to which phase, who imported which files, or who edited the idea and restarted exploring; and, for an open change, a field to add a comment.
 
 While the change is in Exploring, saving an edited idea SHALL first ask the member to confirm that exploring starts over (spec `change-requests`, "Restart exploring"). While an agent has taken the change's request, the confirmation SHALL name the agent and say that its work stops. Cancelling the confirmation SHALL keep the edited text in the field and change nothing. Saving an idea that is unchanged SHALL ask for no confirmation.
 
@@ -445,11 +445,11 @@ The page SHALL offer no menu to choose a phase: a change's phase moves with the 
 - **THEN** the comment goes with the implement request, and the comment field is empty when the Thread tab is shown again
 
 #### Scenario: Answer in the thread
-- **WHEN** agent Fish's question is the newest comment on `export-csv`, and a member replies "No archived tasks." on its page
+- **WHEN** agent Fish's question is the newest comment on `export-csv`, and a member who reads its thread oldest first replies "No archived tasks." on its page
 - **THEN** the reply is shown last in the thread, and `export-csv` is no longer marked as waiting for people
 
 #### Scenario: History in the thread
-- **WHEN** Fish moved `export-csv` to Exploring and then asked a question on it
+- **WHEN** Fish moved `export-csv` to Exploring and then asked a question on it, and a member reads its thread oldest first
 - **THEN** the thread shows a line saying that Fish moved the change to Exploring, above Fish's question
 
 #### Scenario: Source of a file
@@ -619,3 +619,56 @@ The client SHALL show short messages about the outcome of an action as toasts in
 #### Scenario: Closing a toast
 - **WHEN** a member clicks a toast's close button, or five seconds pass
 - **THEN** the toast disappears and the other toasts keep their place at the bottom edge
+
+### Requirement: Thread order
+The Thread tab of the change page SHALL offer a switch between "Oldest first" and "Newest first" that marks the order shown in text and not only by colour. Oldest first SHALL show the idea, the thread from its oldest entry to its newest, and then the comment field. Newest first SHALL show the idea, the comment field, and then the thread from its newest entry to its oldest, history lines included. The order SHALL change only what the page shows, not how the API lists comments.
+
+#### Scenario: Newest first
+- **WHEN** Fish moved `export-csv` to Exploring and then asked a question on it, a member replied, and a member chooses "Newest first" on its page
+- **THEN** "Newest first" is marked as chosen, and the page shows the idea, the comment field, the member's reply, Fish's question, and the line saying that Fish moved the change to Exploring, in that order
+
+#### Scenario: Back to oldest first
+- **WHEN** a member reading the thread of `export-csv` newest first chooses "Oldest first"
+- **THEN** the page shows the idea, the line saying that Fish moved the change to Exploring, Fish's question, the member's reply, and the comment field, in that order
+
+#### Scenario: Reply with newest first
+- **WHEN** a member reading the thread of `export-csv` newest first replies "No archived tasks."
+- **THEN** the comment field is still above the thread, and the reply is shown as the thread's first comment, above Fish's question
+
+#### Scenario: Archived change newest first
+- **WHEN** a member reading threads newest first opens the page of the archived change `fix-login`
+- **THEN** its thread is shown from its newest entry to its oldest, right below the idea, with no comment field
+
+#### Scenario: Agents read oldest first
+- **WHEN** a member has chosen "Newest first", and agent Fish lists the comments of `export-csv`
+- **THEN** the comments are listed oldest first
+
+### Requirement: Remembered thread order
+The client SHALL remember the member's choice of thread order in the browser across reloads, as one choice for the pages of every change. Without a remembered choice, or when browser storage is unavailable, the thread SHALL be shown oldest first.
+
+#### Scenario: First visit
+- **WHEN** a member who has never chosen an order opens the page of `export-csv`
+- **THEN** "Oldest first" is marked as chosen, and the comment field is below the thread
+
+#### Scenario: Choice remembered
+- **WHEN** a member chooses "Newest first" on the page of `export-csv`, reloads it, and then opens the page of `add-tags`
+- **THEN** both threads are shown newest first, with "Newest first" marked as chosen
+
+#### Scenario: Storage unavailable
+- **WHEN** browser storage is unavailable, and a member opens the page of `export-csv` and chooses "Newest first"
+- **THEN** the thread is first shown oldest first, then newest first, and it is shown oldest first again after a reload
+
+### Requirement: Jump to newest
+While the thread is oldest first and has entries, the Thread tab SHALL offer "Jump to newest" next to the order switch. It SHALL scroll the page to the thread's newest entry and move keyboard focus to that entry, and SHALL NOT move focus to the comment field. While the thread is newest first, or has no entries, it SHALL NOT be offered.
+
+#### Scenario: Jump to the newest comment
+- **WHEN** a member opens the page of `export-csv`, whose thread is shown oldest first and is longer than the window, and chooses "Jump to newest"
+- **THEN** the newest comment is in view and has keyboard focus, and the comment field below it is in view and does not have focus
+
+#### Scenario: Newest first
+- **WHEN** a member reads the thread of `export-csv` newest first
+- **THEN** "Jump to newest" is not offered
+
+#### Scenario: Empty thread
+- **WHEN** a member opens the page of `add-tags`, which has no comments and no history lines
+- **THEN** "Jump to newest" is not offered

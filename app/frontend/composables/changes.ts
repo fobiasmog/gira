@@ -48,15 +48,22 @@ export type ThreadEntry =
   | { kind: "comment"; at: number; comment: Comment }
   | { kind: "event"; at: number; event: ChangeEvent }
 
+// The order a member reads a change's thread in (spec web-client, "Thread
+// order").
+export type ThreadOrder = "oldest" | "newest"
+
 // Comments and history lines merged by time, oldest first (spec web-client,
 // "Change page"). At the same time a history line comes first: a move is
-// made before the question asked with it.
-export function threadEntries(comments: Comment[], history: ChangeEvent[]): ThreadEntry[] {
+// made before the question asked with it. Newest first is the same list
+// reversed, so read from the top the question comes before its move
+// (change-spec-thread-order design.md, decision 2).
+export function threadEntries(comments: Comment[], history: ChangeEvent[], order: ThreadOrder = "oldest"): ThreadEntry[] {
   const entries: ThreadEntry[] = [
     ...history.map((event) => ({ kind: "event" as const, at: Date.parse(event.created_at), event })),
     ...comments.map((comment) => ({ kind: "comment" as const, at: Date.parse(comment.created_at), comment })),
   ]
-  return entries.sort((a, b) => a.at - b.at)
+  entries.sort((a, b) => a.at - b.at)
+  return order === "newest" ? entries.reverse() : entries
 }
 
 // Requests and agents (spec web-client, "Requests on the change page";
