@@ -9,7 +9,9 @@ module GoalnerWorker
   #   second one on this machine refuses to start. The operating system
   #   releases it when the worker dies;
   # - the pid of the current run, which leads its own process group, so that
-  #   a worker started after one was killed stops the run it left.
+  #   a worker started after one was killed stops the run it left;
+  # and, per runner, merges.lock, held the same way while one of its workers
+  # on this machine merges (merge-to-main-button design.md, decision 7).
   # Nothing else is kept here: the agent's work is in Goalner and in its
   # workspaces.
   class LocalState
@@ -44,6 +46,15 @@ module GoalnerWorker
     def unlock
       @lock&.close
       @lock = nil
+    end
+
+    # Runs the block while no other worker of the runner merges on this
+    # machine, or returns at once when one does.
+    def merging
+      FileUtils.mkdir_p(@directory, mode: 0o700)
+      File.open(File.join(@directory, "merges.lock"), File::RDWR | File::CREAT, 0o600) do |file|
+        yield if file.flock(File::LOCK_EX | File::LOCK_NB)
+      end
     end
 
     def record_run(pid)

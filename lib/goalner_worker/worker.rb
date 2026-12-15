@@ -8,6 +8,7 @@ require_relative "config"
 require_relative "console"
 require_relative "git"
 require_relative "local_state"
+require_relative "merge"
 require_relative "output_sender"
 
 module GoalnerWorker
@@ -84,6 +85,7 @@ module GoalnerWorker
       lease!
       trap_signals
       remove_finished_workspaces
+      merge_archived_changes
       resume_taken_request
       wait_for_requests
     rescue Stopping
@@ -213,12 +215,13 @@ module GoalnerWorker
 
       # A round of takes every poll interval, in every project with a clone,
       # backing off while Goalner is down (spec agent-worker, "Waiting for a
-      # request").
+      # request"), each after the merges that wait for the runner.
       def wait_for_requests
         @console.event("Waiting for requests")
         loop do
           raise Stopping if stopping?
 
+          merge_archived_changes
           outcome = take_round
           case outcome.first
           when :request then work(outcome[1], outcome[2])
@@ -323,10 +326,14 @@ module GoalnerWorker
 
       # Leaves a request that is no longer the agent's: what follows is the
       # output of no request, such as removing the workspace of a change that
-      # an archive request archived.
+      # an archive request archived, and merging its branch, before the worker
+      # goes on to a request it was handed meanwhile.
       def leave(request)
         @console.request_id = nil
-        remove_finished_workspaces if request["kind"] == "archive"
+        return unless request["kind"] == "archive"
+
+        remove_finished_workspaces
+        merge_archived_changes
       end
 
       # Waits before continuing request, taking requests as the heartbeat.
@@ -653,6 +660,65 @@ module GoalnerWorker
           @console.event("Keeping the workspace at #{path}: #{output.strip}")
           "kept"
         end
+      end
+
+      # Merging
+
+      # The runner's merges of archived changes, one after another (spec
+      # agent-worker, "Merge archived changes"; merge-to-main-button
+      # design.md, decision 7), while no other worker of the runner merges on
+      # this machine. A merge whose outcome did not reach Goalner stays
+      # running there and is handed out again, which does no harm. Goalner
+      # answering anything but a merge, such as a 404 from one that does not
+      # know merges, is none; so is a Goalner that cannot be reached, which
+      # the next take of a request reports.
+      def merge_archived_changes
+        return if @down_since
+
+        @state.merging do
+          until stopping?
+            merge = take_merge or break
+            break unless finish_merge(merge, carry_out(merge))
+          end
+        end
+      end
+
+      def take_merge
+        response = @api.post("/api/runner/merges/claim", token: @runner.secret)
+        response.json&.fetch("merge", nil) if response.ok?
+      rescue Api::Unreachable
+        nil
+      end
+
+      def carry_out(merge)
+        name, branch, target, project = merge.dig("change", "name"), *merge.values_at("branch", "target_branch"), merge.dig("project", "short_name")
+        clone = @runner.clones[project]
+        unless clone
+          return Merge::Outcome.new(outcome: "failed", reason: "error", files: [],
+            detail: "Runner #{@runner.name} has no clone of #{project} any more. Register one: bin/goalner-worker register --clone #{project}=<path>")
+        end
+
+        @console.event("Merging #{branch} into #{target} (#{merge['strategy']}) in #{clone}")
+        Merge.new(clone: File.expand_path(clone), name:, branch:, target:, strategy: merge["strategy"], workspaces: @runner.workspaces).run
+      end
+
+      # Tells Goalner what became of merge, and whether it took it.
+      def finish_merge(merge, outcome)
+        into = "#{merge['branch']} into #{merge['target_branch']}"
+        @console.event(
+          if !outcome.done? then [ "Could not merge #{into} (#{outcome.reason}); nothing was changed", *outcome.files, outcome.detail ].compact.join("\n")
+          elsif outcome.commit then "Merged #{into}, which is now at #{outcome.commit[0, 7]}"
+          else "Nothing to merge: #{merge['target_branch']} already has everything in #{merge['branch']}"
+          end
+        )
+        params = outcome.to_params
+        params["detail"] = @console.hide_secrets(params["detail"]) if params["detail"]
+        response = @api.post("/api/runner/merges/#{merge['id']}/finish", token: @runner.secret, body: params)
+        @console.event("Goalner did not take the outcome of the merge (HTTP #{response.status})") unless response.ok?
+        response.ok?
+      rescue Api::Unreachable => error
+        @console.event("Could not report the outcome of the merge: #{error.message}")
+        false
       end
 
       # Waits up to seconds, a little at a time, leaving at once when told

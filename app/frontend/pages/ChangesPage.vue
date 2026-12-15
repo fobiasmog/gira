@@ -225,6 +225,11 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
             <span class="small muted">
               {{ t("changes.archivedOn", { date: formatDate(language, change.archived_at!) }) }} · {{ tc("changes.total", change.task_counts.total) }}
             </span>
+            <span
+              v-if="change.merge && change.merge.state !== 'cancelled'"
+              class="small"
+              :class="change.merge.state === 'failed' ? 'archived-change__failed' : 'muted'"
+            >{{ t(`changes.merges.${change.merge.state}`, { target: change.merge.target_branch }) }}</span>
             <button
               v-if="hasTasks(change)"
               type="button"
@@ -317,5 +322,6 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
 .archived summary { cursor: pointer; font-weight: 500; }
 .archived__list { margin-block-start: var(--space-3); }
 .archived-change .change__title { font-size: var(--text-md); font-weight: 500; }
+.archived-change__failed { color: var(--color-danger); font-weight: 500; }
 .archived-change .row-list { margin-block-start: var(--space-2); }
 </style>

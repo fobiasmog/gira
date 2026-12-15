@@ -25,6 +25,9 @@
 # stint, a UUID that the worker continues the stint's conversation by; it
 # ends with the stint (add-runners-and-workspaces design.md, decisions 3 and
 # 8).
+#
+# People can have the branch of its workspace merged, when they archive the
+# change or later (ChangeMerge); at most one of its merges is open.
 class Change < ApplicationRecord
   NAME_FORMAT = /\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
   NAME_LIMIT = 100
@@ -45,6 +48,9 @@ class Change < ApplicationRecord
   has_many :files, class_name: "ChangeFile", dependent: :delete_all
   has_many :events, -> { order(:created_at, :id) }, class_name: "ChangeEvent", dependent: :delete_all, inverse_of: :change
   has_many :comments, dependent: :destroy
+  # Before the requests, which they name.
+  has_many :merges, class_name: "ChangeMerge", dependent: :delete_all
+  has_one :latest_merge, -> { order(id: :desc) }, class_name: "ChangeMerge", inverse_of: :change
   has_many :requests, class_name: "ChangeRequest", dependent: :delete_all
   has_one :open_request, -> { unfinished }, class_name: "ChangeRequest", inverse_of: :change
   has_one :workspace, dependent: :delete

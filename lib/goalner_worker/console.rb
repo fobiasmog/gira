@@ -65,6 +65,9 @@ module GoalnerWorker
     # Hides the runner's secret as [runner secret].
     def hide_runner_secret(secret) = hide(secret, "[runner secret]")
 
+    # A text that is sent without being printed, with the secrets hidden.
+    def hide_secrets(text) = hidden(text)
+
     # Forgets the inputs of file changes still waiting for their result,
     # once their run ended.
     def end_run

@@ -1,10 +1,10 @@
 import { mock, test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, nextStep, PHASE_GROUP_ORDER, phaseGroups, refresher, statusLine,
+  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, mergeOpen, mergeStatus, mergeStrategy, nextStep, PHASE_GROUP_ORDER, phaseGroups, refresher, statusLine,
   threadEntries, typedChangeName, unfinished,
 } from "./changes.ts"
-import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, ProjectAgent, UserCard } from "../api/types.ts"
+import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, Merge, MergeState, ProjectAgent, UserCard, Workspace } from "../api/types.ts"
 
 const columns = [{ id: 1, done: false }, { id: 2, done: false }, { id: 3, done: true }]
 
@@ -218,4 +218,34 @@ test("the refresh: runs every interval while set running and the page is visible
   } finally {
     mock.timers.reset()
   }
+})
+
+const mergeIn = (state: MergeState, commit: string | null = null) => ({ state, commit }) as Merge
+const workspace = { branch: "export-csv" } as Workspace
+const ARCHIVED = "2026-12-16T09:00:00Z"
+
+test("merge strategy: squash or merge by the checkbox, and rebase whatever it says", () => {
+  assert.deepEqual([mergeStrategy("merge", true), mergeStrategy("merge", false)], ["squash", "merge"])
+  assert.deepEqual([mergeStrategy("rebase", true), mergeStrategy("rebase", false)], ["rebase", "rebase"])
+})
+
+test("a merge can be asked for on an archived change with a workspace and no open merge", () => {
+  assert.equal(canMerge({ archived_at: ARCHIVED, workspace, merge: null }), true)
+  for (const state of ["done", "failed", "cancelled"] as const) assert.equal(canMerge({ archived_at: ARCHIVED, workspace, merge: mergeIn(state) }), true)
+
+  assert.equal(canMerge({ archived_at: null, workspace, merge: null }), false)
+  assert.equal(canMerge({ archived_at: ARCHIVED, workspace: null, merge: null }), false)
+  for (const state of ["waiting", "running"] as const) {
+    assert.equal(mergeOpen({ merge: mergeIn(state) }), true)
+    assert.equal(canMerge({ archived_at: ARCHIVED, workspace, merge: mergeIn(state) }), false)
+  }
+})
+
+test("merge status: waiting for archiving before the change is archived, and nothing for a merge done without a commit", () => {
+  assert.equal(mergeStatus({ archived_at: null, merge: mergeIn("waiting") }), "archiving")
+  assert.equal(mergeStatus({ archived_at: ARCHIVED, merge: mergeIn("waiting") }), "waiting")
+  assert.equal(mergeStatus({ archived_at: ARCHIVED, merge: mergeIn("done", "a1b2c3d") }), "done")
+  assert.equal(mergeStatus({ archived_at: ARCHIVED, merge: mergeIn("done") }), "nothing")
+  assert.equal(mergeStatus({ archived_at: null, merge: mergeIn("cancelled") }), "cancelled")
+  assert.equal(mergeStatus({ archived_at: ARCHIVED, merge: null }), "none")
 })

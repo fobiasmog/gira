@@ -1,5 +1,5 @@
 import type {
-  AskableKind, Change, ChangeEvent, ChangePhase, Column, Comment, Id, ProjectAgent, RequestKind, TaskCard, UserCard,
+  AskableKind, Change, ChangeEvent, ChangePhase, Column, Comment, Id, MergeStrategy, ProjectAgent, RequestKind, TaskCard, UserCard,
 } from "../api/types.ts"
 
 // How far a change has come: its cards in the done column, of all its cards.
@@ -105,6 +105,41 @@ export function nextStep(phase: ChangePhase): { kind: AskableKind; label: StepLa
 export function canAskStep(change: Pick<Change, "archived_at" | "request">): boolean {
   if (change.archived_at !== null) return false
   return change.request === null || (change.request.kind === "reply" && change.request.state === "waiting")
+}
+
+// Merges (spec web-client, "Ways to archive a change" to "State of a merge
+// on the change page"; merge-to-main-button design.md, decision 9).
+
+// How a member merges: the branch as it is, squashed or not, or rebased.
+export const MERGE_CHOICES = ["merge", "rebase"] as const
+export type MergeChoice = (typeof MERGE_CHOICES)[number]
+
+export function mergeStrategy(choice: MergeChoice, squash: boolean): MergeStrategy {
+  if (choice === "rebase") return "rebase"
+  return squash ? "squash" : "merge"
+}
+
+// Whether a merge of the change has been asked for and has not ended.
+export function mergeOpen(change: Pick<Change, "merge">): boolean {
+  return change.merge?.state === "waiting" || change.merge?.state === "running"
+}
+
+// Whether a merge alone can be asked for: of an archived change whose branch
+// is on some runner, with no merge open.
+export function canMerge(change: Pick<Change, "archived_at" | "workspace" | "merge">): boolean {
+  return change.archived_at !== null && change.workspace !== null && !mergeOpen(change)
+}
+
+// Where the latest merge of a change stands, as a message key; none when no
+// merge was asked for. One that waits for its archive request is archiving,
+// and one that had nothing to merge is nothing.
+export type MergeStatus = "archiving" | "waiting" | "running" | "done" | "nothing" | "failed" | "cancelled" | "none"
+
+export function mergeStatus({ archived_at, merge }: Pick<Change, "archived_at" | "merge">): MergeStatus {
+  if (!merge) return "none"
+  if (merge.state === "waiting" && archived_at === null) return "archiving"
+  if (merge.state === "done" && merge.commit === null) return "nothing"
+  return merge.state
 }
 
 // An agent as the pickers and the page describe it: offline, or online and

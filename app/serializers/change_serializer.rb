@@ -3,35 +3,40 @@
 # lists, and with its idea, history, file paths, cards and last OpenSpec
 # import when it is opened (spec change-requests, "Open request and agent of
 # a change"; add-change-requests design.md, decisions 4 and 6). Lists and
-# the detail name its base branch and its workspace (spec agent-workspaces,
-# "Workspace in change responses").
+# the detail name its base branch, its workspace (spec agent-workspaces,
+# "Workspace in change responses") and its latest merge (spec change-merges,
+# "Merge in change responses").
 class ChangeSerializer
-  # Task counts, done columns, waiting, open requests and the users these
-  # and the agents name, for all of them in a fixed number of queries.
+  # Task counts, done columns, waiting, open requests, latest merges and the
+  # users these and the agents name, for all of them in a fixed number of
+  # queries.
   def self.list(changes)
     changes = changes.to_a
     counts = Change.task_counts_for(changes)
     done_columns = Status.where(project_id: changes.map(&:project_id).uniq, done: true).pluck(:project_id, :id).to_h
     waiting = Change.waiting_for_people(changes)
     requests = ChangeRequest.unfinished.where(change_id: changes.map(&:id)).index_by(&:change_id)
-    users = ChangeRequestSerializer.users_for(requests.values, extra_ids: changes.map(&:agent_id))
+    merges = ChangeMergeSerializer.latest_for(changes)
+    users = ChangeRequestSerializer.users_for(requests.values, extra_ids: changes.map(&:agent_id) + merges.values.map(&:requested_by_id))
     workspaces = WorkspaceSerializer.for_changes(changes)
     changes.map do |change|
       new(change, task_counts: counts.fetch(change.id), done_status_id: done_columns[change.project_id], waiting: waiting.include?(change.id),
-        request: requests[change.id], users:, workspace: workspaces[change.id]).as_json
+        request: requests[change.id], users:, workspace: workspaces[change.id], merge: merges[change.id]).as_json
     end
   end
 
   # request: the open request, or nil for none, where the caller loaded it;
-  # users: the users it and the agent name, by id; workspace: the change's
-  # workspace, or nil for none, where the caller loaded it.
-  def initialize(change, task_counts: nil, done_status_id: nil, waiting: nil, request: :load, users: nil, workspace: :load)
+  # users: the users it, the agent and the merge name, by id; workspace and
+  # merge: the change's workspace and latest merge, or nil for none, where
+  # the caller loaded them.
+  def initialize(change, task_counts: nil, done_status_id: nil, waiting: nil, request: :load, users: nil, workspace: :load, merge: :load)
     @change = change
     @task_counts = task_counts || change.task_counts
     @done_status_id = done_status_id || change.project.done_status&.id
     @waiting = waiting.nil? ? change.waiting_for_people? : waiting
     @request = request == :load ? change.requests.unfinished.first : request
-    @users = users || ChangeRequestSerializer.users_for([ @request ].compact, extra_ids: [ change.agent_id ])
+    @merge = merge == :load ? change.latest_merge : merge
+    @users = users || ChangeRequestSerializer.users_for([ @request ].compact, extra_ids: [ change.agent_id, @merge&.requested_by_id ])
     @workspace = workspace == :load ? change.workspace : workspace
   end
 
@@ -42,7 +47,8 @@ class ChangeSerializer
     { id: @change.id, name: @change.name, archived_at: @change.archived_at,
       phase:, base_branch: @change.base_branch, waiting_for_people: @waiting, task_counts: @task_counts,
       request: (ChangeRequestSerializer.new(@request, change: @change, phase:, users: @users) if @request),
-      agent: agent, workspace: (WorkspaceSerializer.new(@workspace) if @workspace) }
+      agent: agent, workspace: (WorkspaceSerializer.new(@workspace) if @workspace),
+      merge: (ChangeMergeSerializer.new(@merge, users: @users) if @merge) }
   end
 
   # Opening a change, and the answer to an update or an import: its idea,
@@ -74,6 +80,7 @@ class ChangeSerializer
 
     # Phase moves, imports, releases and blocks, merged by time with up to
     # three entries for each request: asked, taken, and done, failed or
+    # cancelled; and up to two for each merge: asked, and done, failed or
     # cancelled. At the same moment a request's entries come first, so a
     # take precedes the move it causes and a cancel the release.
     def history
@@ -91,11 +98,30 @@ class ChangeSerializer
         end
       end
 
-      (steps.each_with_index.map { |step, index| [ step, 0, index ] } + events.each_with_index.map { |event, index| [ event, 1, index ] })
+      [ steps, merge_entries, events ].each_with_index.flat_map { |entries, rank| entries.each_with_index.map { |item, index| [ item, rank, index ] } }
         .sort_by { |item, rank, index| [ item[:created_at], rank, index ] }.map(&:first)
     end
 
-    def entry(kind, actor, created_at, phase: nil, paths: nil, agent: nil, step: nil, state: nil)
-      { kind:, actor: (UserSerializer.new(actor).card if actor), phase:, paths:, agent:, step:, state:, created_at: }
+    # The entries of the change's merges (spec changes, "Merges in the change
+    # history"). No user ends a merge that is done or failed, so those name
+    # who asked for it.
+    def merge_entries
+      merges = @change.merges.order(:id).to_a
+      return [] if merges.empty?
+
+      users = ChangeRequestSerializer.users_for([], extra_ids: merges.flat_map { |merge| [ merge.requested_by_id, merge.cancelled_by_id ] })
+      merges.flat_map do |merge|
+        facts = { target_branch: merge.target_branch, strategy: merge.strategy }
+        asked = entry("merge", users[merge.requested_by_id], merge.created_at, state: "asked", merge: { **facts, commit: nil, reason: nil })
+        next [ asked ] unless merge.finished_at
+
+        ended_by = merge.state == "cancelled" ? merge.cancelled_by_id : merge.requested_by_id
+        [ asked, entry("merge", users[ended_by], merge.finished_at, state: merge.state,
+          merge: { **facts, commit: merge.commit_sha, reason: merge.failure_reason }) ]
+      end
+    end
+
+    def entry(kind, actor, created_at, phase: nil, paths: nil, agent: nil, step: nil, state: nil, merge: nil)
+      { kind:, actor: (UserSerializer.new(actor).card if actor), phase:, paths:, agent:, step:, state:, merge:, created_at: }
     end
 end

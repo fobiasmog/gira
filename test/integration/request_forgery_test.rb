@@ -25,7 +25,9 @@ class RequestForgeryTest < ForgeryProtectedIntegrationTest
     "api/runners/leases#destroy",
     "api/runners/workspaces#record",
     "api/runners/workspaces#update",
-    "api/runners/request_outputs#create"
+    "api/runners/request_outputs#create",
+    "api/runners/merges#claim",
+    "api/runners/merges#finish"
   ].freeze
 
   test "every state-changing route rejects a request without a CSRF token" do

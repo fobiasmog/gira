@@ -24,6 +24,8 @@ export interface Profile extends UserCard {
   lang: Language
   contact_links: ContactLinks
   admin: boolean
+  // Whether they squash a change into one commit when merging it.
+  squash_merges: boolean
 }
 
 export interface Project {
@@ -146,6 +148,8 @@ export interface Change extends ChangeReference {
   base_branch: string
   // Its working copy on a runner's machine; null until a runner records one.
   workspace: Workspace | null
+  // The latest merge of its branch; null when none was asked for.
+  merge: Merge | null
 }
 
 // The workspace of a change (spec agent-workspaces): a git worktree on one
@@ -163,6 +167,26 @@ export interface Workspace {
   recorded_at: Timestamp
   // The latest checkpoint its runner reported.
   checkpoint: { head_commit: string; uncommitted: boolean; at: Timestamp } | null
+}
+
+// A merge of a change's branch into another branch (spec change-merges),
+// done by a worker on the machine of its workspace's runner.
+export type MergeStrategy = "squash" | "merge" | "rebase"
+export type MergeState = "waiting" | "running" | "done" | "failed" | "cancelled"
+export type MergeFailureReason = "conflict" | "target_missing" | "branch_missing" | "uncommitted" | "target_in_use" | "error"
+
+export interface Merge {
+  id: Id
+  target_branch: string
+  strategy: MergeStrategy
+  state: MergeState
+  requested_by: UserCard
+  created_at: Timestamp
+  finished_at: Timestamp | null
+  // What a merge that is done brought the target branch to; null when there
+  // was nothing to merge.
+  commit: string | null
+  failure: { reason: MergeFailureReason; files: string[]; detail: string | null } | null
 }
 
 // Requests for the steps of a change (spec change-requests). People ask for
@@ -237,7 +261,8 @@ export interface ChangeAgent {
 // change's agent, a block because the agent's context is full, or a
 // person's restart of exploring by editing the idea.
 export interface ChangeEvent {
-  kind: "phase" | "import" | "request" | "release" | "block" | "restart"
+  kind: "phase" | "import" | "request" | "release" | "block" | "restart" | "merge"
+  // For a merge that is done or failed, who asked for it.
   actor: UserCard
   phase: ChosenPhase | null
   paths: string[] | null
@@ -245,6 +270,7 @@ export interface ChangeEvent {
   agent: UserCard | null
   step: RequestKind | null
   state: "asked" | "taken" | "done" | "failed" | "cancelled" | null
+  merge: { target_branch: string; strategy: MergeStrategy; commit: string | null; reason: MergeFailureReason | null } | null
   created_at: Timestamp
 }
 

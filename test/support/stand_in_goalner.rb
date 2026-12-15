@@ -23,6 +23,13 @@ class StandInGoalner
   attr_reader :requests, :finished, :workspaces, :leases, :checkpoints, :output_batches
   attr_accessor :agent, :projects, :waiting, :taken, :lease_refusal, :claim_status, :down, :blocked, :session_id, :earlier_takes
   attr_accessor :output_refusal, :output_unreachable, :output_hang
+  # The runner's merges (spec change-merges): #merges are handed out in
+  # turn, one that waits for an archive request (after:) once that is
+  # finished, and the one #merging until it is finished; their outcomes are
+  # in #merged. A Goalner that does not know
+  # merges answers #merge_refusal, a status.
+  attr_reader :merges, :merged
+  attr_accessor :merging, :merge_refusal
   # The agents the runner can run, when a test lists others than the one agent.
   attr_accessor :agent_list
 
@@ -40,6 +47,8 @@ class StandInGoalner
     @projects = [ PROJECT ]
     @waiting = []
     @taken = nil
+    @merges = []
+    @merged = []
     @session_id = "11111111-2222-4333-8444-555555555555"
     @earlier_takes = 0
     @server = TCPServer.new("127.0.0.1", 0)
@@ -62,6 +71,13 @@ class StandInGoalner
   def self.request(id, kind: "explore", change_id: 42, change: "export-csv", base_branch: "main", restart: false)
     { "id" => id, "kind" => kind, "state" => "waiting", "restart" => restart,
       "change" => { "id" => change_id, "name" => change, "phase" => "exploring", "base_branch" => base_branch } }
+  end
+
+  # A merge as Goalner hands it to the runner; after is the id of the
+  # archive request it waits for.
+  def self.merge(id, branch: "export-csv", target: "main", strategy: "squash", change_id: 42, project: PROJECT, after: nil)
+    { "id" => id, "target_branch" => target, "strategy" => strategy, "branch" => branch, "change" => { "id" => change_id, "name" => branch }, "project" => project,
+      "after" => after }
   end
 
   def live_lease = synchronize { @leases.reverse.find { |lease| !lease["ended"] } }
@@ -131,6 +147,9 @@ class StandInGoalner
       in [ "GET", "/api/projects" ] then [ 200, @projects ]
       in [ "GET", %r{\A/api/projects/(\d+)/changes/(\d+)\z} ] then change_detail
       in [ "POST", %r{\A/api/runner/requests/(\d+)/output\z} ] then add_output(Integer($1), params)
+      in [ "POST", %r{\A/api/runner/merges/} ] if @merge_refusal then [ @merge_refusal, { "error" => { "code" => "not_found" } } ]
+      in [ "POST", "/api/runner/merges/claim" ] then claim_merge
+      in [ "POST", %r{\A/api/runner/merges/(\d+)/finish\z} ] then finish_merge(Integer($1), params)
       else [ 404, { "error" => { "code" => "not_found" } } ]
       end
     end
@@ -169,6 +188,20 @@ class StandInGoalner
 
       @taken ||= @waiting.shift
       [ 200, { "request" => @taken && taken_json(@taken) } ]
+    end
+
+    def claim_merge
+      @merging ||= @merges.find { |merge| merge["after"].nil? || @finished.any? { |request| request["id"] == merge["after"] } }
+        &.tap { |merge| @merges.delete(merge) }
+      [ 200, { "merge" => @merging&.except("after") } ]
+    end
+
+    def finish_merge(id, params)
+      return [ 422, { "error" => { "code" => "validation_failed" } } ] unless @merging && @merging["id"] == id
+
+      @merged << params.merge("id" => id)
+      @merging = nil
+      [ 200, { "id" => id, "state" => params["outcome"] } ]
     end
 
     def taken_json(request)

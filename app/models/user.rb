@@ -32,6 +32,9 @@ class User < ApplicationRecord
   validates :password, length: { minimum: 12 }, allow_nil: true
   validates :name, presence: true, length: { maximum: 100 }
   validates :lang, inclusion: { in: LANGUAGES }
+  # Whether the user squashes a change when merging it (spec user-profile,
+  # "Squash choice").
+  validates :squash_merges, inclusion: { in: [ true, false ] }
   validate :contact_links_are_https_urls
   validate :address_is_not_reserved, if: :email_address_changed?, unless: :agent?
   validate :agents_are_never_admins

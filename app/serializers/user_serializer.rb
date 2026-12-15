@@ -1,5 +1,5 @@
-# JSON for a user. The full profile (email, language, contact links) is only
-# for the user themself; teammates get the public card.
+# JSON for a user. The full profile (email, language, contact links, squash
+# choice) is only for the user themself; teammates get the public card.
 #
 # Every card says whether the user is an agent and, for an agent, whether it
 # is deleted (spec agents, "Agents in API responses"). An agent's generated
@@ -18,7 +18,7 @@ class UserSerializer
   end
 
   def profile
-    card.merge(lang: @user.lang, contact_links: @user.contact_links, admin: @user.admin)
+    card.merge(lang: @user.lang, contact_links: @user.contact_links, admin: @user.admin, squash_merges: @user.squash_merges)
   end
 
   private

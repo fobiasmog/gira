@@ -229,6 +229,29 @@ class OpenapiExamplesContract < OpenapiContractTest
     assert_equal [ "Fish", false ], response.parsed_body.find { |change| change["name"] == "add-tags" }["agent"].then { |agent| [ agent.dig("user", "name"), agent["on"] ] }
   end
 
+  test "showChange and listChanges with a merge that is done, one that failed and one that waits" do
+    laptop = Runner.issue(user: users(:two), name: "laptop").tap(&:save!)
+    Workspace.create!(change: @change, runner: laptop, path: "/w/add-labels", branch: "add-labels", base_branch: "main")
+    @change.archive!(by: users(:two))
+    ask = -> { ChangeMerge.ask!(change: @change, strategy: "squash", target_branch: "main", by: users(:two)) }
+    outcomes = [ { outcome: "done", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" }, { outcome: "failed", reason: "conflict", files: [ "README.md" ], detail: "Conflict" } ]
+    states = outcomes.map do |outcome|
+      ask.call
+      ChangeMerge.take!(runner: laptop).finish!(**outcome)
+      get api_project_change_path(@project, @change.id), headers: token
+      assert_response :success
+      response.parsed_body.dig("merge", "state")
+    end
+    assert_equal %w[done failed], states
+
+    ask.call
+    get api_project_change_path(@project, @change.id), headers: token
+    assert_equal %w[asked done asked failed asked], response.parsed_body["history"].filter_map { |entry| entry["state"] if entry["kind"] == "merge" }
+    get api_project_changes_path(@project, view: "archived"), headers: token
+    assert_response :success
+    assert_equal "waiting", response.parsed_body.find { |change| change["id"] == @change.id }.dig("merge", "state")
+  end
+
   test "createChange and updateChange with an agent" do
     post api_project_changes_path(@project), params: { name: "add-tags", agent: fish.user.id }, headers: token, as: :json
     assert_response :created

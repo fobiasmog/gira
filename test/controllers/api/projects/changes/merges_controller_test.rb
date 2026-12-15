@@ -1,0 +1,160 @@
+require "test_helper"
+
+# Spec change-merges, "Ask for a merge", "Merges that cannot be done",
+# "Archive and merge" and "Cancel a merge"; merge-to-main-button design.md,
+# decision 2. goal: one (owner, "Bob") and two.
+class Api::Projects::Changes::MergesControllerTest < ActionDispatch::IntegrationTest
+  setup do
+    @project = projects(:goal)
+    @agent = create_agent(@project, name: "Fish")
+    @laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    @change = @project.project_changes.create!(name: "export-csv")
+    Workspace.create!(change: @change, runner: @laptop, path: "/home/bob/goalner/workspaces/GOAL/export-csv", branch: "export-csv", base_branch: "main")
+  end
+
+  def ask(ref = @change.id, headers: {}, **params)
+    post api_project_change_merges_path(@project, ref), params: { strategy: "squash", target_branch: "main", **params }, headers:, as: :json
+  end
+
+  def cancel(merge, headers: {}) = post(cancellation_api_project_merge_path(@project, merge), headers:, as: :json)
+
+  def fields = response.parsed_body.dig("error", "fields")
+
+  test "ask: 201 with a waiting merge into main, asked for by the member" do
+    sign_in_as users(:one)
+    @change.archive!
+
+    ask
+
+    assert_response :created
+    body = response.parsed_body
+    assert_equal [ "main", "squash", "waiting", "User One", nil, nil, nil ],
+      [ body["target_branch"], body["strategy"], body["state"], body.dig("requested_by", "name"), body["finished_at"], body["commit"], body["failure"] ]
+    assert_equal body["id"], @change.merges.sole.id
+  end
+
+  test "archive and merge, by the change's name: the comment is posted, and both wait" do
+    sign_in_as users(:one)
+
+    ask "export-csv", strategy: "rebase", target_branch: "release/2.0", comment: "Ship it."
+
+    assert_response :created
+    assert_equal [ [ "archive", "waiting" ] ], @change.requests.pluck(:kind, :state)
+    assert_equal [ [ "rebase", "release/2.0", "waiting" ] ], @change.merges.pluck(:strategy, :target_branch, :state)
+    assert_equal [ "Ship it." ], @change.comments.pluck(:body)
+  end
+
+  test "one open merge: 422, and the first one still waits" do
+    sign_in_as users(:one)
+    @change.archive!
+    ask
+
+    ask target_branch: "release"
+
+    assert_response :unprocessable_content
+    assert_equal [ "This change already has a merge that has not ended" ], fields["base"]
+    assert_equal [ [ "main", "waiting" ] ], @change.merges.pluck(:target_branch, :state)
+  end
+
+  test "an invalid branch name: 422 on the target branch, and neither a request nor a merge" do
+    sign_in_as users(:one)
+
+    [ "--force", "my branch", "", nil, { name: "main" }, "export-csv" ].each do |name|
+      ask target_branch: name
+      assert_response :unprocessable_content
+      assert fields["target_branch"].present?, name.inspect
+    end
+    assert_empty @change.requests
+    assert_empty @change.merges
+  end
+
+  test "another open request, or a comment that is no text: 422, and no merge" do
+    sign_in_as users(:one)
+    ask comment: { body: "Ship it." }
+    assert_response :unprocessable_content
+    assert fields["comment"].present?
+
+    ChangeRequest.ask!(change: @change, kind: "implement", by: users(:one))
+    ChangeRequest.take!(project: @project, agent: @agent.user, runner: @laptop)
+    ask
+    assert_response :unprocessable_content
+    assert fields["base"].present?
+    assert_equal [ "implement" ], @change.requests.pluck(:kind)
+    assert_empty @change.merges
+  end
+
+  test "a comment for an archived change: 422, and no merge" do
+    sign_in_as users(:one)
+    @change.archive!
+
+    ask comment: "Ship it."
+
+    assert_response :unprocessable_content
+    assert_empty @change.merges
+  end
+
+  test "with a token: 403 for a run token, an agent's token, a personal one and a connected app's, and no merge is created or cancelled" do
+    @change.archive!
+    merge = ChangeMerge.ask!(change: @change, strategy: "squash", target_branch: "main", by: users(:one))
+    other = @project.project_changes.create!(name: "add-tags")
+    tokens = [
+      AgentLease.lease!(agent: @agent, runner: @laptop).run_token_value,
+      issue_agent_token(@agent, issuer: users(:one)),
+      users(:one).api_tokens.issue(name: "CI", access: "read_write", expires_in_days: 30, project: @project).tap(&:save!).value,
+      create_connection_token(users(:one)).first.value
+    ]
+
+    tokens.each do |token|
+      ask other.id, headers: bearer(token)
+      assert_response :forbidden
+      cancel merge, headers: bearer(token)
+      assert_response :forbidden
+    end
+    assert_empty other.merges
+    assert_equal "waiting", merge.reload.state
+  end
+
+  test "a stranger: 404, and signed out: 401" do
+    @change.archive!
+    merge = ChangeMerge.ask!(change: @change, strategy: "squash", target_branch: "main", by: users(:one))
+    ask
+    assert_response :unauthorized
+
+    sign_in_as users(:stranger)
+    ask
+    assert_response :not_found
+    cancel merge
+    assert_response :not_found
+    assert_equal [ "waiting" ], @change.merges.pluck(:state)
+  end
+
+  # Cancel a merge
+
+  test "cancel: any member, and the archive request goes on" do
+    merge = ChangeMerge.ask!(change: @change, strategy: "squash", target_branch: "main", by: users(:one))
+    sign_in_as users(:two)
+
+    cancel merge
+
+    assert_response :ok
+    assert_equal "cancelled", response.parsed_body["state"]
+    assert_equal users(:two), merge.reload.cancelled_by
+    assert_equal "waiting", merge.change_request.state
+  end
+
+  test "cancelling a running merge leaves it running, and a merge of another project is a 404" do
+    @change.archive!
+    merge = ChangeMerge.ask!(change: @change, strategy: "squash", target_branch: "main", by: users(:one))
+    ChangeMerge.take!(runner: @laptop)
+    sign_in_as users(:one)
+
+    cancel merge
+    assert_response :ok
+    assert_equal "running", response.parsed_body["state"]
+
+    foreign = projects(:side).project_changes.create!(name: "theirs")
+    theirs = foreign.merges.create!(strategy: "squash", target_branch: "main", requested_by: users(:one))
+    cancel theirs
+    assert_response :not_found
+  end
+end

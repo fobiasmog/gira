@@ -632,6 +632,49 @@ repository's `bin/goalner-detach` (Goalner's drops the change's test
 databases) and removes the worktree without forcing. The branch stays. A
 worktree with uncommitted changes is kept, and the change page says so.
 
+### Merge a change
+
+A change's branch exists only in the clone on its runner's machine, so a
+worker of that runner merges it, when you ask for it on the change's page:
+
+- in Done, the arrow on **Archive and sync specs** offers **Archive and
+  merge** and **Archive, rebase and merge**. The merge follows once the agent
+  has finished archiving, and is cancelled if archiving fails;
+- on the page of an archived change, **Merge** merges it later, or again after
+  a failure. Its arrow offers **Rebase and merge**.
+
+The dialog asks for the target branch, `main` unless you type another one that
+exists in the clone, and whether to squash the change into one commit. Your
+last choice about squashing is kept in your account.
+
+| | What the target branch gets |
+| --- | --- |
+| Merge, squashed | One commit, named after the change, that lists its commits. A change with a single commit keeps that commit's message |
+| Merge, not squashed | The change's commits, with a merge commit when the target has moved on since |
+| Rebase and merge | The change's commits on top of the target, with their authors and messages, and no merge commit |
+
+The worker merges with git alone, without running Claude Code, between two
+requests: while every worker on the machine is busy or stopped, the merge
+waits, and you can cancel it. Good to know:
+
+- it changes your clone. When the target branch is checked out there, its
+  files follow, as if you had merged by hand. Your uncommitted changes to
+  other files stay. When the merge would overwrite uncommitted work, it fails;
+- a merge that fails, as on a conflict, changes nothing. The page says why and
+  names the files that conflict: merge those by hand;
+- it pushes nothing, and runs no tests on the result. Check it, then push;
+- the commits it makes are not signed, even with `commit.gpgsign`, because
+  signing may ask for a passphrase that nobody sees;
+- after a squash or a rebase, `git branch -d` does not count the change's
+  branch as merged; delete it with `-D`;
+- when you merge a change to Goalner itself, restart the workers that run from
+  that checkout, so that they use the new code;
+- it needs a recent git, whose `git merge-tree` has the `--merge-base` option
+  (`git merge-tree -h` lists it). With an older one, merges fail and say so.
+
+Only people can ask for a merge, signed in to the app. API tokens and MCP
+clients cannot, so agents never merge their own work.
+
 Workers use your own `claude` login, so runs count toward your plan's limits.
 Set `ANTHROPIC_API_KEY` in the worker's environment to bill runs to the API
 instead.

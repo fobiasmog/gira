@@ -213,6 +213,25 @@ ru:
             agent:
               not_an_agent: должен быть агентом проекта, который не удалён
               on_the_change: уже работает над изменением; сначала освободите его
+        change_merge:
+          attributes:
+            base:
+              open_merge: У этого изменения уже есть незавершённое слияние
+              no_workspace: Ни один раннер не работал над этим изменением, поэтому сливать нечего
+              runner_revoked: Раннер, на котором хранится ветка этого изменения, отозван
+              comment_archived: Изменение в архиве не принимает комментариев
+              not_running: Слияние не выполняется
+            target_branch:
+              invalid: не является допустимым именем ветки
+              own_branch: совпадает с собственной веткой изменения
+            strategy:
+              inclusion: должен быть squash, merge или rebase
+            state:
+              inclusion: должно быть done или failed
+            commit_sha:
+              invalid: должен состоять из 40 шестнадцатеричных символов
+            failure_reason:
+              inclusion: должна быть conflict, target_missing, branch_missing, uncommitted, target_in_use или error
         change_request:
           attributes:
             base:
@@ -250,6 +269,9 @@ ru:
             base:
               archived: Задачи в архиве нельзя изменять
     attributes:
+      change_merge:
+        target_branch: Целевая ветка
+        strategy: Способ слияния
       api_token:
         name: Название
         project_id: Проект
