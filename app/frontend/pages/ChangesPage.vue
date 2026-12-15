@@ -4,14 +4,13 @@ import { storeToRefs } from "pinia"
 import AppIcon from "../components/ui/AppIcon.vue"
 import AppMenu from "../components/ui/AppMenu.vue"
 import TaskRow from "../components/board/TaskRow.vue"
-import ArchiveChangeDialog from "../components/changes/ArchiveChangeDialog.vue"
 import NewChangeDialog from "../components/changes/NewChangeDialog.vue"
 import PhasePill, { phaseName } from "../components/changes/PhasePill.vue"
 import WaitingMarker from "../components/changes/WaitingMarker.vue"
 import WorkingMarker from "../components/changes/WorkingMarker.vue"
 import type { Change, ChangePhase, Id, TaskCard } from "../api/types.ts"
-import { agentAtWork, countsProgress, phaseGroups, refresher, unfinished } from "../composables/changes.ts"
-import { boardLocation, changeLocation } from "../router/routes.ts"
+import { agentAtWork, phaseGroups, refresher } from "../composables/changes.ts"
+import { changeLocation } from "../router/routes.ts"
 import { OTHER_TAB, useBoardStore } from "../stores/board.ts"
 import { useChangesStore } from "../stores/changes.ts"
 import { useUiStore } from "../stores/ui.ts"
@@ -19,14 +18,14 @@ import { language, t, tc } from "../i18n/index.ts"
 import { formatDate } from "../i18n/format.ts"
 
 // The changes screen (spec web-client, "Changes screen"): each open change is
-// a section listing its tasks, which can be added and moved between changes
+// a section whose tasks show on request and can be moved between changes
 // and out of them; archived changes are listed below, collapsed. Each name
-// links to the change's page, and each header shows the change's phase,
-// whether it is waiting for people, and a spinner while an agent works on it
-// ("Agent at work on the changes screen"). Open changes are grouped by phase
-// under a heading with their count ("Changes grouped by phase"). While it is
-// shown, the screen follows what happens to the changes elsewhere ("Changes
-// screen kept up to date").
+// links to the change's page. An open change's header is one line ("Compact
+// change headers"), with a spinner while an agent works on the change ("Agent
+// at work on the changes screen"). Open changes are grouped by phase under a
+// heading with their count ("Changes grouped by phase"). While it is shown,
+// the screen follows what happens to the changes elsewhere ("Changes screen
+// kept up to date").
 const props = defineProps<{ projectId: number }>()
 const store = useChangesStore()
 const { open, archived } = storeToRefs(store)
@@ -35,10 +34,12 @@ const board = useBoardStore()
 const ui = useUiStore()
 const loaded = ref(false)
 
-// Sections the viewer closed or opened again; open changes start open,
-// archived ones closed.
-const toggled = ref(new Map<number, boolean>())
-const isOpen = (change: Change) => toggled.value.get(change.id) ?? change.archived_at === null
+// Changes whose tasks the viewer chose to show ("Showing a change's tasks on
+// the changes screen"): none at first. A change without tasks shows no list,
+// also when its last task was just moved away.
+const shown = ref(new Set<Id>())
+const hasTasks = (change: Change) => change.task_counts.total > 0
+const isShown = (change: Change) => shown.value.has(change.id) && hasTasks(change)
 
 // Phase groups the viewer collapsed ("Collapsible phase groups"): every group
 // starts open, and collapsing one leaves its sections as they were.
@@ -53,7 +54,7 @@ function toggleGroup(phase: ChangePhase) {
 // The board store has the columns, members and labels rows show.
 watch(() => props.projectId, async (id) => {
   loaded.value = false
-  toggled.value = new Map()
+  shown.value = new Set()
   collapsed.value = new Set()
   await ui.load(Promise.all([store.load(id), board.projectId === id ? Promise.resolve() : board.load(id, OTHER_TAB)]))
   loaded.value = store.projectId === id
@@ -63,16 +64,13 @@ watch(() => props.projectId, async (id) => {
 // failed refresh says nothing: the next one tries again
 // (spinner-on-changes-page-for-active-specs design.md, decision 5).
 const autoRefresh = refresher(() => store.refresh(props.projectId).catch(() => {}))
-watch(loaded, (shown) => autoRefresh.set(shown), { immediate: true })
+watch(loaded, (isLoaded) => autoRefresh.set(isLoaded), { immediate: true })
 onBeforeUnmount(() => autoRefresh.set(false))
 
-// A section's tasks load the first time it is open, also after changes come
-// and go.
-watch([loaded, open], () => {
-  if (loaded.value) for (const change of open.value) if (isOpen(change)) loadTasks(change)
-})
-
-async function loadTasks(change: Change) {
+// A change's tasks load the first time they are shown.
+async function toggle(change: Change) {
+  if (shown.value.delete(change.id)) return
+  shown.value.add(change.id)
   try {
     await store.loadTasks(props.projectId, change.id)
   } catch (error) {
@@ -80,23 +78,11 @@ async function loadTasks(change: Change) {
   }
 }
 
-function toggle(change: Change) {
-  const opened = !isOpen(change)
-  toggled.value.set(change.id, opened)
-  if (opened) loadTasks(change)
-}
-
 // Who is working on each open change, by change id, for those being worked on.
 const workAtHand = computed(() => new Map(open.value.flatMap((change) => {
   const work = agentAtWork(change, store.agents)
   return work ? [[change.id, work] as const] : []
 })))
-
-// Task counts per column, in board order.
-function counts(change: Change): { label: string; count: number }[] {
-  const byStatus = change.task_counts.by_status
-  return board.columns.map((column) => ({ label: column.title, count: byStatus[String(column.id)] ?? 0 })).filter((row) => row.count > 0)
-}
 
 const columnById = computed(() => new Map(board.columns.map((column) => [column.id, column])))
 const isDone = (task: TaskCard) => columnById.value.get(task.status_id)?.done ?? false
@@ -116,7 +102,6 @@ function syncBoard(card: TaskCard) {
   if (board.projectId === props.projectId) board.upsertCard(card)
 }
 
-
 // Into another open change, or out of its change (null).
 async function moveTask(task: TaskCard, target: Change | null) {
   try {
@@ -129,18 +114,6 @@ async function moveTask(task: TaskCard, target: Change | null) {
 
 const creating = ref(false)
 const createChange = (name: string, idea: string, agent: Id | null) => store.create(props.projectId, name, idea, agent)
-
-// Archive dialog.
-const archiving = ref<Change | null>(null)
-const archiveOpen = computed({ get: () => archiving.value !== null, set: (value) => { if (!value) archiving.value = null } })
-const unfinishedCards = computed(() => archiving.value ? unfinished(countsProgress(board.columns, archiving.value.task_counts)) : 0)
-
-async function archive() {
-  const change = archiving.value
-  if (!change) return
-  await store.archive(props.projectId, change.id)
-  ui.toast(t("changes.archived", { name: change.name }))
-}
 </script>
 
 <template>
@@ -161,7 +134,7 @@ async function archive() {
             :aria-controls="`phase-${group.phase}`"
             @click="toggleGroup(group.phase)"
           >
-            <AppIcon name="chevron_right" :size="20" class="change__chevron" />
+            <AppIcon name="chevron_right" :size="20" class="phase-group__chevron" />
             <span class="phase-group__name">{{ phaseName(group.phase) }}</span>
             <span class="badge">
               <span aria-hidden="true">{{ group.changes.length }}</span><span class="visually-hidden">{{ tc("changes.changeCount", group.changes.length) }}</span>
@@ -170,39 +143,27 @@ async function archive() {
         </h2>
         <ul v-show="isGroupOpen(group.phase)" :id="`phase-${group.phase}`" role="list" class="changes">
           <li v-for="change in group.changes" :key="change.id" class="change panel">
-            <header class="change__header">
-              <div class="row row--wrap">
-                <h3 class="change__title">
-                  <button
-                    type="button"
-                    class="icon-button change__toggle"
-                    :aria-expanded="isOpen(change)"
-                    :aria-controls="`change-${change.id}-tasks`"
-                    :aria-label="t('changes.tasksOf', { name: change.name })"
-                    @click="toggle(change)"
-                  >
-                    <AppIcon name="chevron_right" :size="20" class="change__chevron" />
-                  </button>
-                  <RouterLink :to="changeLocation(projectId, change)" class="change__name">{{ change.name }}</RouterLink>
-                </h3>
-                <WorkingMarker v-if="workAtHand.has(change.id)" :work="workAtHand.get(change.id)!" />
-                <PhasePill :phase="change.phase" />
-                <WaitingMarker v-if="change.waiting_for_people" />
-                <span class="grow" />
-                <RouterLink :to="boardLocation(projectId, 'kanban', { kind: 'change', name: change.name })" class="button button--secondary">
-                  <AppIcon name="view_kanban" :size="20" />{{ t("navigation.board") }}
-                </RouterLink>
-                <button type="button" class="button button--text" :aria-label="t('changes.archiveChange', { name: change.name })" @click="archiving = change">
-                  <AppIcon name="archive" :size="20" />{{ t("changes.archive") }}
-                </button>
-              </div>
-              <p class="small muted">{{ tc("changes.total", change.task_counts.total) }}</p>
-              <ul v-if="counts(change).length" role="list" class="change__counts small">
-                <li v-for="row in counts(change)" :key="row.label"><span class="muted">{{ row.label }}</span> <strong>{{ row.count }}</strong></li>
-              </ul>
+            <header class="change__header row row--wrap">
+              <h3 class="change__title">
+                <RouterLink :to="changeLocation(projectId, change)" class="change__name">{{ change.name }}</RouterLink>
+              </h3>
+              <WorkingMarker v-if="workAtHand.has(change.id)" :work="workAtHand.get(change.id)!" />
+              <WaitingMarker v-if="change.waiting_for_people" />
+              <span class="small muted">{{ tc("changes.total", change.task_counts.total) }}</span>
+              <button
+                v-if="hasTasks(change)"
+                type="button"
+                class="button button--text change__toggle"
+                :aria-expanded="isShown(change)"
+                :aria-controls="`change-${change.id}-tasks`"
+                :aria-label="t(isShown(change) ? 'changes.hideTasksOf' : 'changes.showTasksOf', { name: change.name })"
+                @click="toggle(change)"
+              >
+                {{ t(isShown(change) ? "changes.hideTasks" : "changes.showTasks") }}
+              </button>
             </header>
 
-            <div v-show="isOpen(change)" :id="`change-${change.id}-tasks`" class="change__body">
+            <div v-show="isShown(change)" :id="`change-${change.id}-tasks`" class="change__body">
               <template v-if="store.tasks.get(change.id)">
                 <ol v-if="store.tasks.get(change.id)!.length" role="list" class="row-list">
                   <li v-for="task in store.tasks.get(change.id)" :key="task.id" :class="{ 'change-task--done': isDone(task) }">
@@ -245,7 +206,6 @@ async function archive() {
                 <p v-else class="small muted">{{ t("changes.noTasks") }}</p>
               </template>
               <p v-else class="small muted">{{ t("common.loading") }}</p>
-
             </div>
           </li>
         </ul>
@@ -259,24 +219,25 @@ async function archive() {
         <li v-for="change in archived" :key="change.id" class="archived-change">
           <div class="row row--wrap">
             <h3 class="change__title">
-              <button
-                type="button"
-                class="icon-button change__toggle"
-                :aria-expanded="isOpen(change)"
-                :aria-controls="`change-${change.id}-tasks`"
-                :aria-label="t('changes.tasksOf', { name: change.name })"
-                @click="toggle(change)"
-              >
-                <AppIcon name="chevron_right" :size="20" class="change__chevron" />
-              </button>
               <RouterLink :to="changeLocation(projectId, change)" class="change__name">{{ change.name }}</RouterLink>
             </h3>
             <PhasePill :phase="change.phase" />
             <span class="small muted">
               {{ t("changes.archivedOn", { date: formatDate(language, change.archived_at!) }) }} · {{ tc("changes.total", change.task_counts.total) }}
             </span>
+            <button
+              v-if="hasTasks(change)"
+              type="button"
+              class="button button--text change__toggle"
+              :aria-expanded="isShown(change)"
+              :aria-controls="`change-${change.id}-tasks`"
+              :aria-label="t(isShown(change) ? 'changes.hideTasksOf' : 'changes.showTasksOf', { name: change.name })"
+              @click="toggle(change)"
+            >
+              {{ t(isShown(change) ? "changes.hideTasks" : "changes.showTasks") }}
+            </button>
           </div>
-          <div v-show="isOpen(change)" :id="`change-${change.id}-tasks`">
+          <div v-show="isShown(change)" :id="`change-${change.id}-tasks`">
             <template v-if="store.tasks.get(change.id)">
               <ol v-if="store.tasks.get(change.id)!.length" role="list" class="row-list">
                 <li v-for="task in store.tasks.get(change.id)" :key="task.id" :class="{ 'change-task--done': isDone(task) }">
@@ -296,7 +257,6 @@ async function archive() {
     </details>
 
     <NewChangeDialog v-model:open="creating" :project-id="projectId" :create="createChange" @created="(change) => ui.toast(t('changes.created', { name: change.name }))" />
-    <ArchiveChangeDialog v-model:open="archiveOpen" :change="archiving" :unfinished="unfinishedCards" :on-confirm="archive" />
   </section>
 </template>
 
@@ -326,15 +286,16 @@ async function archive() {
 
 .change {
   display: grid;
-  gap: var(--space-3);
-  padding: var(--space-4);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
 }
 
-.change__header { display: grid; gap: var(--space-2); }
+/* As high as "Show tasks", which a change without tasks does not have. */
+.change__header { min-block-size: 32px; }
+.change__title { min-inline-size: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
 
-/* The disclosure button, then the name linking to the change's page. */
-.change__title { display: inline-flex; align-items: center; gap: var(--space-1); min-inline-size: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
-.change__toggle { flex: none; }
+/* "Show tasks", at the end of the line. */
+.change__toggle { --target-size: 32px; flex: none; margin-inline-start: auto; padding-block: var(--space-1); }
 
 .change__name {
   color: var(--color-text);
@@ -343,16 +304,14 @@ async function archive() {
   &:hover { color: var(--color-primary); text-decoration: underline; }
 }
 
-.change__chevron { color: var(--color-muted); transition: rotate 0.15s; }
-.change__toggle[aria-expanded="true"] .change__chevron,
-.phase-group__toggle[aria-expanded="true"] .change__chevron { rotate: 90deg; }
-.change__counts { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
-.change__body { display: grid; gap: var(--space-3); }
+.phase-group__chevron { color: var(--color-muted); transition: rotate 0.15s; }
+.phase-group__toggle[aria-expanded="true"] .phase-group__chevron { rotate: 90deg; }
+.change__body { display: grid; gap: var(--space-3); margin-block-end: var(--space-2); }
 .change-task--done :deep(.task-row__title) { color: var(--color-muted); }
 .move-button { --target-size: 32px; padding: var(--space-1) var(--space-2); gap: var(--space-1); }
 
 @media (prefers-reduced-motion: reduce) {
-  .change__chevron { transition: none; }
+  .phase-group__chevron { transition: none; }
 }
 
 .archived summary { cursor: pointer; font-weight: 500; }

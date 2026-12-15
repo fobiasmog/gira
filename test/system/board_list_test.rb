@@ -92,6 +92,7 @@ class BoardListTest < ApplicationSystemTestCase
     @project.tasks.create!(title: "Someday", creator: @user, change: login)
     visit "/app/projects/#{@project.id}/changes"
 
+    click_button "Show tasks of fix-login"
     button = find_button("Move GOAL-1")
     assert_equal "Move", button.text
     assert_equal "Move GOAL-1", button["aria-label"]

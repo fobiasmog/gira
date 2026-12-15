@@ -15,7 +15,7 @@ function sameCounts(a: TaskCounts, b: TaskCounts): boolean {
 
 // The changes screen (spec web-client, "Changes screen"): open changes newest
 // first, archived ones most recently archived first, the tasks of each change
-// whose section is open, and the project's agents with their states.
+// whose tasks were shown, and the project's agents with their states.
 export const useChangesStore = defineStore("changes", () => {
   const projectId = ref<Id | null>(null)
   const open = ref<Change[]>([])
@@ -23,7 +23,7 @@ export const useChangesStore = defineStore("changes", () => {
   // The project's active agents with their states, by id: whether one is
   // online tells whether it is working on a change.
   const agents = ref(new Map<Id, ProjectAgent>())
-  // The tasks of each change whose section has been opened, by change id.
+  // The tasks of each change whose tasks have been shown, by change id.
   const tasks = ref(new Map<Id, TaskCard[]>())
 
   // How many loads have started: a refresh that a load overtook is dropped.
@@ -79,7 +79,7 @@ export const useChangesStore = defineStore("changes", () => {
     }
   }
 
-  // A change's tasks, fetched the first time its section opens.
+  // A change's tasks, fetched the first time they are shown.
   async function loadTasks(id: Id, changeId: Id) {
     if (tasks.value.has(changeId)) return
     tasks.value.set(changeId, await changesApi.tasks(id, changeId))
@@ -91,11 +91,6 @@ export const useChangesStore = defineStore("changes", () => {
     return change
   }
 
-  async function archive(id: Id, changeId: Id) {
-    await changesApi.archive(id, changeId)
-    await load(id)
-  }
-
   // Into another open change, or into no change (null); the task keeps its
   // column.
   async function moveTask(id: Id, taskId: Id, changeId: Id | null): Promise<TaskCard> {
@@ -104,5 +99,5 @@ export const useChangesStore = defineStore("changes", () => {
     return card
   }
 
-  return { projectId, open, archived, agents, tasks, load, refresh, loadTasks, create, archive, moveTask }
+  return { projectId, open, archived, agents, tasks, load, refresh, loadTasks, create, moveTask }
 })

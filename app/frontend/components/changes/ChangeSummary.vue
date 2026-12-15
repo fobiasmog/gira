@@ -8,9 +8,8 @@ import { changeLocation } from "../../router/routes.ts"
 import { t } from "../../i18n/index.ts"
 
 // Above the board of a change (spec web-client, "Board change summary"): a
-// link that opens the change's page, and how many of the board's
-// cards are in the done column. Changes are archived from their page and
-// from the changes screen.
+// link that opens the change's page, where the change is archived, and how
+// many of the board's cards are in the done column.
 const props = defineProps<{ projectId: number; change: ChangeReference; columns: Column[]; tasks: TaskCard[] }>()
 
 const progress = computed(() => boardProgress(props.columns, props.tasks))

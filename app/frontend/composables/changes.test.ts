@@ -1,7 +1,7 @@
 import { mock, test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, countsProgress, nextStep, PHASE_GROUP_ORDER, phaseGroups, refresher, statusLine,
+  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, nextStep, PHASE_GROUP_ORDER, phaseGroups, refresher, statusLine,
   threadEntries, typedChangeName, unfinished,
 } from "./changes.ts"
 import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, ProjectAgent, UserCard } from "../api/types.ts"
@@ -13,11 +13,6 @@ test("board progress: cards in the done column of all cards on the board", () =>
 
   assert.deepEqual(boardProgress(columns, tasks), { done: 1, total: 4 })
   assert.deepEqual(boardProgress(columns, []), { done: 0, total: 0 })
-})
-
-test("listed progress: from the counts per column, keyed by column id", () => {
-  assert.deepEqual(countsProgress(columns, { by_status: { "1": 2, "3": 1 }, total: 3 }), { done: 1, total: 3 })
-  assert.deepEqual(countsProgress(columns, { by_status: {}, total: 0 }), { done: 0, total: 0 })
 })
 
 test("unfinished cards: those not in the done column", () => {

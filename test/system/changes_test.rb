@@ -4,7 +4,8 @@ require "application_system_test_case"
 # change", "Changes screen", "Moving tasks on the changes screen", "Archived
 # changes on the changes screen", "Agent at work on the changes screen",
 # "Changes screen kept up to date", "Changes grouped by phase", "Collapsible
-# phase groups" and "New change dialog".
+# phase groups", "Compact change headers", "Showing a change's tasks on the
+# changes screen" and "New change dialog".
 class ChangesTest < ApplicationSystemTestCase
   setup do
     @project = projects(:goal)
@@ -42,6 +43,8 @@ class ChangesTest < ApplicationSystemTestCase
   def change_section(name)
     find(".change", text: name) { |section| section.find(".change__name").text == name }
   end
+
+  def show_tasks(name) = click_button("Show tasks of #{name}")
 
   def waiting_for_people(change)
     change.comments.create!(author: create_agent(@project, name: "Fish #{change.name}").user, body: "A question?")
@@ -344,7 +347,7 @@ class ChangesTest < ApplicationSystemTestCase
     visit "/app/projects/#{@project.id}/changes"
 
     within(change_section("export-csv")) do
-      assert_text "No tasks in this change yet."
+      assert_text "0 tasks in total"
       assert_no_field type: "text"
       assert_no_button "Create"
     end
@@ -352,8 +355,11 @@ class ChangesTest < ApplicationSystemTestCase
     task("Rate limiting", change: export)
     visit "/app/projects/#{@project.id}/changes"
     within(change_section("export-csv")) do
-      assert_text "Rate limiting"
       assert_text "1 task in total"
+      show_tasks "export-csv"
+      assert_text "Rate limiting"
+      assert_no_field type: "text"
+      assert_no_button "Create"
     end
   end
 
@@ -363,11 +369,12 @@ class ChangesTest < ApplicationSystemTestCase
     task("TEST-9", change: login, status: :goal_work)
     visit "/app/projects/#{@project.id}/changes"
 
+    show_tasks "fix-login"
     within(change_section("fix-login")) { click_button "Move GOAL-1" }
     click_button "Other tasks"
 
     assert_text "GOAL-1 moved to the other tasks"
-    within(change_section("fix-login")) { assert_text "No tasks in this change yet." }
+    within(change_section("fix-login")) { assert_no_text "TEST-9" }
     moved = Task.find_by!(title: "TEST-9")
     assert_equal [ nil, statuses(:goal_work) ], [ moved.change, moved.status ]
 
@@ -381,11 +388,13 @@ class ChangesTest < ApplicationSystemTestCase
     task("TEST-9", change: login, status: :goal_work)
     visit "/app/projects/#{@project.id}/changes"
 
+    show_tasks "fix-login"
     within(change_section("fix-login")) { click_button "Move GOAL-1" }
     within(".menu__heading + [role=group]") { click_button "export-csv" }
 
     assert_text "GOAL-1 moved to export-csv"
-    within(change_section("fix-login")) { assert_text "No tasks in this change yet." }
+    within(change_section("fix-login")) { assert_no_text "TEST-9" }
+    show_tasks "export-csv"
     within(change_section("export-csv")) { assert_text "TEST-9" }
     moved = Task.find_by!(title: "TEST-9")
     assert_equal [ export, statuses(:goal_work) ], [ moved.change, moved.status ]
@@ -396,6 +405,7 @@ class ChangesTest < ApplicationSystemTestCase
     task("Added by hand", change: labels)
     visit "/app/projects/#{@project.id}/changes"
 
+    show_tasks "add-labels"
     within(change_section("add-labels")) do
       card = labels.tasks.roots.find_by!(in_tasks_md: true)
       within(".row-list > li", text: card.title) do
@@ -406,31 +416,20 @@ class ChangesTest < ApplicationSystemTestCase
     end
   end
 
-  test "open changes as sections with counts; archive one, and expand it below the open ones" do
+  test "an archived change below the open ones lists its tasks on request, done ones marked as done" do
     labels = create_change("add-labels")
     task("Unfinished", change: labels, status: :goal_work)
     task("Finished", change: labels, status: :goal_done)
+    labels.archive!
     visit "/app/projects/#{@project.id}/changes"
 
-    within(change_section("add-labels")) do
-      assert_text "2 tasks in total"
-      assert_text "Work 1"
-      assert_text "Done 1"
-      assert_selector "button[aria-expanded=true][aria-label='Tasks of add-labels']"
-      click_button "Archive only: add-labels"
-    end
-    within("dialog[open]") do
-      assert_text "1 card is not done."
-      click_button "Archive only"
-    end
-
-    assert_text "“add-labels” was archived"
     assert_text "There are no open changes."
     find("summary", text: "Archived changes (1)").click
     within(".archived-change", text: "add-labels") do
+      assert_text "2 tasks in total"
       assert_link "add-labels", href: "/app/projects/#{@project.id}/changes/#{labels.id}"
       assert_no_text "Unfinished"
-      click_button "Tasks of add-labels"
+      show_tasks "add-labels"
       assert_text "Unfinished"
       within(".row-list > li", text: "Finished") { assert_text "Done" }
     end
@@ -450,39 +449,91 @@ class ChangesTest < ApplicationSystemTestCase
     assert_link "add-labels", href: "/app/projects/#{@project.id}/changes/#{labels.id}"
     assert_link "fix-login", href: "/app/projects/#{@project.id}/changes/#{login.id}"
     assert_no_text "Login task"
-    within(".archived-change", text: "fix-login") { click_button "Tasks of fix-login" }
+    within(".archived-change", text: "fix-login") { show_tasks "fix-login" }
     assert_text "Login task"
   end
 
-  test "a section can be closed and opened again" do
-    labels = create_change("add-labels")
-    task("Model", change: labels)
+  # Showing a change's tasks on the changes screen
+
+  test "show and hide tasks: the list opens below its header, the button says which way it goes, and the other changes stay hidden" do
+    task("Model", change: create_change("add-labels"))
+    task("Login task", change: travel(1.minute) { create_change("fix-login") })
     visit "/app/projects/#{@project.id}/changes"
 
     within(change_section("add-labels")) do
-      assert_text "Model"
-      click_button "Tasks of add-labels"
-      assert_selector "button[aria-expanded=false]"
+      button = find_button("Show tasks of add-labels")
+      assert_equal [ "Show tasks", "false" ], [ button.text, button["aria-expanded"] ]
       assert_no_text "Model"
-      click_button "Tasks of add-labels"
+
+      button.click
       assert_text "Model"
+      button = find_button("Hide tasks of add-labels")
+      assert_equal [ "Hide tasks", "true" ], [ button.text, button["aria-expanded"] ]
+      assert_selector "[id='#{button["aria-controls"]}']", text: "Model"
+    end
+    assert_no_text "Login task"
+    assert_button "Show tasks of fix-login"
+
+    click_button "Hide tasks of add-labels"
+    assert_no_text "Model"
+    assert_button "Show tasks of add-labels"
+  end
+
+  test "tasks are hidden each time the screen loads" do
+    task("Model", change: create_change("add-labels"))
+    visit "/app/projects/#{@project.id}/changes"
+    show_tasks "add-labels"
+    assert_text "Model"
+
+    refresh
+
+    assert_button "Show tasks of add-labels"
+    assert_no_text "Model"
+  end
+
+  test "a change without tasks, open or archived: its count, and nothing to show" do
+    create_change("export-csv")
+    create_change("old-work").archive!
+    visit "/app/projects/#{@project.id}/changes"
+    find("summary", text: "Archived changes (1)").click
+
+    within(change_section("export-csv")) { assert_text "0 tasks in total" }
+    within(".archived-change", text: "old-work") { assert_text "0 tasks in total" }
+    assert_no_button "Show tasks"
+    assert_no_text "No tasks in this change yet."
+  end
+
+  test "the last task moved away: no list and no button are left" do
+    task("Login task", change: create_change("fix-login"))
+    visit "/app/projects/#{@project.id}/changes"
+    show_tasks "fix-login"
+    click_button "Move GOAL-1"
+    click_button "Other tasks"
+
+    assert_text "GOAL-1 moved to the other tasks"
+    within(change_section("fix-login")) do
+      assert_text "0 tasks in total"
+      assert_no_button "Hide tasks"
+      assert_no_button "Show tasks"
+      assert_no_text "Login task"
+      assert_no_text "No tasks in this change yet."
     end
   end
 
-  test "phase and waiting marker: a section header shows the phase, the marker, and the name linking to the page" do
+  test "phase and waiting marker: the group's heading shows the phase, the header the marker and the name linking to the page" do
     export = create_change("export-csv").tap { |change| change.update!(phase: "proposed") }
     travel(-1.minute) { create_change("fix-login") }
     waiting_for_people(export)
     visit "/app/projects/#{@project.id}/changes"
 
-    within(change_section("export-csv").find(".change__header")) do
-      assert_selector ".phase-pill", text: "Proposed"
-      assert_selector ".waiting-marker", visible: :all
-      assert_link "export-csv", href: "/app/projects/#{@project.id}/changes/export-csv"
+    within(".phase-group", text: "Proposed") do
+      within(change_section("export-csv").find(".change__header")) do
+        assert_selector ".waiting-marker", visible: :all
+        assert_link "export-csv", href: "/app/projects/#{@project.id}/changes/export-csv"
+      end
     end
-    within(change_section("fix-login").find(".change__header")) do
-      assert_selector ".phase-pill", text: "Idea"
-      assert_no_selector ".waiting-marker", visible: :all
+    within(".phase-group", text: "Idea") do
+      within(change_section("fix-login").find(".change__header")) { assert_no_selector ".waiting-marker", visible: :all }
     end
 
     click_link "export-csv"
@@ -602,15 +653,13 @@ class ChangesTest < ApplicationSystemTestCase
     assert_same_page
   end
 
-  test "change moves to another group: listed there with the spinner, its section still closed" do
+  test "change moves to another group: listed there with the spinner, its tasks still shown and the others' still hidden" do
     export = in_phase("export-csv", "proposed")
     task("Export button", change: export)
+    task("Login task", change: in_phase("fix-login", "implementing"))
     visit changes_path
-    within(change_section("export-csv")) do
-      assert_text "Export button"
-      click_button "Tasks of export-csv"
-      assert_no_text "Export button"
-    end
+    show_tasks "export-csv"
+    assert_text "Export button"
     mark_page
 
     take(export, "implement", fish)
@@ -619,18 +668,20 @@ class ChangesTest < ApplicationSystemTestCase
     assert_no_selector ".phase-group__toggle", text: "Proposed"
     assert_at_work "export-csv", "Fish is working: implementing"
     within(change_section("export-csv")) do
-      assert_selector "button[aria-label='Tasks of export-csv'][aria-expanded=false]"
-      assert_no_text "Export button"
+      assert_button "Hide tasks of export-csv"
+      assert_text "Export button"
     end
+    assert_button "Show tasks of fix-login"
+    assert_no_text "Login task"
     assert_same_page
   end
 
-  test "card finished: the counts and the list show it as done" do
+  test "card finished: the shown list marks it as done" do
     card = task("Export button", change: in_phase("export-csv", "implementing"))
     task("Export endpoint", change: card.change)
     visit changes_path
+    show_tasks "export-csv"
     within(change_section("export-csv")) do
-      assert_selector ".change__counts li", text: "To Do 2"
       assert_selector ".row-list > li", text: "Export button"
       assert_no_selector ".change-task--done"
     end
@@ -639,13 +690,29 @@ class ChangesTest < ApplicationSystemTestCase
     card.update!(status: statuses(:goal_done))
 
     within(change_section("export-csv")) do
-      after_refresh { assert_selector ".change__counts li", text: "Done 1" }
-      assert_selector ".change__counts li", text: "To Do 1"
-      within(".change-task--done") do
+      within(after_refresh { find(".change-task--done") }) do
         assert_text "Export button"
         assert_selector ".chip", text: "Done"
       end
+      assert_selector ".row-list > li", count: 2
+      assert_text "2 tasks in total"
     end
+    assert_same_page
+  end
+
+  test "first tasks added by an import: the count follows, and Show tasks appears" do
+    create_change("export-csv")
+    visit changes_path
+    within(change_section("export-csv")) { assert_text "0 tasks in total" }
+    assert_no_button "Show tasks"
+    mark_page
+
+    import("export-csv", "## 1. Model\n- [ ] 1.1 Table\n## 2. API\n- [ ] 2.1 Routes\n")
+
+    after_refresh { assert_button "Show tasks of export-csv" }
+    within(change_section("export-csv")) { assert_text "2 tasks in total" }
+    show_tasks "export-csv"
+    within(change_section("export-csv")) { assert_selector ".row-list > li", count: 2 }
     assert_same_page
   end
 
@@ -664,6 +731,72 @@ class ChangesTest < ApplicationSystemTestCase
     find(".archived summary").click
     within(".archived") { assert_link "old-work" }
     assert_same_page
+  end
+
+  # Compact change headers
+
+  # The vertical centre of each element, in pixels.
+  def vertical_centres(*elements)
+    elements.map { |element| element.evaluate_script("(({ top, bottom }) => Math.round((top + bottom) / 2))(this.getBoundingClientRect())") }
+  end
+
+  test "one line for each change: the name, the count and, at the end, Show tasks, without counts per column or a phase" do
+    labels = create_change("add-labels")
+    3.times { |i| task("Open #{i}", change: labels) }
+    2.times { |i| task("In work #{i}", change: labels, status: :goal_work) }
+    task("Finished", change: labels, status: :goal_done)
+    create_change("export-csv")
+    visit "/app/projects/#{@project.id}/changes"
+
+    heights = %w[add-labels export-csv].map { |name| change_section(name).evaluate_script("this.offsetHeight") }
+    assert_equal 1, heights.uniq.size, "changes with and without tasks are equally high"
+
+    within(change_section("add-labels")) do
+      assert_equal "add-labels 6 tasks in total Show tasks", find(".change__header").text.squish
+      name, total, button = find(".change__name"), find("span", text: "6 tasks in total"), find_button("Show tasks")
+      centres = vertical_centres(name, total, button)
+      assert_operator centres.max - centres.min, :<=, 2, "the header takes more than one line: #{centres}"
+      gap = evaluate_script("arguments[0].getBoundingClientRect().right - arguments[1].getBoundingClientRect().right", find(".change__header"), button)
+      assert_in_delta 0, gap, 1, "Show tasks is at the end of the line"
+    end
+  end
+
+  test "board and archive actions: a header offers neither, and its name leads to the page that does" do
+    task("Model", change: create_change("add-labels"))
+    visit "/app/projects/#{@project.id}/changes"
+    assert_text "Archive a change from its page when its work is done."
+
+    within(change_section("add-labels")) do
+      assert_no_link "Board"
+      assert_no_button "Archive only"
+      assert_equal [ "add-labels" ], all("a").map(&:text)
+      click_link "add-labels"
+    end
+
+    assert_current_path "/app/projects/#{@project.id}/changes/add-labels"
+    assert_link "Open board", href: board_path("/changes/add-labels")
+    assert_button "Archive only"
+  end
+
+  # Chrome keeps windows at least 500 pixels wide, so a phone's width is
+  # emulated.
+  test "phone width: a long name and the rest of the header wrap, and the screen does not scroll sideways" do
+    long = "a-change-with-a-name-longer-than-a-phone-is-wide-#{"x" * 50}"
+    task("Model", change: create_change(long))
+    page.driver.browser.execute_cdp("Emulation.setDeviceMetricsOverride", width: 375, height: 800, deviceScaleFactor: 1, mobile: true)
+    visit "/app/projects/#{@project.id}/changes"
+
+    within(change_section(long)) do
+      name, button = vertical_centres(find(".change__name"), find_button("Show tasks"))
+      assert_operator button, :>, name
+    end
+    show_tasks long
+    assert_text "Model"
+    inner, scroll, client = evaluate_script("[window.innerWidth, document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+    assert_equal 375, inner
+    assert_operator scroll, :<=, client
+  ensure
+    page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
   end
 
   # Changes grouped by phase
@@ -727,10 +860,15 @@ class ChangesTest < ApplicationSystemTestCase
     visit changes_path
     assert_equal [ "Done", "Idea" ], phase_groups.map(&:first)
 
-    within(change_section("old-work")) { click_button "Archive only: old-work" }
+    click_link "old-work"
+    click_button "Archive only"
     within("dialog[open]") { click_button "Archive only" }
-
     assert_text "“old-work” was archived"
+    # By its address: the dialog can come back after archiving and cover the
+    # menu, which is the change double-archive-dialog.
+    visit changes_path
+
+    assert_selector ".phase-group", count: 1
     assert_equal [ [ "Idea", "1", [ "fix-login" ] ] ], phase_groups
     find("summary", text: "Archived changes (1)").click
     assert_selector ".archived-change", text: "old-work"
@@ -759,25 +897,24 @@ class ChangesTest < ApplicationSystemTestCase
     assert_equal [ [ "Implementing", "1", [ "export-csv" ] ], [ "Idea", "1", [ "fix-login" ] ] ], phase_groups
   end
 
-  test "a section closed before its group collapses is still closed when the group opens again" do
+  test "a group that collapses and opens again shows the tasks that were shown, and hides the others" do
     task("Login task", change: create_change("fix-login"))
     task("Dark task", change: travel(1.minute) { create_change("dark-mode") })
     visit changes_path
+    show_tasks "dark-mode"
     assert_text "Dark task"
-    within(change_section("fix-login")) { click_button "Tasks of fix-login" }
-    assert_no_text "Login task"
 
     group_toggle("Idea").click
     assert_no_text "Dark task"
     group_toggle("Idea").click
 
-    within(change_section("fix-login")) do
-      assert_selector "button.change__toggle[aria-expanded=false]"
-      assert_no_text "Login task"
-    end
     within(change_section("dark-mode")) do
-      assert_selector "button.change__toggle[aria-expanded=true]"
+      assert_button "Hide tasks of dark-mode"
       assert_text "Dark task"
+    end
+    within(change_section("fix-login")) do
+      assert_button "Show tasks of fix-login"
+      assert_no_text "Login task"
     end
   end
 

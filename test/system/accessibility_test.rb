@@ -72,7 +72,7 @@ class AccessibilityTest < ApplicationSystemTestCase
       "#{base}/list/changes/add-labels" => "Accessible task",
       "#{base}/board/other" => "Other task",
       "#{base}/board/changes/export-csv" => "is archived or does not exist",
-      "#{base}/changes" => "Accessible task",
+      "#{base}/changes" => "1 task in total",
       "#{base}/changes/fix-login" => "A change comment",
       "#{base}/changes/fix-login?tab=openspec" => "proposal.md",
       "#{base}/changes/fix-login?tab=log" => "Starting session for the explore request",
@@ -101,6 +101,10 @@ class AccessibilityTest < ApplicationSystemTestCase
     find("button.change-log__call", text: "→ Bash: bin/rails test").click
     assert_selector ".change-log__result pre", text: "line 300 of the test run"
     problems += evaluate_script(PROBLEMS).map { |problem| "Log tab with a result open: #{problem}" }
+    visit "#{base}/changes"
+    click_button "Show tasks of add-labels"
+    assert_text "Accessible task"
+    problems += evaluate_script(PROBLEMS).map { |problem| "Changes screen with tasks shown: #{problem}" }
 
     assert_empty problems
   end

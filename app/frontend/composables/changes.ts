@@ -1,5 +1,5 @@
 import type {
-  AskableKind, Change, ChangeEvent, ChangePhase, Column, Comment, Id, ProjectAgent, RequestKind, TaskCard, TaskCounts, UserCard,
+  AskableKind, Change, ChangeEvent, ChangePhase, Column, Comment, Id, ProjectAgent, RequestKind, TaskCard, UserCard,
 } from "../api/types.ts"
 
 // How far a change has come: its cards in the done column, of all its cards.
@@ -15,13 +15,6 @@ const doneColumnIds = (columns: Pick<Column, "id" | "done">[]): Set<Id> =>
 export function boardProgress(columns: Pick<Column, "id" | "done">[], tasks: Pick<TaskCard, "status_id">[]): ChangeProgress {
   const done = doneColumnIds(columns)
   return { done: tasks.filter((task) => done.has(task.status_id)).length, total: tasks.length }
-}
-
-// A listed change's root tasks, from its counts per column.
-export function countsProgress(columns: Pick<Column, "id" | "done">[], counts: TaskCounts): ChangeProgress {
-  let done = 0
-  for (const id of doneColumnIds(columns)) done += counts.by_status[String(id)] ?? 0
-  return { done, total: counts.total }
 }
 
 // The root tasks archiving leaves unfinished with the change (spec
