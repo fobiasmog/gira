@@ -1,6 +1,6 @@
 import { api, request, UPLOAD_TIMEOUT_MS } from "./client.ts"
 import type {
-  AskableKind, Change, ChangeDetail, ChangeFile, ChangeRequest, ChosenPhase, Comment, Id, OutputPage, RequestWithOutput, TaskCard,
+  AskableKind, Change, ChangeDetail, ChangeFile, ChangeRequest, ChosenPhase, Comment, Id, OutputPage, RequestWithOutput, TaskCard, ToolResult,
 } from "./types.ts"
 
 const base = (projectId: Id) => `/projects/${projectId}/changes`
@@ -33,6 +33,10 @@ export const changesApi = {
   // A request's output from its start, or the lines after the line with id after.
   output: (projectId: Id, ref: Id | string, requestId: Id, after: Id | null = null) =>
     api.get<OutputPage>(`${one(projectId, ref)}/requests/${requestId}/output`, after === null ? {} : { after: String(after) }),
+  // The result of one tool call of a request (spec run-logs, "Read a tool
+  // result"); an ApiError with status 404 when the call has none.
+  toolResult: (projectId: Id, ref: Id | string, requestId: Id, callId: string) =>
+    api.get<ToolResult>(`${one(projectId, ref)}/requests/${requestId}/output/calls/${encodeURIComponent(callId)}`),
   // Cancels the taken request, ends a block, and leaves the change with no agent.
   releaseAgent: (projectId: Id, ref: Id | string) => api.post<ChangeDetail>(`${one(projectId, ref)}/agent_release`),
   // Root, non-archived tasks in column order, done ones included.

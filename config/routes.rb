@@ -113,9 +113,12 @@ Rails.application.routes.draw do
             resources :tasks, only: :index
             resource :file, only: :show
             resources :comments, only: %i[index create]
-            # Reading output is session only, and not in the API document.
+            # Reading output, and the result of one of its tool calls by the
+            # call's id, is session only, and not in the API document.
             resources :requests, only: %i[index create] do
-              resource :output, only: :show, module: :requests
+              resource :output, only: :show, module: :requests do
+                resources :calls, only: :show, controller: "output_calls"
+              end
             end
             resource :agent_release, only: :create
           end

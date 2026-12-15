@@ -156,11 +156,13 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
 
     log = Rails.root.join("log/agents", agent_id.to_s, "12.jsonl")
     lines = File.readlines(log).map { |line| JSON.parse(line) }
-    assert_equal %w[system assistant result], lines.map { |line| line["type"] }
+    assert_equal %w[system assistant user assistant user result], lines.map { |line| line["type"] }
     output = output_of(pid)
     assert_match(/^\[\d\d:\d\d:\d\d\] Starting session #{SESSION} for the explore request 12 of export-csv/, output)
     assert_match(/^  Working on request 12\.$/, output)
     assert_match(/^  → Bash: git status$/, output)
+    assert_match(/^  → Read: app\/models\/change\.rb$/, output)
+    assert_no_match(/nothing to commit|class Change/, output, "the terminal shows no results")
     assert_match(/The run ended after 1m 1s, \$0\.25 for the session so far/, output)
     assert_not_includes output, StandInGoalner::SECRET
     assert_not_includes output, @api.leases.first["token"]

@@ -6,12 +6,17 @@
 # secret. The nth call behaves as line n of $FAKE_CLAUDE_DIR/modes says:
 #
 # - finish: finishes its request as done with GOALNER_TOKEN, and ends;
+# - secrets: says its run token and the runner configuration it read, then
+#   finishes as finish does;
 # - unfinished: ends with an error result, as after a dropped connection;
 # - hang: runs until interrupted, then ends;
 # - ignore_int: ignores interrupts; ignore_int_term: ignores terminations too;
 # - context_full: reports a compaction while it runs the PreCompact hook of
 #   its --settings, records the hook's exit status in
 #   $FAKE_CLAUDE_DIR/hook.json, then hangs.
+#
+# Every call runs git status and reads app/models/change.rb first, as tool
+# calls with their results.
 #
 # Like Claude Code, it keeps a transcript under $CLAUDE_CONFIG_DIR/projects,
 # refuses --session-id for a session that has one, and writes stream-json.
@@ -53,11 +58,20 @@ request = JSON.parse(prompt[/```json\n(.*?)\n```/m, 1])
 emit = ->(message) { $stdout.puts JSON.generate(message); $stdout.flush }
 result = ->(error, text) { emit.(type: "result", subtype: error ? "error_during_execution" : "success", is_error: error, result: text, duration_ms: 61_000, total_cost_usd: 0.25) }
 emit.(type: "system", subtype: "init", session_id: session, mcp_servers: [ { name: "goalner", status: "connected" } ])
-emit.(type: "assistant", message: { content: [ { type: "text", text: "Working on request #{request['id']}." }, { type: "tool_use", name: "Bash", input: { command: "git status" } } ] })
+emit.(type: "assistant", message: { content: [ { type: "text", text: "Working on request #{request['id']}." }, { type: "tool_use", id: "toolu_bash", name: "Bash", input: { command: "git status" } } ] })
+emit.(type: "user", message: { role: "user", content: [ { type: "tool_result", tool_use_id: "toolu_bash", content: "On branch main\nnothing to commit, working tree clean", is_error: false } ] })
+emit.(type: "assistant", message: { content: [ { type: "tool_use", id: "toolu_read", name: "Read", input: { file_path: "app/models/change.rb" } } ] })
+emit.(type: "user", message: { role: "user", content: [ { type: "tool_result", tool_use_id: "toolu_read", content: [ { type: "text", text: "1\tclass Change < ApplicationRecord\n2\tend" } ] } ] })
 
 hang = lambda do
   Signal.trap("INT") { result.(true, "Interrupted."); exit 130 }
   sleep
+end
+
+if mode == "secrets"
+  config = File.read(File.join(ENV.fetch("XDG_CONFIG_HOME"), "goalner", "runners.yml"))
+  emit.(type: "assistant", message: { content: [ { type: "text", text: "My token is #{ENV.fetch('GOALNER_TOKEN')}.\n#{config}" } ] })
+  mode = "finish"
 end
 
 case mode

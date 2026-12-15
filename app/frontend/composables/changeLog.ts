@@ -1,4 +1,4 @@
-import type { Timestamp } from "../api/types.ts"
+import type { OutputLine, Timestamp } from "../api/types.ts"
 
 // The Log tab of the change page (spec web-client, "Log tab";
 // add-change-run-log design.md, decision 7).
@@ -24,4 +24,24 @@ export function logPolling(shown: boolean, requestTaken: boolean, newestLineAt: 
 // follow; a box that holds nothing to scroll is at its end.
 export function atEnd(box: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
   return box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK_PX
+}
+
+// A piece of a request's output (add-tool-results-to-run-log design.md,
+// decision 9): a line that shows no tool call, or the consecutive lines of
+// one call, which open its result. key is the id of its first line.
+export type LogPiece =
+  | { kind: "line"; key: number; line: OutputLine }
+  | { kind: "call"; key: number; callId: string; lines: OutputLine[] }
+
+// Groups a request's loaded lines, all of its pages together, so that a
+// call whose lines straddle two pages is still one piece.
+export function logPieces(lines: readonly OutputLine[]): LogPiece[] {
+  const pieces: LogPiece[] = []
+  for (const line of lines) {
+    const last = pieces.at(-1)
+    if (!line.call_id) pieces.push({ kind: "line", key: line.id, line })
+    else if (last?.kind === "call" && last.callId === line.call_id) last.lines.push(line)
+    else pieces.push({ kind: "call", key: line.id, callId: line.call_id, lines: [ line ] })
+  }
+  return pieces
 }

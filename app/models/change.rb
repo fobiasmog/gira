@@ -71,6 +71,11 @@ class Change < ApplicationRecord
   # No idea is an empty idea.
   normalizes :idea, with: ->(idea) { idea.presence }
 
+  # The files of its requests' tool results go with the change, once its
+  # rows are gone for good (add-tool-results-to-run-log design.md, decision
+  # 6). Nothing else deletes requests.
+  after_destroy_commit :remove_tool_results
+
   attribute :base_branch, default: BASE_BRANCH
   attr_readonly :base_branch
 
@@ -277,6 +282,10 @@ class Change < ApplicationRecord
   end
 
   private
+    def remove_tool_results
+      ToolResultFile.remove(id)
+    end
+
     # Later corrections go into the thread, where an agent sees them as new
     # input (add-change-conversation design.md, decision 1). In Exploring,
     # only #restart_exploring! saves an edit, so that no other path changes

@@ -10,8 +10,9 @@ require "socket"
 # One agent, one runner secret and one project by default. The agent's
 # requests: #waiting are handed out by takes, #taken is the one it holds.
 #
-# Output batches are recorded in #output_batches, and their lines kept once
-# per stream and number, as Goalner keeps them (#output). As told, the
+# Output batches are recorded in #output_batches, their lines kept once per
+# stream and number with the call each shows (#output, #output_lines), and
+# their tool results once per call (#results), as Goalner keeps them. As told, the
 # output endpoint answers #output_refusal (such as 404), closes the
 # connection without an answer (#output_unreachable), or does not answer
 # until told otherwise or stopped (#output_hang).
@@ -34,6 +35,7 @@ class StandInGoalner
     @checkpoints = []
     @output_batches = []
     @output_lines = Hash.new { |hash, key| hash[key] = [] }
+    @results = Hash.new { |hash, key| hash[key] = {} }
     @agent = { "id" => 6, "name" => "Fish", "model" => nil, "instructions" => nil }
     @projects = [ PROJECT ]
     @waiting = []
@@ -74,6 +76,13 @@ class StandInGoalner
   # The output of the request with id as Goalner keeps it: its lines' texts,
   # in the order received.
   def output(id) = synchronize { @output_lines[id].map { |line| line["text"] } }
+
+  # The same lines, each as [text, the id of the call it shows or nil].
+  def output_lines(id) = synchronize { @output_lines[id].map { |line| line.values_at("text", "call_id") } }
+
+  # The tool results of the request with id: call id => { "text", "error",
+  # "cut" }, the first one received for each call.
+  def results(id) = synchronize { @results[id].dup }
 
   # Calls to the output endpoint, answered or not.
   def output_calls = calls("POST", %r{\A/api/runner/requests/\d+/output\z})
@@ -218,13 +227,15 @@ class StandInGoalner
     end
 
     def add_output(id, params)
-      @output_batches << { "request_id" => id, "stream" => params["stream"], "lines" => params["lines"], "at" => Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+      @output_batches << { "request_id" => id, "stream" => params["stream"], "lines" => params["lines"], "results" => params["results"], "at" => Process.clock_gettime(Process::CLOCK_MONOTONIC) }
       return [ @output_refusal, { "error" => { "code" => "not_found" } } ] if @output_refusal
 
       kept = @output_lines[id]
       fresh = params["lines"].reject { |line| kept.any? { |each| each.values_at("stream", "seq") == [ params["stream"], line["seq"] ] } }
       kept.concat(fresh.map { |line| line.merge("stream" => params["stream"]) })
-      [ 200, { "received" => fresh.size, "cut" => false } ]
+      results = Array(params["results"]).reject { |result| @results[id].key?(result["call_id"]) }
+      results.each { |result| @results[id][result["call_id"]] = result.slice("text", "error", "cut") }
+      [ 200, { "received" => fresh.size, "cut" => false, "results_received" => results.size, "results_cut" => false } ]
     end
 
     def change_detail

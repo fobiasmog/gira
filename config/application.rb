@@ -68,6 +68,11 @@ module Goalner
     # How to connect MCP clients: the README's MCP section (McpGuidesController).
     config.x.mcp.guide_url = "https://github.com/fobiasmog/gira#mcp-server"
 
+    # Where the results of requests' tool calls are kept (ToolResultFile;
+    # add-tool-results-to-run-log design.md, decision 6): under storage/,
+    # the goalner_storage volume in production. Tests keep theirs apart.
+    config.x.tool_results_root = Rails.root.join("storage/tool_results")
+
     # Configuration for the application, engines, and railties goes here.
     #
     # These settings can be overridden in specific environments using the files

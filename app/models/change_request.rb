@@ -22,6 +22,13 @@ class ChangeRequest < ApplicationRecord
   # run-logs, "Output cap" and "Send output").
   OUTPUT_CAP = 20_000
   OUTPUT_LINE_LENGTH = 4_000
+  # Characters per tool result, and of tool results per request (spec
+  # run-logs, "Send tool results" and "Tool results cap").
+  RESULT_LENGTH = 100_000
+  RESULTS_CAP = 5_000_000
+
+  # What a batch of output added: how many of its lines and of its results.
+  Received = Data.define(:lines, :results)
 
   belongs_to :change
   belongs_to :requested_by, class_name: "User"
@@ -29,6 +36,9 @@ class ChangeRequest < ApplicationRecord
   belongs_to :finished_by, class_name: "User", optional: true
   # Deleted with the request by the foreign key.
   has_many :output_lines, -> { order(:id) }, class_name: "RequestOutputLine", inverse_of: :change_request, dependent: nil
+  # Deleted with the request by the foreign key, and their file with its
+  # change (Change#remove_tool_results).
+  has_many :tool_results, class_name: "RequestToolResult", inverse_of: :change_request, dependent: nil
 
   scope :unfinished, -> { where(state: OPEN_STATES) }
   scope :with_output, -> { where.not(output_at: nil) }
@@ -154,27 +164,29 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # Adds a batch of a worker's lines to the request's output (spec run-logs,
-  # "Send output" and "Output cap"; add-change-run-log design.md, decisions
-  # 4 and 5), in any state of the request and its change. lines: [{seq:,
-  # text:}] printed by the worker process stream. Under the request's row
-  # lock: lines of stream already received are skipped, so a batch sent
-  # again adds nothing; each line is cut to OUTPUT_LINE_LENGTH characters;
-  # and lines beyond OUTPUT_CAP are dropped, marking the output as cut.
-  # Returns the number of lines added.
-  def add_output!(stream:, lines:)
+  # Adds a batch of a worker's lines, and the results of tool calls, to the
+  # request's output (spec run-logs, "Send output", "Output cap", "Send tool
+  # results" and "Tool results cap"; add-change-run-log design.md,
+  # decisions 4 and 5; add-tool-results-to-run-log design.md, decision 6),
+  # in any state of the request and its change. lines: [{seq:, text:,
+  # call_id:}] printed by the worker process stream, call_id naming the tool
+  # call a line shows, if any; results: [{call_id:, text:, error:, cut:}].
+  # All under the request's row lock, which also serialises two workers
+  # writing to one request:
+  # - lines of stream already received are skipped, so a batch sent again
+  #   adds nothing; each line is cut to OUTPUT_LINE_LENGTH characters; and
+  #   lines beyond OUTPUT_CAP are dropped, marking the output as cut;
+  # - results of calls that already have one are skipped; each is cut to
+  #   RESULT_LENGTH characters, marking it as cut; and those that would
+  #   take the request past RESULTS_CAP characters are dropped, marking its
+  #   results as cut. The kept ones are written to the request's
+  #   ToolResultFile and synced before they are indexed, so that a crash or
+  #   a rollback leaves unused bytes, never an index row naming nothing.
+  # Returns how many lines and results were added (Received).
+  def add_output!(stream:, lines:, results: [])
     with_lock do
-      batch = lines.uniq { |line| line[:seq] }.sort_by { |line| line[:seq] }
-      received = output_lines.where(stream:, seq: batch.map { |line| line[:seq] }).pluck(:seq).to_set
-      fresh = batch.reject { |line| received.include?(line[:seq]) }
-      kept = fresh.first([ OUTPUT_CAP - output_lines_count, 0 ].max)
       now = Time.current
-      if kept.any?
-        RequestOutputLine.insert_all!(kept.map { |line| { change_request_id: id, stream:, seq: line[:seq], text: output_text(line[:text]), created_at: now } })
-      end
-      cut = output_cut || kept.size < fresh.size
-      update_columns(output_lines_count: output_lines_count + kept.size, output_cut: cut, output_at: kept.any? ? now : output_at) if kept.any? || cut != output_cut
-      kept.size
+      Received.new(lines: add_lines!(stream, lines, now), results: add_results!(results, now))
     end
   end
 
@@ -212,6 +224,44 @@ class ChangeRequest < ApplicationRecord
   end
 
   private
+    def add_lines!(stream, lines, now)
+      batch = lines.uniq { |line| line[:seq] }.sort_by { |line| line[:seq] }
+      received = output_lines.where(stream:, seq: batch.map { |line| line[:seq] }).pluck(:seq).to_set
+      fresh = batch.reject { |line| received.include?(line[:seq]) }
+      kept = fresh.first([ OUTPUT_CAP - output_lines_count, 0 ].max)
+      if kept.any?
+        RequestOutputLine.insert_all!(kept.map { |line| { change_request_id: id, stream:, seq: line[:seq], text: output_text(line[:text]), call_id: line[:call_id], created_at: now } })
+      end
+      cut = output_cut || kept.size < fresh.size
+      update_columns(output_lines_count: output_lines_count + kept.size, output_cut: cut, output_at: kept.any? ? now : output_at) if kept.any? || cut != output_cut
+      kept.size
+    end
+
+    def add_results!(results, now)
+      batch = results.uniq { |result| result[:call_id] }
+      indexed = tool_results.where(call_id: batch.map { |result| result[:call_id] }).pluck(:call_id).to_set
+      size = results_size
+      cut = results_cut
+      kept = batch.reject { |result| indexed.include?(result[:call_id]) }.filter_map do |result|
+        text = result[:text][0, RESULT_LENGTH]
+        if size + text.length > RESULTS_CAP
+          cut = true
+          next
+        end
+
+        size += text.length
+        { call_id: result[:call_id], text:, error: result[:error] == true, cut: result[:cut] == true || text.length < result[:text].length }
+      end
+      if kept.any?
+        spans = ToolResultFile.new(self).append(kept.map { |result| result[:text] })
+        RequestToolResult.insert_all!(kept.zip(spans).map do |result, (offset, length)|
+          { change_request_id: id, call_id: result[:call_id], offset:, length:, size: result[:text].length, error: result[:error], cut: result[:cut], created_at: now }
+        end)
+      end
+      update_columns(results_size: size, results_cut: cut) if kept.any? || cut != results_cut
+      kept.size
+    end
+
     # A line as kept: at most OUTPUT_LINE_LENGTH characters, without the
     # null characters a text column cannot hold.
     def output_text(text)

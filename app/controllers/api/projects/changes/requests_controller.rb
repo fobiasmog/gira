@@ -6,9 +6,10 @@
 #   which asks for no reply. A waiting reply request gives way to the new
 #   request.
 # - index: the change's requests that have output, newest first, with their
-#   number of lines, whether their output was cut, and when its last line
-#   arrived (spec run-logs, "Read output"; add-change-run-log design.md,
-#   decision 6). For members' sessions only (403 for API tokens), for open
+#   number of lines, whether their output was cut, when its last line
+#   arrived, whether their tool results were cut and which of their calls
+#   failed (spec run-logs, "Read output"; add-change-run-log design.md,
+#   decision 6; add-tool-results-to-run-log design.md, decision 7). For members' sessions only (403 for API tokens), for open
 #   and archived changes alike. A request's lines: Requests::OutputsController.
 class Api::Projects::Changes::RequestsController < Api::BaseController
   include ProjectScoped
@@ -25,7 +26,9 @@ class Api::Projects::Changes::RequestsController < Api::BaseController
     requests = change.requests.with_output.order(created_at: :desc, id: :desc).to_a
     users = ChangeRequestSerializer.users_for(requests)
     phase = change.phase_reported
-    render json: requests.map { |request| ChangeRequestSerializer.new(request, change:, phase:, users:).with_output }
+    failed = RequestToolResult.where(change_request_id: requests.map(&:id), error: true).order(:id).pluck(:change_request_id, :call_id)
+      .group_by(&:first).transform_values { |rows| rows.map(&:last) }
+    render json: requests.map { |request| ChangeRequestSerializer.new(request, change:, phase:, users:).with_output(failed_calls: failed.fetch(request.id, [])) }
   end
 
   private

@@ -34,9 +34,12 @@ class ChangeRequestSerializer
   end
 
   # For the Log tab (spec run-logs, "Read output"): its output's number of
-  # lines, whether it was cut, and when its last line arrived.
-  def with_output
-    as_json.merge(output: { lines_count: @request.output_lines_count, cut: @request.output_cut, last_at: @request.output_at })
+  # lines, whether it was cut, when its last line arrived, whether its
+  # tool results were cut, and the ids of its calls whose result failed, in
+  # the order their results arrived.
+  def with_output(failed_calls: [])
+    as_json.merge(output: { lines_count: @request.output_lines_count, cut: @request.output_cut, last_at: @request.output_at,
+                            results_cut: @request.results_cut, failed_calls: })
   end
 
   # For the agent that takes it: what its worker needs to continue the work.

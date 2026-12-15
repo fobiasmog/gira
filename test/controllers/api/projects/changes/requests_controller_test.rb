@@ -131,10 +131,45 @@ class Api::Projects::Changes::RequestsControllerTest < ActionDispatch::Integrati
     assert_equal [ implement.id, propose.id, explore.id ], body.map { |request| request["id"] }
     assert_equal [ [ "implement", "taken", "Fish", true, 1 ], [ "propose", "done", "Fish", true, 2 ], [ "explore", "done", "Fish", true, 3 ] ],
       body.map { |request| [ request["kind"], request["state"], request.dig("taken_by", "name"), request.dig("taken_by", "agent"), request.dig("output", "lines_count") ] }
-    assert_equal [ false, implement.reload.output_at.as_json ], body.first["output"].values_at("cut", "last_at")
+    assert_equal [ false, implement.reload.output_at.as_json, false ], body.first["output"].values_at("cut", "last_at", "results_cut")
     assert body.first["taken_at"].present?
     assert_nil body.first["finished_at"]
     assert body.second["finished_at"].present?
+  end
+
+  test "requests with output: each says whether its tool results were cut" do
+    request_with_output("explore", state: "done", count: 1).update_columns(results_cut: true)
+    request_with_output("implement", state: "taken", count: 1)
+
+    get api_project_change_requests_path(@project, "export-csv")
+
+    assert_equal [ false, true ], response.parsed_body.map { |request| request.dig("output", "results_cut") }
+  end
+
+  test "failed calls listed: a request lists the ids of its calls that failed, in the order they arrived, and not the others" do
+    explore = request_with_output("explore", state: "done", count: 1)
+    implement = request_with_output("implement", state: "taken", count: 1)
+    implement.add_output!(stream: STREAM, lines: [], results: [
+      { call_id: "toolu_ls", text: "ls: /no/such/directory: No such file or directory", error: true, cut: false },
+      { call_id: "toolu_test", text: "40 runs, 0 failures", error: false, cut: false },
+      { call_id: "toolu_read", text: "File does not exist.", error: true, cut: false }
+    ])
+
+    get api_project_change_requests_path(@project, "export-csv")
+
+    assert_equal({ implement.id => %w[toolu_ls toolu_read], explore.id => [] },
+      response.parsed_body.to_h { |request| [ request["id"], request.dig("output", "failed_calls") ] })
+  end
+
+  test "lines with their call: the lines of a tool call come with its id, and the other lines with none" do
+    implement = request_with_output("implement", state: "taken", count: 1)
+    implement.add_output!(stream: STREAM, lines: [ { seq: 2, text: "→ Bash: bin/rails test", call_id: "toolu_01" }, { seq: 3, text: "Done." } ])
+
+    read_output(implement)
+
+    assert_equal [ [ "implement 1", nil ], [ "→ Bash: bin/rails test", "toolu_01" ], [ "Done.", nil ] ],
+      response.parsed_body["lines"].map { |line| line.values_at("text", "call_id") }
+    assert_equal %w[call_id id text], response.parsed_body["lines"].first.keys.sort
   end
 
   test "a change with no output: an empty list" do
@@ -203,7 +238,77 @@ class Api::Projects::Changes::RequestsControllerTest < ActionDispatch::Integrati
     assert_response :not_found
   end
 
-  test "API token: 403 for the list and the output" do
+  # Read a tool result (spec run-logs, "Read a tool result";
+  # add-tool-results-to-run-log design.md, decision 7)
+
+  def with_result(request, call_id = "toolu_01", text = "40 runs, 0 failures", error: false)
+    request.add_output!(stream: STREAM, lines: [], results: [ { call_id:, text:, error:, cut: false } ])
+    request
+  end
+
+  def read_result(request, call_id = "toolu_01", change: @change)
+    get api_project_change_request_output_call_path(@project, change.archived? ? change.id : change.name, request, call_id)
+  end
+
+  test "read a result: the call's text, and whether it failed and was cut" do
+    implement = with_result(request_with_output("implement", state: "taken", count: 1))
+    with_result(implement, "toolu_02", "x" * 100_001, error: true)
+
+    read_result(implement)
+    assert_response :success
+    assert_equal({ "text" => "40 runs, 0 failures", "error" => false, "cut" => false }, response.parsed_body)
+
+    read_result(implement, "toolu_02")
+    assert_equal [ 100_000, true, true ], response.parsed_body.values_at("text", "error", "cut").then { |text, error, cut| [ text.size, error, cut ] }
+  end
+
+  test "a result holding markup comes back as the text it is" do
+    implement = with_result(request_with_output("implement", state: "taken", count: 1), "toolu_01", "<script>alert(1)</script>")
+
+    read_result(implement)
+
+    assert_equal "<script>alert(1)</script>", response.parsed_body["text"]
+    assert_equal "application/json", response.media_type
+  end
+
+  test "archived change: a result is still read" do
+    explore = with_result(request_with_output("explore", state: "done", count: 1))
+    @change.archive!(by: users(:one))
+
+    read_result(explore)
+
+    assert_response :success
+  end
+
+  test "no result yet, a call of another request or change, or an unreadable file: 404" do
+    explore = request_with_output("explore", state: "done", count: 1)
+    implement = with_result(request_with_output("implement", state: "taken", count: 1))
+    read_result(implement, "toolu_running")
+    assert_response :not_found
+
+    read_result(explore)
+    assert_response :not_found
+
+    other = @project.project_changes.create!(name: "add-tags")
+    theirs = with_result(other.requests.create!(kind: "explore", requested_by: users(:one)), "toolu_theirs")
+    read_result(theirs, "toolu_theirs")
+    assert_response :not_found
+
+    File.binwrite(ToolResultFile.new(implement).path, "not gzip")
+    assert_error_reported(Zlib::Error) { read_result(implement) }
+    assert_response :not_found
+  end
+
+  test "not a member: 404 for a result" do
+    explore = with_result(request_with_output("explore", state: "done", count: 1))
+    sign_in_as users(:stranger)
+
+    read_result(explore)
+
+    assert_response :not_found
+  end
+
+  test "API token: 403 for the list, the output and a result" do
     explore = request_with_output("explore", state: "done", count: 1)
     sign_out
 
@@ -212,5 +317,9 @@ class Api::Projects::Changes::RequestsControllerTest < ActionDispatch::Integrati
     assert_equal "token_not_allowed", response.parsed_body.dig("error", "code")
     get api_project_change_request_output_path(@project, "export-csv", explore), headers: bearer("glnr_one_goal_read_write")
     assert_response :forbidden
+    with_result(explore)
+    get api_project_change_request_output_call_path(@project, "export-csv", explore, "toolu_01"), headers: bearer("glnr_one_goal_read_write")
+    assert_response :forbidden
+    assert_equal "token_not_allowed", response.parsed_body.dig("error", "code")
   end
 end

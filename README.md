@@ -575,8 +575,9 @@ a request comes, it:
 4. reports a checkpoint: the commit the branch is at, and whether files are
    uncommitted. The change page shows it with the workspace.
 
-The terminal shows each run's text, its tool calls, and its duration and cost.
-The full output goes to `log/agents/<agent id>/<request id>.jsonl`.
+The terminal shows each run's text, each tool call whole (a command of several
+lines on as many lines), and the run's duration and cost. The full output goes
+to `log/agents/<agent id>/<request id>.jsonl`.
 
 What the terminal shows for a request also goes to Goalner, line for line:
 the change page's **Log** tab shows the output of each of the change's
@@ -584,7 +585,18 @@ requests, newest first, and follows a running request's output as its lines
 arrive. Lines printed while the worker works on no request, such as leasing
 and waiting, stay in the terminal. While Goalner cannot be reached, the worker
 keeps up to 5,000 lines and sends them once it answers; a request keeps at
-most 20,000 lines. Tool results and the run's full output stay on the runner.
+most 20,000 lines.
+
+The worker also sends what each tool call returned, which the terminal never
+shows. In the **Log** tab, click a tool call (or press Enter on it) to open its
+result below it, and again to close it. An Edit or Write shows the change it
+made. A result is kept as the agent got it, up to 100,000 characters, and up
+to 5,000,000 characters of results per request; a call still running says that
+its result has not arrived yet. Every member of the project can read results,
+which may hold anything the agent read or printed: only the run tokens and the
+runner's secret are hidden, as `[run token]` and `[runner secret]`. Results
+live on Goalner's disk under `storage/tool_results/` (see DEPLOYMENT.md for
+backing it up). Runs from before tool results show their calls as plain lines.
 
 Whatever interrupts a run, the same request continues in the same session:
 

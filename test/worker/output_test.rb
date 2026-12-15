@@ -34,10 +34,32 @@ class GoalnerWorkerOutputTest < ActiveSupport::TestCase
     assert output.one? { |line| line.match?(/\A\[\d\d:\d\d:\d\d\] Starting session #{SESSION} for the explore request 12 of export-csv/) }
     assert_includes output, "  Working on request 12."
     assert_includes output, "  → Bash: git status"
+    assert_includes @api.output_lines(12), [ "  → Read: app/models/change.rb", "toolu_read" ]
+    assert_equal [ nil ], @api.output_lines(12).reject { |text, _| text.start_with?("  → ") }.map(&:last).uniq
+    assert_equal({ "text" => "1\tclass Change < ApplicationRecord\n2\tend", "error" => false, "cut" => false }, @api.results(12)["toolu_read"])
+    assert_equal %w[toolu_bash toolu_read], @api.results(12).keys
+    assert_no_match(/class Change|nothing to commit/, terminal(pid).join("\n"))
     assert_match(/The run ended after 1m 1s, \$0\.25 for the session so far\z/, output.last)
     assert_equal output, terminal(pid).select { |line| output.include?(line) }
     assert_empty output.grep(/Leased|Waiting for requests|Released/)
     assert_equal [ StandInGoalner::SECRET ], @api.output_calls.map { |call| call[:token] }.uniq
+  end
+
+  # Spec agent-worker, "Hidden secrets"; add-tool-results-to-run-log
+  # design.md, decision 4.
+  test "a run that prints its run token and the runner's secret: the terminal and Goalner show them hidden" do
+    pid = run_one("secrets")
+    wait_until("the run's end in the output") { ended_line?(12) }
+    token = @api.run_token
+    assert_equal 0, stop_worker(pid)
+
+    output = @api.output(12)
+    assert_includes output, "  My token is [run token]."
+    assert_includes output, "    secret: [runner secret]"
+    [ output.join("\n"), output_of(pid) ].each do |shown|
+      assert_not_includes shown, token
+      assert_not_includes shown, StandInGoalner::SECRET
+    end
   end
 
   test "waiting is not sent: the lease and the wait are printed, and no output goes to Goalner" do

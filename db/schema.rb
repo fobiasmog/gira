@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_11_090000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_13_090000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -144,6 +144,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_090000) do
     t.boolean "output_cut", default: false, null: false
     t.datetime "output_at"
     t.boolean "restart", default: false, null: false
+    t.bigint "results_size", default: 0, null: false
+    t.boolean "results_cut", default: false, null: false
     t.index ["change_id"], name: "index_change_requests_on_change_id"
     t.index ["change_id"], name: "index_change_requests_open", unique: true, where: "((state)::text = ANY ((ARRAY['waiting'::character varying, 'taken'::character varying])::text[]))"
     t.index ["created_at", "id"], name: "index_change_requests_waiting", where: "((state)::text = 'waiting'::text)"
@@ -292,10 +294,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_090000) do
     t.integer "seq", null: false
     t.text "text", null: false
     t.datetime "created_at", null: false
+    t.string "call_id", limit: 100
     t.index ["change_request_id", "id"], name: "index_request_output_lines_reading"
     t.index ["change_request_id", "stream", "seq"], name: "index_request_output_lines_unique", unique: true
     t.check_constraint "char_length(text) <= 4000", name: "request_output_lines_text"
     t.check_constraint "seq > 0", name: "request_output_lines_seq"
+  end
+
+  create_table "request_tool_results", force: :cascade do |t|
+    t.bigint "change_request_id", null: false
+    t.string "call_id", limit: 100, null: false
+    t.bigint "offset", null: false
+    t.integer "length", null: false
+    t.integer "size", null: false
+    t.boolean "error", default: false, null: false
+    t.boolean "cut", default: false, null: false
+    t.datetime "created_at", null: false
+    t.index ["change_request_id", "call_id"], name: "index_request_tool_results_unique", unique: true
+    t.check_constraint "\"offset\" >= 0 AND length > 0 AND size >= 0", name: "request_tool_results_bytes"
   end
 
   create_table "runners", force: :cascade do |t|
@@ -591,6 +607,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_090000) do
   add_foreign_key "oauth_access_tokens", "users", column: "resource_owner_id", on_delete: :cascade
   add_foreign_key "projects", "users", column: "owner_id"
   add_foreign_key "request_output_lines", "change_requests", on_delete: :cascade
+  add_foreign_key "request_tool_results", "change_requests", on_delete: :cascade
   add_foreign_key "runners", "users"
   add_foreign_key "sessions", "users"
   add_foreign_key "solid_queue_batch_executions", "solid_queue_batches", column: "batch_id", on_delete: :cascade

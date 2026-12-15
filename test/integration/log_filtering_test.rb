@@ -34,6 +34,34 @@ class LogFilteringTest < ActionDispatch::IntegrationTest
     loggers.each { |owner, logger| owner.logger = logger }
   end
 
+  # add-tool-results-to-run-log design.md, decision 8: the request log. SQL,
+  # which inserts lines with their text, is logged at the debug level only,
+  # below production's.
+  test "output batch logged: the texts of its lines and results are not" do
+    output = StringIO.new
+    loggers = { ActionController::Base => ActionController::Base.logger }
+    loggers.each_key { |owner| owner.logger = ActiveSupport::Logger.new(output) }
+    fish = create_agent(projects(:goal), name: "Fish")
+    runner = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    AgentLease.lease!(agent: fish, runner:)
+    change = projects(:goal).project_changes.create!(name: "export-csv")
+    request = ChangeRequest.ask!(change:, kind: "implement", by: users(:one)).taken_by!(fish.user)
+
+    post api_runner_request_output_path(request), headers: bearer(runner.secret), as: :json, params: {
+      stream: "aaaaaaaa-1111-4111-8111-111111111111",
+      lines: [ { seq: 1, text: "→ Bash: cat config/master.key", call_id: "toolu_01" } ],
+      results: [ { call_id: "toolu_01", text: "a-printed-secret-0123456789", error: false, cut: false } ]
+    }
+
+    log = output.string
+    assert_includes log, "Api::Runners::RequestOutputsController#create"
+    assert_includes log, %("text" => "[FILTERED]")
+    assert_not_includes log, "config/master.key"
+    assert_not_includes log, "a-printed-secret-0123456789"
+  ensure
+    loggers.each { |owner, logger| owner.logger = logger }
+  end
+
   # add-agents design.md, decision 7.
   test "request through the MCP server logged: the service key is not" do
     output = StringIO.new

@@ -190,16 +190,29 @@ export interface ChangeRequest {
 
 // A request of a change with the output its worker sent (spec run-logs,
 // "Read output"): how many lines, whether lines were dropped at the cap,
-// and when the last one arrived.
+// when the last one arrived, whether tool results were dropped at theirs,
+// and the ids of its tool calls that failed, in the order their results
+// arrived.
 export interface RequestWithOutput extends ChangeRequest {
-  output: { lines_count: number; cut: boolean; last_at: Timestamp }
+  output: { lines_count: number; cut: boolean; last_at: Timestamp; results_cut: boolean; failed_calls: string[] }
 }
 
-// A line of a request's output, as the worker printed it. Ids grow in the
-// order Goalner received the lines.
+// A line of a request's output, as the worker printed it, with the id of
+// the tool call it shows, if any. Ids grow in the order Goalner received
+// the lines.
 export interface OutputLine {
   id: Id
   text: string
+  call_id: string | null
+}
+
+// The result of a tool call (spec run-logs, "Read a tool result"): its
+// text as the agent got it, whether the call failed, and whether the text
+// was cut at 100,000 characters.
+export interface ToolResult {
+  text: string
+  error: boolean
+  cut: boolean
 }
 
 // Lines of a request's output after a given one: at most 1,000, with more
