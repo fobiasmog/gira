@@ -217,7 +217,10 @@ and attachments as task comments (`listChangeComments`,
 `createChangeComment`). Agents ask their questions there, and people answer
 there. While the newest comment of the thread was written by an agent, the
 change is **waiting for you**: its board tab and its header on the Changes
-screen show a dot. The change's **history** records every phase move and
+screen show a dot. While an agent is working on a change, its header on the
+Changes screen shows a spinner that names the agent and the step; the spinner
+goes away when the agent finishes, or when it has not checked in for a few
+minutes. The change's **history** records every phase move and
 import with who made it and when, and its page shows these lines among the
 comments.
 

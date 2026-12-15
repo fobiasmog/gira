@@ -1,11 +1,12 @@
 import type { ChangeEvent, ProjectAgent } from "../../api/types.ts"
-import { agentState, type StatusLine } from "../../composables/changes.ts"
+import { agentState, type StatusLine, type WorkAtHand } from "../../composables/changes.ts"
 import { language, t } from "../../i18n/index.ts"
 import { formatDateTime } from "../../i18n/format.ts"
 import { personName } from "../../i18n/people.ts"
 
 // The texts of requests and agents (spec web-client, "Requests on the change
-// page" and "New change dialog"), in the viewer's language.
+// page", "New change dialog" and "Agent at work on the changes screen"), in
+// the viewer's language.
 
 // An agent as the pickers offer it: free, on which change, or offline.
 export function agentOption(agent: Pick<ProjectAgent, "name" | "online" | "working_on">): string {
@@ -25,6 +26,11 @@ export function statusText(line: StatusLine): string {
     case "onChange": return t("changePage.onChange", { name })
     case "queued": return t(line.offline ? "changePage.queuedOffline" : "changePage.queued", { name })
   }
+}
+
+// Who is working on a change and on which step, as its spinner says it.
+export function workingText({ agent, step }: WorkAtHand): string {
+  return t("changes.working", { name: agent.name, step: t(`changePage.requestSteps.${step}`) })
 }
 
 // A line of the change's history in the thread.

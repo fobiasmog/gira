@@ -291,6 +291,7 @@ export const en = {
     idea: "Idea",
     ideaHint: "Markdown: say what the work is. Agents read it first. Editing it while exploring starts exploring over.",
     waiting: "Waiting for you",
+    working: "{name} is working: {step}",
     phase: "Phase: {phase}",
     phases: { idea: "Idea", exploring: "Exploring", proposed: "Proposed", implementing: "Implementing", done: "Done" },
     changeCount: { one: "{count} change", other: "{count} changes" },

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue"
+import { computed, onBeforeUnmount, ref, watch } from "vue"
 import { storeToRefs } from "pinia"
 import AppIcon from "../components/ui/AppIcon.vue"
 import AppMenu from "../components/ui/AppMenu.vue"
@@ -8,8 +8,9 @@ import ArchiveChangeDialog from "../components/changes/ArchiveChangeDialog.vue"
 import NewChangeDialog from "../components/changes/NewChangeDialog.vue"
 import PhasePill, { phaseName } from "../components/changes/PhasePill.vue"
 import WaitingMarker from "../components/changes/WaitingMarker.vue"
+import WorkingMarker from "../components/changes/WorkingMarker.vue"
 import type { Change, ChangePhase, Id, TaskCard } from "../api/types.ts"
-import { countsProgress, phaseGroups, unfinished } from "../composables/changes.ts"
+import { agentAtWork, countsProgress, phaseGroups, refresher, unfinished } from "../composables/changes.ts"
 import { boardLocation, changeLocation } from "../router/routes.ts"
 import { OTHER_TAB, useBoardStore } from "../stores/board.ts"
 import { useChangesStore } from "../stores/changes.ts"
@@ -20,9 +21,12 @@ import { formatDate } from "../i18n/format.ts"
 // The changes screen (spec web-client, "Changes screen"): each open change is
 // a section listing its tasks, which can be added and moved between changes
 // and out of them; archived changes are listed below, collapsed. Each name
-// links to the change's page, and each header shows the change's phase and
-// whether it is waiting for people. Open changes are grouped by phase under
-// a heading with their count ("Changes grouped by phase").
+// links to the change's page, and each header shows the change's phase,
+// whether it is waiting for people, and a spinner while an agent works on it
+// ("Agent at work on the changes screen"). Open changes are grouped by phase
+// under a heading with their count ("Changes grouped by phase"). While it is
+// shown, the screen follows what happens to the changes elsewhere ("Changes
+// screen kept up to date").
 const props = defineProps<{ projectId: number }>()
 const store = useChangesStore()
 const { open, archived } = storeToRefs(store)
@@ -55,6 +59,13 @@ watch(() => props.projectId, async (id) => {
   loaded.value = store.projectId === id
 }, { immediate: true })
 
+// What agents and other people do shows up without reloading the page. A
+// failed refresh says nothing: the next one tries again
+// (spinner-on-changes-page-for-active-specs design.md, decision 5).
+const autoRefresh = refresher(() => store.refresh(props.projectId).catch(() => {}))
+watch(loaded, (shown) => autoRefresh.set(shown), { immediate: true })
+onBeforeUnmount(() => autoRefresh.set(false))
+
 // A section's tasks load the first time it is open, also after changes come
 // and go.
 watch([loaded, open], () => {
@@ -74,6 +85,12 @@ function toggle(change: Change) {
   toggled.value.set(change.id, opened)
   if (opened) loadTasks(change)
 }
+
+// Who is working on each open change, by change id, for those being worked on.
+const workAtHand = computed(() => new Map(open.value.flatMap((change) => {
+  const work = agentAtWork(change, store.agents)
+  return work ? [[change.id, work] as const] : []
+})))
 
 // Task counts per column, in board order.
 function counts(change: Change): { label: string; count: number }[] {
@@ -168,6 +185,7 @@ async function archive() {
                   </button>
                   <RouterLink :to="changeLocation(projectId, change)" class="change__name">{{ change.name }}</RouterLink>
                 </h3>
+                <WorkingMarker v-if="workAtHand.has(change.id)" :work="workAtHand.get(change.id)!" />
                 <PhasePill :phase="change.phase" />
                 <WaitingMarker v-if="change.waiting_for_people" />
                 <span class="grow" />

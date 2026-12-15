@@ -2,7 +2,8 @@ require "application_system_test_case"
 
 # Spec web-client: "Board change tabs", "Board change summary", "Archiving a
 # change", "Changes screen", "Moving tasks on the changes screen", "Archived
-# changes on the changes screen", "Changes grouped by phase", "Collapsible
+# changes on the changes screen", "Agent at work on the changes screen",
+# "Changes screen kept up to date", "Changes grouped by phase", "Collapsible
 # phase groups" and "New change dialog".
 class ChangesTest < ApplicationSystemTestCase
   setup do
@@ -486,6 +487,183 @@ class ChangesTest < ApplicationSystemTestCase
 
     click_link "export-csv"
     assert_current_path "/app/projects/#{@project.id}/changes/export-csv"
+  end
+
+  # Agent at work on the changes screen
+
+  # kind asked for on change, and taken by agent, whose last check-in was then
+  # unless at says otherwise.
+  def take(change, kind, agent, at: nil)
+    ChangeRequest.ask!(change:, kind:, by: @user)
+    ChangeRequest.take!(project: @project, agent:).tap do |request|
+      assert_equal change, request.change
+      @project.memberships.find_by!(user: agent).update!(checked_in_at: at) if at
+    end
+  end
+
+  def fish = @fish ||= create_agent(@project, name: "Fish").user
+
+  def in_header(name, &) = within(change_section(name).find(".change__header"), &)
+
+  # The spinner, whose text is for assistive technology only.
+  def assert_at_work(name, text)
+    in_header(name) do
+      assert_selector ".working-marker[title='#{text}']", count: 1
+      assert_selector ".working-marker .visually-hidden", text:, visible: :all
+    end
+  end
+
+  def assert_nobody_at_work(name)
+    in_header(name) { assert_no_selector ".working-marker", visible: :all }
+  end
+
+  def ring_animation = evaluate_script("getComputedStyle(document.querySelector('.working-marker__ring')).animationName")
+
+  test "agent implementing: the header shows the spinner with the agent and the step, and other changes show none" do
+    export = in_phase("export-csv", "proposed")
+    create_change("fix-login")
+    take(export, "implement", fish)
+    visit changes_path
+
+    assert_at_work "export-csv", "Fish is working: implementing"
+    assert_nobody_at_work "fix-login"
+    assert_not_equal "none", ring_animation
+    in_header("export-csv") { assert_link "export-csv", exact: true }
+  end
+
+  test "request still waiting: no spinner" do
+    ChangeRequest.ask!(change: create_change("export-csv"), kind: "explore", by: @user)
+    visit changes_path
+
+    assert_nobody_at_work "export-csv"
+  end
+
+  test "agent on the change without a request: the waiting marker and no spinner" do
+    export = create_change("export-csv")
+    take(export, "explore", fish).finish!(by: fish, outcome: "done", comment: "Should archived tasks go into the file?")
+    assert export.reload.agent_on?
+    visit changes_path
+
+    in_header("export-csv") { assert_selector ".waiting-marker" }
+    assert_nobody_at_work "export-csv"
+  end
+
+  test "blocked change: the waiting marker and no spinner" do
+    take(in_phase("export-csv", "proposed"), "implement", fish)
+    assert Change.block_for_full_context!(project: @project, agent: fish)
+    visit changes_path
+
+    in_header("export-csv") { assert_selector ".waiting-marker" }
+    assert_nobody_at_work "export-csv"
+  end
+
+  test "worker stopped: no spinner once the agent is offline, though its request is still taken" do
+    request = take(in_phase("export-csv", "proposed"), "implement", fish, at: 10.minutes.ago)
+    visit changes_path
+
+    assert_nobody_at_work "export-csv"
+    assert_equal "taken", request.reload.state
+  end
+
+  test "reduced motion: the marker is shown with its name and does not turn" do
+    take(in_phase("export-csv", "proposed"), "implement", fish)
+    page.driver.browser.execute_cdp("Emulation.setEmulatedMedia", features: [ { name: "prefers-reduced-motion", value: "reduce" } ])
+    visit changes_path
+
+    assert_at_work "export-csv", "Fish is working: implementing"
+    assert_equal "none", ring_animation
+  ensure
+    page.driver.browser.execute_cdp("Emulation.setEmulatedMedia", features: [])
+  end
+
+  # Changes screen kept up to date
+
+  # Waits out a refresh, which comes every 10 seconds.
+  def after_refresh(&) = using_wait_time(15, &)
+
+  # Marks the page, so that a test can tell that it was never loaded again.
+  def mark_page = execute_script("window.samePage = true")
+
+  def assert_same_page = assert(evaluate_script("window.samePage === true"), "the page was loaded again")
+
+  test "agent starts and finishes: the spinner comes, then gives way to the waiting marker" do
+    export = create_change("export-csv")
+    ChangeRequest.ask!(change: export, kind: "explore", by: @user)
+    visit changes_path
+    assert_nobody_at_work "export-csv"
+    mark_page
+
+    request = ChangeRequest.take!(project: @project, agent: fish)
+    after_refresh { assert_at_work "export-csv", "Fish is working: exploring" }
+
+    request.finish!(by: fish, outcome: "done", comment: "Should archived tasks go into the file?")
+    after_refresh { in_header("export-csv") { assert_selector ".waiting-marker" } }
+    assert_nobody_at_work "export-csv"
+    assert_same_page
+  end
+
+  test "change moves to another group: listed there with the spinner, its section still closed" do
+    export = in_phase("export-csv", "proposed")
+    task("Export button", change: export)
+    visit changes_path
+    within(change_section("export-csv")) do
+      assert_text "Export button"
+      click_button "Tasks of export-csv"
+      assert_no_text "Export button"
+    end
+    mark_page
+
+    take(export, "implement", fish)
+
+    after_refresh { assert_selector ".phase-group", text: /\AImplementing.*export-csv/m }
+    assert_no_selector ".phase-group__toggle", text: "Proposed"
+    assert_at_work "export-csv", "Fish is working: implementing"
+    within(change_section("export-csv")) do
+      assert_selector "button[aria-label='Tasks of export-csv'][aria-expanded=false]"
+      assert_no_text "Export button"
+    end
+    assert_same_page
+  end
+
+  test "card finished: the counts and the list show it as done" do
+    card = task("Export button", change: in_phase("export-csv", "implementing"))
+    task("Export endpoint", change: card.change)
+    visit changes_path
+    within(change_section("export-csv")) do
+      assert_selector ".change__counts li", text: "To Do 2"
+      assert_selector ".row-list > li", text: "Export button"
+      assert_no_selector ".change-task--done"
+    end
+    mark_page
+
+    card.update!(status: statuses(:goal_done))
+
+    within(change_section("export-csv")) do
+      after_refresh { assert_selector ".change__counts li", text: "Done 1" }
+      assert_selector ".change__counts li", text: "To Do 1"
+      within(".change-task--done") do
+        assert_text "Export button"
+        assert_selector ".chip", text: "Done"
+      end
+    end
+    assert_same_page
+  end
+
+  test "archived by its agent: it leaves the open changes for the archived ones" do
+    old_work = done_change("old-work")
+    create_change("fix-login")
+    request = take(old_work, "archive", fish)
+    visit changes_path
+    assert_at_work "old-work", "Fish is working: archiving and syncing specs"
+    mark_page
+
+    request.finish!(by: fish, outcome: "done", comment: "Archived.")
+
+    after_refresh { assert_selector ".archived summary", text: "Archived changes (1)" }
+    assert_no_selector ".change", text: "old-work"
+    find(".archived summary").click
+    within(".archived") { assert_link "old-work" }
+    assert_same_page
   end
 
   # Changes grouped by phase

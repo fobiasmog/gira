@@ -1,5 +1,5 @@
 import type {
-  AskableKind, Change, ChangeEvent, ChangePhase, Column, Comment, Id, ProjectAgent, TaskCard, TaskCounts, UserCard,
+  AskableKind, Change, ChangeEvent, ChangePhase, Column, Comment, Id, ProjectAgent, RequestKind, TaskCard, TaskCounts, UserCard,
 } from "../api/types.ts"
 
 // How far a change has come: its cards in the done column, of all its cards.
@@ -140,6 +140,24 @@ export function statusLine(change: Pick<Change, "request" | "agent">, agents: Ma
   if (request?.state === "taken" && request.taken_by && request.taken_at) return { key: "working", agent: request.taken_by, since: request.taken_at }
   if (request?.state === "waiting") return { key: "queued", agent: agent.user, offline: agents.get(agent.user.id)?.online === false }
   return { key: "onChange", agent: agent.user }
+}
+
+// The agent working on a change now, and the step it does.
+export interface WorkAtHand {
+  agent: UserCard
+  step: RequestKind
+}
+
+// Who is working on the change, or null when nobody is (spec web-client,
+// "Agent at work on the changes screen"): the agent of its taken request,
+// unless the change is blocked or the agent is offline. A request stays
+// taken when its worker stops, so being online is what tells work from a
+// request left behind (spinner-on-changes-page-for-active-specs design.md,
+// decision 1). agents: the project's agents with their states, by id.
+export function agentAtWork(change: Pick<Change, "request" | "agent">, agents: Map<Id, ProjectAgent>): WorkAtHand | null {
+  const line = statusLine(change, agents)
+  if (line?.key !== "working" || !change.request || !agents.get(line.agent.id)?.online) return null
+  return { agent: line.agent, step: change.request.kind }
 }
 
 // Whether a person's comment would ask for a reply: on an open change past

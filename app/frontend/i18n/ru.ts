@@ -283,6 +283,7 @@ export const ru: Messages = {
     idea: "Идея",
     ideaHint: "Markdown: опишите, какую работу нужно сделать. Агенты читают идею первой; если изменить её во время исследования, оно начнётся заново.",
     waiting: "Ждёт вас",
+    working: "{name} за работой: {step}",
     phase: "Фаза: {phase}",
     phases: { idea: "Идея", exploring: "Исследование", proposed: "Предложено", implementing: "Реализация", done: "Готово" },
     changeCount: { one: "{count} изменение", few: "{count} изменения", many: "{count} изменений", other: "{count} изменения" },

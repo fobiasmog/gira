@@ -1,7 +1,7 @@
 import { mock, test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  agentState, asksForReply, boardProgress, canAskStep, countsProgress, nextStep, PHASE_GROUP_ORDER, phaseGroups, refresher, statusLine,
+  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, countsProgress, nextStep, PHASE_GROUP_ORDER, phaseGroups, refresher, statusLine,
   threadEntries, typedChangeName, unfinished,
 } from "./changes.ts"
 import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, ProjectAgent, UserCard } from "../api/types.ts"
@@ -166,6 +166,28 @@ test("the status line: blocked, working, queued, or on the change while an agent
   assert.equal(statusLine({ request: request({}), agent: null }, agents), null, "the agent menu: any free agent will take it")
   assert.equal(statusLine({ request: request({}), agent: agentOf() }, agents), null, "the agent menu: the picked agent will take it")
   assert.equal(statusLine({ request: null, agent: null }, agents), null)
+})
+
+test("an agent at work: on a request of any kind it took, while it is online", () => {
+  const agents = new Map([[fish.id, listed({ online: true })]])
+
+  for (const kind of ["explore", "propose", "implement", "archive", "reply"] as const) {
+    const taken = request({ kind, state: "taken", taken_by: fish, taken_at: "2026-11-18T14:05:00Z" })
+    assert.deepEqual(agentAtWork({ request: taken, agent: agentOf({ on: true }) }, agents), { agent: fish, step: kind })
+  }
+})
+
+test("no agent at work: offline, not listed, blocked, or with no request it took", () => {
+  const online = new Map([[fish.id, listed({ online: true })]])
+  const taken = request({ kind: "implement", state: "taken", taken_by: fish, taken_at: "2026-11-18T14:05:00Z" })
+  const on = agentOf({ on: true })
+
+  assert.equal(agentAtWork({ request: taken, agent: on }, new Map([[fish.id, listed({ online: false })]])), null, "offline")
+  assert.equal(agentAtWork({ request: taken, agent: on }, new Map()), null, "not listed")
+  assert.equal(agentAtWork({ request: taken, agent: agentOf({ on: true, blocked_at: "2026-11-18T15:00:00Z" }) }, online), null, "blocked")
+  assert.equal(agentAtWork({ request: request({}), agent: on }, online), null, "its request is waiting")
+  assert.equal(agentAtWork({ request: request({}), agent: null }, online), null, "waiting for any free agent")
+  assert.equal(agentAtWork({ request: null, agent: on }, online), null, "on the change with no request")
 })
 
 test("a comment asks for a reply on an open change past Idea with no open request", () => {
