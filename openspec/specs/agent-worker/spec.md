@@ -140,7 +140,7 @@ Each request SHALL be one run of `claude -p` in the workspace:
 - it SHALL get, on every run, the MCP configuration `.claude/goalner-worker.mcp.json` and the settings `.claude/goalner-worker.settings.json` of the worker's own checkout with `--strict-mcp-config`, and the agent's model and instructions when they are set;
 - its environment SHALL be the worker's, with `GOALNER_TOKEN` set to the run token, `GOALNER_URL` and `GOALNER_MCP_URL` to the runner's Goalner, `GOALNER_WORKER_HOME` to the worker's checkout, and `GOALNER_TEST_DB_SUFFIX` to `c` followed by the change's id.
 
-The worker SHALL save each run's full output under `log/agents/<agent id>/<request id>.jsonl` in its checkout. It SHALL show in the terminal a line with the time for each of its own events, the run's text, one short line for each tool call, and the run's duration and cost at its end.
+The worker SHALL save each run's full output under `log/agents/<agent id>/<request id>.jsonl` in its checkout. It SHALL show in the terminal a line with the time for each of its own events, the run's text, the lines of each tool call (requirement "Tool call lines"), and the run's duration and cost at its end.
 
 #### Scenario: First run of a stint
 - **WHEN** Fish's worker runs the explore request of `export-csv`, and no transcript of the stint's session exists
@@ -253,13 +253,13 @@ Goalner's repository SHALL provide `bin/goalner-attach`, which installs the gems
 - **THEN** the change's test databases have that migration, and the development database does not
 
 ### Requirement: Send the output to Goalner
-The worker SHALL send to Goalner each line it prints in its terminal while it works on a request, as the output of that request (spec `run-logs`, "Send output"): its own events with their times, the output of the attach hook, the run's text, the short line for each tool call, and the run's duration and cost. The lines SHALL be sent exactly as printed, and the worker SHALL send nothing that its terminal does not show. The worker works on a request from taking it, or resuming it after a start, until it leaves it: the request is finished, failed, cancelled or no longer the agent's, or the worker stops. When the worker moves from one request to another, the lines it prints after that SHALL go to the other request. Lines printed while the worker works on no request, such as leasing, waiting for requests and removing workspaces, SHALL only be printed.
+The worker SHALL send to Goalner each line it prints in its terminal while it works on a request, as the output of that request (spec `run-logs`, "Send output"): its own events with their times, the output of the attach hook, the run's text, the lines of each tool call, each marked with the call it shows, and the run's duration and cost. The lines SHALL be sent exactly as printed. Besides them, the worker SHALL send only the results of tool calls (requirement "Send tool results"), which its terminal does not show. The worker works on a request from taking it, or resuming it after a start, until it leaves it: the request is finished, failed, cancelled or no longer the agent's, or the worker stops. When the worker moves from one request to another, the lines it prints after that SHALL go to the other request. Lines printed while the worker works on no request, such as leasing, waiting for requests and removing workspaces, SHALL only be printed.
 
 The worker SHALL send waiting lines in batches, at most one batch every 2 seconds per request. Sending SHALL NOT hold up a run: while Goalner cannot be reached, the run goes on, and the worker SHALL keep up to 5,000 unsent lines and send them once Goalner answers, dropping the oldest beyond that. A batch Goalner refuses with HTTP 404 SHALL be dropped. When the worker stops, it SHALL try once to send the lines still waiting before it exits.
 
 #### Scenario: Run in the app
 - **WHEN** Fish's worker runs the implement request of `export-csv`, and the run reads `app/models/change.rb`
-- **THEN** the request's output in Goalner holds the line saying that the session started, the line for the `Read` call with the file's path, and later the line with the run's duration and cost, as the terminal shows them
+- **THEN** the request's output in Goalner holds the line saying that the session started, the line for the `Read` call with the file's path, marked with that call, and later the line with the run's duration and cost, as the terminal shows them
 
 #### Scenario: Waiting is not sent
 - **WHEN** Fish's worker leases Fish and waits for requests
@@ -272,3 +272,66 @@ The worker SHALL send waiting lines in batches, at most one batch every 2 second
 #### Scenario: Goalner unreachable for a while
 - **WHEN** Goalner cannot be reached for a minute while Fish's worker runs a request
 - **THEN** the run goes on, and the lines it printed during that minute reach the request's output once Goalner answers again
+
+### Requirement: Tool call lines
+The worker SHALL show each tool call as `→ <tool>`, followed by what the call works on, never cut: the whole command of a Bash call, the path of a file the call reads or changes, the pattern of a search with the path it searches, and otherwise the call's main argument when it has one. A command of several lines SHALL be printed on as many lines, each later line indented to start under the command's first character.
+
+#### Scenario: Long command
+- **WHEN** a run of Fish's worker calls Bash with a command of 180 characters on one line
+- **THEN** the terminal shows `→ Bash: ` followed by the whole command on one line
+
+#### Scenario: Command of several lines
+- **WHEN** a run calls Bash with a command of four lines that writes a file through a heredoc
+- **THEN** the terminal shows four lines for the call: `→ Bash: ` with the command's first line, then its other three lines, each indented to start under the first line's first character
+
+#### Scenario: Search
+- **WHEN** a run calls Grep for the pattern `toast` in `app/frontend`
+- **THEN** the terminal shows the call's line with the pattern `toast` and the path `app/frontend`
+
+### Requirement: Send tool results
+While it works on a request, the worker SHALL send Goalner the result of each tool call of the run, as the agent received it, with the call's id and a mark when the call failed (spec `run-logs`, "Send tool results"). The worker SHALL NOT print results in its terminal. A result longer than 100,000 characters SHALL be cut to its first 100,000 and marked as cut.
+
+#### Scenario: Command output
+- **WHEN** a run of Fish's worker calls Bash with `bin/rails test test/models/change_test.rb`, which prints 40 lines
+- **THEN** Goalner gets those 40 lines as the result of that call, and the terminal shows only the call's line
+
+#### Scenario: Failed call
+- **WHEN** a run calls Read on a file that does not exist
+- **THEN** Goalner gets the error the agent received as the call's result, marked as failed
+
+#### Scenario: Long result
+- **WHEN** a call returns 250,000 characters
+- **THEN** Goalner gets the first 100,000 characters as the call's result, marked as cut
+
+### Requirement: File changes as results
+For a call that changes a file, the worker SHALL send the change in place of the call's result: for Edit, the text it replaced and the new text; for Write, the content it wrote. When the call failed, its result SHALL follow the change.
+
+#### Scenario: Edit
+- **WHEN** a run calls Edit on `app/models/change.rb`, replacing two lines with three
+- **THEN** Goalner gets, as the call's result, the two replaced lines and the three new lines, each marked as replaced or new
+
+#### Scenario: Failed edit
+- **WHEN** an Edit call fails because the text to replace is not in the file
+- **THEN** Goalner gets the replaced and new text followed by the error the agent received, marked as failed
+
+### Requirement: Unsent tool results
+The worker SHALL send results in the batches of their request's lines (requirement "Send the output to Goalner"). While Goalner cannot be reached, it SHALL keep up to 5,000,000 characters of unsent results apart from the unsent lines, and drop the oldest results beyond that. Results SHALL never cause lines to be dropped. When the worker stops, it SHALL try once to send the results still waiting.
+
+#### Scenario: Goalner unreachable during long output
+- **WHEN** Goalner cannot be reached while a run's calls return 6,000,000 characters of results and print 200 lines
+- **THEN** once Goalner answers, it gets all 200 lines and the latest results, up to 5,000,000 characters, and not the oldest ones
+
+### Requirement: Hidden secrets
+The worker SHALL replace each run token it has held with `[run token]`, and its runner's secret with `[runner secret]`, wherever they appear in a line it prints or a result it sends. It SHALL NOT hide any other text.
+
+#### Scenario: Environment printed
+- **WHEN** a run calls Bash with `env`
+- **THEN** the call's result in Goalner holds `GOALNER_TOKEN=[run token]`, and not the token
+
+#### Scenario: Runner configuration read
+- **WHEN** a run reads `~/.config/goalner/runners.yml`
+- **THEN** the call's result in Goalner shows `[runner secret]` in place of the runner's secret
+
+#### Scenario: Other secrets
+- **WHEN** a run reads the workspace's `.env`, which holds `STRIPE_KEY=sk_test_123`
+- **THEN** the call's result in Goalner holds `STRIPE_KEY=sk_test_123` unchanged

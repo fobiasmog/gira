@@ -16,6 +16,12 @@ module ActiveSupport
     # Run tests in parallel with specified workers
     parallelize(workers: :number_of_processors)
 
+    # Each test process keeps its tool results in a directory of its own,
+    # removed when it ends (config/environments/test.rb).
+    parallelize_setup { Rails.configuration.x.tool_results_root = Rails.root.join("tmp/storage/tool_results/#{Process.pid}") }
+    parallelize_teardown { FileUtils.rm_rf(Rails.configuration.x.tool_results_root) }
+    Minitest.after_run { FileUtils.rm_rf(Rails.configuration.x.tool_results_root) }
+
     # Setup all fixtures in test/fixtures/*.yml for all tests in alphabetical order.
     fixtures :all
 

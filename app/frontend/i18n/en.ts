@@ -394,6 +394,13 @@ export const en = {
     output: "Output of {step}",
     jumpToEnd: "Jump to the end",
     cut: "The output was cut at 20,000 lines. The rest is in the worker's terminal and its log files on the runner.",
+    result: {
+      loading: "Loading the result…",
+      failed: "Failed",
+      cut: "The result was cut at 100,000 characters.",
+      notYet: "The result has not arrived yet.",
+      notKept: "No result was kept for this call.",
+    },
   },
   archive: {
     title: "Archive",

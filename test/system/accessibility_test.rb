@@ -53,7 +53,10 @@ class AccessibilityTest < ApplicationSystemTestCase
     ChangeRequest.ask!(change: fix_login, kind: "explore", by: @user)
     explore = ChangeRequest.take!(project: @project, agent: agent.user)
     explore.add_output!(stream: "aaaaaaaa-1111-4111-8111-111111111111",
-      lines: [ { seq: 1, text: "[10:00:00] Starting session for the explore request 1 of fix-login, in a workspace with a long path " + "x" * 120 } ])
+      lines: [ { seq: 1, text: "[10:00:00] Starting session for the explore request 1 of fix-login, in a workspace with a long path " + "x" * 120 },
+               { seq: 2, text: "  → Bash: bin/rails test #{(1..30).map { |index| "test/models/model_#{index}_test.rb" }.join(' ')}", call_id: "toolu_long" },
+               { seq: 3, text: "          && echo done", call_id: "toolu_long" } ],
+      results: [ { call_id: "toolu_long", text: "#{'F' * 400}\n#{(1..300).map { |index| "line #{index} of the test run" }.join("\n")}", error: true, cut: false } ])
     explore.finish!(by: agent.user, outcome: "done", comment: "Explored.")
     create_agent(@project, name: "Deleted agent").delete!
   end
@@ -94,6 +97,10 @@ class AccessibilityTest < ApplicationSystemTestCase
       assert_text marker
       evaluate_script(PROBLEMS).map { |problem| "#{path}: #{problem}" }
     end
+    visit "#{base}/changes/fix-login?tab=log"
+    find("button.change-log__call", text: "→ Bash: bin/rails test").click
+    assert_selector ".change-log__result pre", text: "line 300 of the test run"
+    problems += evaluate_script(PROBLEMS).map { |problem| "Log tab with a result open: #{problem}" }
 
     assert_empty problems
   end
@@ -112,6 +119,11 @@ class AccessibilityTest < ApplicationSystemTestCase
       assert_equal 375, widths.first
       assert_operator widths.second, :<=, widths.last, "#{query.presence || 'Thread'} scrolls sideways"
     end
+
+    find("button.change-log__call", text: "→ Bash: bin/rails test").click
+    assert_selector ".change-log__result pre", text: "line 300 of the test run"
+    widths = evaluate_script("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+    assert_operator widths.first, :<=, widths.last, "the Log tab with a long command and a long result open scrolls sideways"
   ensure
     page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
   end

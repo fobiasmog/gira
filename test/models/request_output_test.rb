@@ -40,7 +40,7 @@ class RequestOutputTest < ActiveSupport::TestCase
     @request.add_output!(stream: FIRST, lines: lines(1..2))
 
     travel 1.minute do
-      assert_equal 3, @request.add_output!(stream: FIRST, lines: lines(3..5))
+      assert_equal 3, @request.add_output!(stream: FIRST, lines: lines(3..5)).lines
 
       assert_equal [ "line 1", "line 2", "line 3", "line 4", "line 5" ], texts
       assert_equal [ 5, false, Time.current ], @request.reload.values_at(:output_lines_count, :output_cut, :output_at)
@@ -52,8 +52,8 @@ class RequestOutputTest < ActiveSupport::TestCase
   test "batch sent again: its lines are kept once, and only new lines of a batch that overlaps are added" do
     @request.add_output!(stream: FIRST, lines: lines(1..3))
 
-    assert_equal 0, @request.add_output!(stream: FIRST, lines: lines(1..3))
-    assert_equal 1, @request.add_output!(stream: FIRST, lines: lines(2..4))
+    assert_equal 0, @request.add_output!(stream: FIRST, lines: lines(1..3)).lines
+    assert_equal 1, @request.add_output!(stream: FIRST, lines: lines(2..4)).lines
 
     assert_equal [ "line 1", "line 2", "line 3", "line 4" ], texts
     assert_equal 4, @request.reload.output_lines_count
@@ -114,7 +114,7 @@ class RequestOutputTest < ActiveSupport::TestCase
     RequestOutputLine.insert_all!((1..19_990).map { |seq| { change_request_id: @request.id, stream: FIRST, seq:, text: "line #{seq}", created_at: now } })
     @request.update_columns(output_lines_count: 19_990, output_at: now)
 
-    assert_equal 10, @request.add_output!(stream: FIRST, lines: lines(19_991..20_040))
+    assert_equal 10, @request.add_output!(stream: FIRST, lines: lines(19_991..20_040)).lines
 
     assert_equal [ 20_000, true ], @request.reload.values_at(:output_lines_count, :output_cut)
     assert_equal 20_000, @request.output_lines.count
@@ -124,7 +124,7 @@ class RequestOutputTest < ActiveSupport::TestCase
   test "a full output takes no more lines, and stays cut" do
     @request.update_columns(output_lines_count: 20_000, output_at: 1.hour.ago)
 
-    assert_equal 0, @request.add_output!(stream: FIRST, lines: lines(1..2))
+    assert_equal 0, @request.add_output!(stream: FIRST, lines: lines(1..2)).lines
 
     assert_equal [ 20_000, true ], @request.reload.values_at(:output_lines_count, :output_cut)
     assert_equal 0, @request.output_lines.count

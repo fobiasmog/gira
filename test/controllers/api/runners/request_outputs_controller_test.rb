@@ -1,8 +1,9 @@
 require "test_helper"
 
-# Spec run-logs, "Send output" and "Output cap"; spec agent-runners,
-# "Runner authentication" ("Session on the output endpoint");
-# add-change-run-log design.md, decision 6. goal: one (owner, "Bob") and
+# Spec run-logs, "Send output", "Output cap", "Send tool results" and "Tool
+# results cap"; spec agent-runners, "Runner authentication" ("Session on the
+# output endpoint"); add-change-run-log design.md, decision 6;
+# add-tool-results-to-run-log design.md, decision 7. goal: one (owner, "Bob") and
 # two.
 class Api::Runners::RequestOutputsControllerTest < ActionDispatch::IntegrationTest
   STREAM = "aaaaaaaa-1111-4111-8111-111111111111".freeze
@@ -19,9 +20,13 @@ class Api::Runners::RequestOutputsControllerTest < ActionDispatch::IntegrationTe
 
   def lease(agent = @fish, runner: @laptop) = AgentLease.lease!(agent:, runner:)
 
-  def send_lines(request = @implement, lines: three_lines, stream: STREAM, headers: bearer(@laptop.secret))
-    post api_runner_request_output_path(request), params: { stream:, lines: }, headers:, as: :json
+  def send_lines(request = @implement, lines: three_lines, stream: STREAM, headers: bearer(@laptop.secret), **batch)
+    post api_runner_request_output_path(request), params: { stream:, lines:, **batch }, headers:, as: :json
   end
+
+  def result(call_id = "toolu_01", text = "40 runs, 0 failures", error: false, cut: false) = { call_id:, text:, error:, cut: }
+
+  def kept_results(request = @implement) = request.tool_results.order(:id).map { |row| [ row.call_id, row.text, row.error, row.cut ] }
 
   def three_lines = [ { seq: 1, text: "[14:05:01] Starting session" }, { seq: 2, text: "  → Read: app/models/change.rb" }, { seq: 3, text: "  Done." } ]
 
@@ -35,7 +40,7 @@ class Api::Runners::RequestOutputsControllerTest < ActionDispatch::IntegrationTe
     send_lines
 
     assert_response :success
-    assert_equal({ "received" => 3, "cut" => false }, response.parsed_body)
+    assert_equal({ "received" => 3, "cut" => false, "results_received" => 0, "results_cut" => false }, response.parsed_body)
     assert_equal [ "[14:05:01] Starting session", "  → Read: app/models/change.rb", "  Done." ], texts
   end
 
@@ -144,7 +149,100 @@ class Api::Runners::RequestOutputsControllerTest < ActionDispatch::IntegrationTe
     send_lines
 
     assert_response :success
-    assert_equal({ "received" => 0, "cut" => true }, response.parsed_body)
+    assert_equal({ "received" => 0, "cut" => true, "results_received" => 0, "results_cut" => false }, response.parsed_body)
+  end
+
+  # Tool calls and their results
+
+  test "lines of a tool call: they arrive with the call's id, and the other lines with none" do
+    lease
+    call = [ "→ Bash: cat > notes.txt <<'EOF'", "        one", "        two", "        EOF" ]
+
+    send_lines(lines: [ { seq: 1, text: "[14:05:01] Starting session" } ] + call.each_with_index.map { |text, index| { seq: index + 2, text:, call_id: "toolu_01" } })
+
+    assert_response :success
+    assert_equal [ [ "[14:05:01] Starting session", nil ] ] + call.map { |text| [ text, "toolu_01" ] }, @implement.output_lines.pluck(:text, :call_id)
+  end
+
+  test "result arrives: it is kept with the request, the lines are added, and the answer says so" do
+    lease
+
+    send_lines(lines: [ { seq: 1, text: "→ Bash: bin/rails test", call_id: "toolu_01" } ], results: [ result, result("toolu_02", "No such file", error: true) ])
+
+    assert_response :success
+    assert_equal({ "received" => 1, "cut" => false, "results_received" => 2, "results_cut" => false }, response.parsed_body)
+    assert_equal [ [ "toolu_01", "40 runs, 0 failures", false, false ], [ "toolu_02", "No such file", true, false ] ], kept_results
+    assert_equal [ "→ Bash: bin/rails test" ], texts
+  end
+
+  test "a batch with results and no lines, or results without their marks: taken, as not failed and not cut" do
+    lease
+
+    send_lines(lines: [], results: [ { call_id: "toolu_01", text: "done" } ])
+
+    assert_response :success
+    assert_equal [ [ "toolu_01", "done", false, false ] ], kept_results
+  end
+
+  test "result sent again: the request holds the call's result once" do
+    lease
+    send_lines(results: [ result ])
+
+    send_lines(results: [ result ])
+
+    assert_response :success
+    assert_equal 0, response.parsed_body["results_received"]
+    assert_equal 1, kept_results.size
+  end
+
+  test "a result over 100,000 characters is cut, and one past the cap is dropped with the answer saying so" do
+    lease
+    send_lines(results: [ result("toolu_01", "x" * 100_001) ])
+    assert_equal [ "toolu_01", "x" * 100_000, false, true ], kept_results.first
+
+    @implement.update_columns(results_size: ChangeRequest::RESULTS_CAP - 10)
+    send_lines(lines: [ { seq: 4, text: "more" } ], results: [ result("toolu_02", "y" * 20) ])
+
+    assert_response :success
+    assert_equal({ "received" => 1, "cut" => false, "results_received" => 0, "results_cut" => true }, response.parsed_body)
+  end
+
+  test "malformed result, or more than 100: 422, and neither the lines nor the results are added" do
+    lease
+    batches = [
+      { results: [ { text: "no call id" } ] },
+      { results: [ result.merge(call_id: "") ] },
+      { results: [ result.merge(call_id: "toolu 01") ] },
+      { results: [ result.merge(call_id: "x" * 101) ] },
+      { results: [ result.merge(call_id: 7) ] },
+      { results: [ result.merge(text: nil) ] },
+      { results: [ result.merge(text: [ "a" ]) ] },
+      { results: [ result.merge(error: "yes") ] },
+      { results: [ result.merge(cut: 1) ] },
+      { results: [ "40 runs" ] },
+      { results: "40 runs" },
+      { results: (1..101).map { |index| result("toolu_#{index}") } },
+      { lines: [ { seq: 1, text: "x", call_id: "bad id" } ] },
+      { lines: [ { seq: 1, text: "x", call_id: [ "toolu_01" ] } ] }
+    ]
+
+    batches.each do |batch|
+      send_lines(**batch)
+
+      assert_response :unprocessable_content, batch.inspect[0, 200]
+      assert_equal "validation_failed", error["code"]
+    end
+    assert_empty texts
+    assert_empty kept_results
+  end
+
+  test "100 results: taken" do
+    lease
+
+    send_lines(results: (1..100).map { |index| result("toolu_#{index}") })
+
+    assert_response :success
+    assert_equal 100, response.parsed_body["results_received"]
   end
 
   test "session on the output endpoint, and an API token: 401, and the request's output is unchanged" do

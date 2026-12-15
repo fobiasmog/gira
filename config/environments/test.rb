@@ -32,6 +32,10 @@ Rails.application.configure do
   # Store uploaded files on the local file system in a temporary directory.
   config.active_storage.service = :test
 
+  # Tool results of each test process apart, since parallel test databases
+  # hand out the same request ids (test_helper.rb moves each worker's).
+  config.x.tool_results_root = Rails.root.join("tmp/storage/tool_results/#{Process.pid}")
+
   # Tell Action Mailer not to deliver emails to the real world.
   # The :test delivery method accumulates sent emails in the
   # ActionMailer::Base.deliveries array.

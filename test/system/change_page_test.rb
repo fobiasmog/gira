@@ -536,7 +536,7 @@ class ChangePageTest < ApplicationSystemTestCase
     show_tab "OpenSpec"
     within(files) { assert_selector "[role=tab]", text: "proposal.md" }
     show_tab "Log"
-    within(log) { assert_selector "pre", text: "Starting session for the explore request" }
+    within(log) { assert_selector ".change-log__output", text: "Starting session for the explore request" }
     assert_text "This change was archived on"
     assert_no_field "Phase"
     assert_no_button "Edit idea"
@@ -872,13 +872,13 @@ class ChangePageTest < ApplicationSystemTestCase
       within(proposal) do
         assert_selector "button[aria-expanded=true]", text: "Writing the proposal"
         assert_text(/Fish \(agent\) · started .* · finished .* · Done/)
-        assert_equal "[11:00:00] Continuing session for the propose request\n  Proposed.", find("pre").text
+        assert_equal "[11:00:00] Continuing session for the propose request\n  Proposed.", find(".change-log__output").text
       end
       within(exploring) do
         assert_selector "button[aria-expanded=false]", text: "Exploring"
-        assert_no_selector "pre"
+        assert_no_selector ".change-log__output"
         click_button "Exploring"
-        assert_selector "pre", text: "  Explored."
+        assert_selector ".change-log__output", text: "  Explored."
       end
     end
   end
@@ -891,9 +891,9 @@ class ChangePageTest < ApplicationSystemTestCase
     show_tab "Log"
 
     within(log) do
-      assert_equal "  <b>bold</b> and <script>window.injected = true</script>\n  | a | b |\n  |---|---|\n  | 1 | 2 |", find("pre").text
-      assert_no_selector "pre b"
-      assert_no_selector "pre table"
+      assert_equal "  <b>bold</b> and <script>window.injected = true</script>\n  | a | b |\n  |---|---|\n  | 1 | 2 |", find(".change-log__output").text
+      assert_no_selector ".change-log__output b"
+      assert_no_selector ".change-log__output table"
     end
     assert_nil evaluate_script("window.injected")
   end
@@ -905,11 +905,11 @@ class ChangePageTest < ApplicationSystemTestCase
 
     show_tab "Log"
     within(page_tabs) { assert_selector "[role=tab][aria-selected=true]", text: /\ALog\s+\(live\)\z/ }
-    within(log) { assert_selector "pre", text: "Starting session for the implement request" }
+    within(log) { assert_selector ".change-log__output", text: "Starting session for the implement request" }
 
     print_lines(implement, "  → Read: app/models/change.rb", "  Reading the model.")
     using_wait_time(6) do
-      within(log) { assert_selector "pre", text: /Starting session.*\n  → Read: app\/models\/change\.rb\n  Reading the model\.\z/ }
+      within(log) { assert_selector ".change-log__output", text: /Starting session.*\n  → Read: app\/models\/change\.rb\n  Reading the model\.\z/ }
     end
     assert_current_path(/tab=log/)
   end
@@ -919,8 +919,8 @@ class ChangePageTest < ApplicationSystemTestCase
     implement = run_step(change, "implement", *(1..200).map { |index| "  line #{index}" }, finish: false)
     visit_change("export-csv")
     show_tab "Log"
-    within(log) { assert_selector "pre", text: "line 200" }
-    box = "#change-log-output-#{implement.id} pre"
+    within(log) { assert_selector ".change-log__output", text: "line 200" }
+    box = "#change-log-output-#{implement.id} .change-log__output"
     following = scroll_state(box)
     assert_in_delta following["height"] - following["client"], following["top"], 4, "a new output shows its end"
 
@@ -928,12 +928,208 @@ class ChangePageTest < ApplicationSystemTestCase
     print_lines(implement, "  line 201")
 
     using_wait_time(6) { within(log) { assert_button "Jump to the end" } }
-    within(log) { assert_selector "pre", text: "line 201" }
+    within(log) { assert_selector ".change-log__output", text: "line 201" }
     assert_equal 100, scroll_state(box)["top"]
     within(log) { click_button "Jump to the end" }
     within(log) { assert_no_button "Jump to the end" }
     at_end = scroll_state(box)
     assert_in_delta at_end["height"] - at_end["client"], at_end["top"], 4
+  end
+
+  # Tool calls in the Log tab (spec web-client, "Tool calls in the Log tab";
+  # add-tool-results-to-run-log design.md, decision 9)
+
+  # The lines of a tool call, as a worker sends them, and its result.
+  def print_call(request, call_id, *texts)
+    first = request.reload.output_lines_count + 1
+    request.add_output!(stream: STREAM, lines: texts.each_with_index.map { |text, index| { seq: first + index, text:, call_id: } })
+  end
+
+  def send_result(request, call_id, text, error: false, cut: false)
+    request.add_output!(stream: STREAM, lines: [], results: [ { call_id:, text:, error:, cut: } ])
+  end
+
+  def call_button(text) = find("button.change-log__call", text:)
+
+  # export-csv's implement request, done, that ran bin/rails test.
+  def tested_change
+    change = @project.project_changes.create!(name: "export-csv")
+    implement = run_step(change, "implement", "[14:05:00] Starting session for the implement request")
+    print_call(implement, "toolu_test", "  → Bash: bin/rails test")
+    print_lines(implement, "  The tests pass.")
+    send_result(implement, "toolu_test", "Running 40 tests\n40 runs, 0 failures")
+    implement
+  end
+
+  test "open a command's output: clicking the call shows its result below it, and clicking again hides it" do
+    implement = tested_change
+    visit_change("export-csv")
+    show_tab "Log"
+
+    within(log) do
+      button = call_button("→ Bash: bin/rails test")
+      assert_equal "false", button["aria-expanded"]
+      assert_equal "change-log-result-#{implement.id}-#{implement.output_lines.second.id}", button["aria-controls"]
+      button.click
+      assert_selector "##{button['aria-controls']} pre", text: /\ARunning 40 tests\n40 runs, 0 failures\z/
+      assert_equal "true", button["aria-expanded"]
+      assert_text(/→ Bash: bin\/rails test\s+Running 40 tests\s+40 runs, 0 failures\s+The tests pass\./)
+
+      button.click
+      assert_no_selector "##{button['aria-controls']} pre"
+      assert_equal "false", button["aria-expanded"]
+    end
+  end
+
+  test "keyboard: Enter on a tool call's line opens its result, and the line says it is open" do
+    tested_change
+    visit_change("export-csv")
+    show_tab "Log"
+
+    within(log) do
+      call_button("→ Bash: bin/rails test").send_keys(:enter)
+      assert_selector "button.change-log__call[aria-expanded=true]", text: "→ Bash: bin/rails test"
+      assert_selector ".change-log__result pre", text: "40 runs, 0 failures"
+    end
+  end
+
+  test "call of several lines: the four lines form one control, and clicking it opens the call's result" do
+    change = @project.project_changes.create!(name: "export-csv")
+    implement = run_step(change, "implement", "[14:05:00] Starting session")
+    print_call(implement, "toolu_heredoc", "  → Bash: cat > notes.txt <<'EOF'", "          one", "          two", "          EOF")
+    send_result(implement, "toolu_heredoc", "")
+    visit_change("export-csv")
+    show_tab "Log"
+
+    within(log) do
+      assert_selector "button.change-log__call", count: 1
+      button = call_button("cat > notes.txt")
+      assert_equal "→ Bash: cat > notes.txt <<'EOF'\n          one\n          two\n          EOF", button.text.strip
+      button.click
+      assert_selector "##{button['aria-controls']} pre", visible: :all
+      assert_equal "true", button["aria-expanded"]
+    end
+  end
+
+  test "failed call: the result shows the error, and says in text that the call failed" do
+    change = @project.project_changes.create!(name: "export-csv")
+    implement = run_step(change, "implement", "[14:05:00] Starting session")
+    print_call(implement, "toolu_read", "  → Read: missing.rb")
+    send_result(implement, "toolu_read", "<tool_use_error>File does not exist.</tool_use_error>", error: true)
+    visit_change("export-csv")
+    show_tab "Log"
+
+    within(log) do
+      call_button("→ Read: missing.rb").click
+      within(".change-log__result") do
+        assert_selector "p", text: "Failed"
+        assert_selector "pre", text: "<tool_use_error>File does not exist.</tool_use_error>"
+      end
+    end
+  end
+
+  test "result is text: markup in a result shows as its characters, and runs nothing; a cut result says so" do
+    change = @project.project_changes.create!(name: "export-csv")
+    implement = run_step(change, "implement", "[14:05:00] Starting session")
+    print_call(implement, "toolu_cat", "  → Read: page.html")
+    send_result(implement, "toolu_cat", "<script>window.injected = true</script><b>bold</b>" + ("x" * 100_000))
+    visit_change("export-csv")
+    show_tab "Log"
+
+    within(log) do
+      call_button("→ Read: page.html").click
+      within(".change-log__result") do
+        assert_selector "pre", text: "<script>window.injected = true</script><b>bold</b>"
+        assert_no_selector "pre b"
+        assert_text "The result was cut at 100,000 characters."
+      end
+    end
+    assert_nil evaluate_script("window.injected")
+  end
+
+  # Tool result not available (spec web-client, "Tool result not available")
+
+  test "command still running: the tab says the result has not arrived yet, and shows it within seconds of the worker sending it" do
+    change = put_on(@project.project_changes.create!(name: "export-csv", phase: "proposed"), @fish)
+    implement = run_step(change, "implement", "[14:05:00] Starting session", finish: false)
+    print_call(implement, "toolu_test", "  → Bash: bin/rails test")
+    visit_change("export-csv")
+    show_tab "Log"
+
+    within(log) do
+      call_button("→ Bash: bin/rails test").click
+      assert_selector ".change-log__result", text: "The result has not arrived yet."
+    end
+    send_result(implement, "toolu_test", "40 runs, 0 failures")
+
+    using_wait_time(6) { within(log) { assert_selector ".change-log__result pre", text: "40 runs, 0 failures" } }
+    within(log) { assert_no_text "The result has not arrived yet." }
+  end
+
+  test "result dropped: a call of a finished request with no result says that none was kept" do
+    change = @project.project_changes.create!(name: "export-csv")
+    implement = run_step(change, "implement", "[14:05:00] Starting session")
+    print_call(implement, "toolu_big", "  → Bash: cat huge.log")
+    implement.update_columns(results_cut: true)
+    visit_change("export-csv")
+    show_tab "Log"
+
+    within(log) do
+      call_button("→ Bash: cat huge.log").click
+      assert_selector ".change-log__result", text: "No result was kept for this call."
+    end
+  end
+
+  # Failed calls marked (spec web-client, "Failed calls marked")
+
+  DANGER = "rgb(179, 38, 30)".freeze
+
+  def color_of(element) = evaluate_script("getComputedStyle(arguments[0]).color", element)
+
+  test "failed command in red: a failed call's line is red and says it failed before it is opened, and other calls are not" do
+    change = @project.project_changes.create!(name: "export-csv")
+    implement = run_step(change, "implement", "[14:05:00] Starting session")
+    print_call(implement, "toolu_ls", "  → Bash: ls /no/such/directory")
+    print_call(implement, "toolu_pwd", "  → Bash: pwd")
+    send_result(implement, "toolu_ls", "ls: /no/such/directory: No such file or directory", error: true)
+    send_result(implement, "toolu_pwd", "/home/fish")
+    visit_change("export-csv")
+    show_tab "Log"
+
+    within(log) do
+      failed = call_button("→ Bash: ls /no/such/directory")
+      assert_equal "false", failed["aria-expanded"]
+      assert_equal DANGER, color_of(failed)
+      assert_selector "button.change-log__call .visually-hidden", text: "Failed", visible: :all, count: 1
+      assert_equal "→ Bash: ls /no/such/directory Failed", evaluate_script("arguments[0].textContent", failed).strip
+      assert_not_equal DANGER, color_of(call_button("→ Bash: pwd"))
+    end
+  end
+
+  test "fails while shown: a call of a taken request turns red within seconds of its failed result arriving" do
+    change = put_on(@project.project_changes.create!(name: "export-csv", phase: "proposed"), @fish)
+    implement = run_step(change, "implement", "[14:05:00] Starting session", finish: false)
+    print_call(implement, "toolu_test", "  → Bash: bin/rails test")
+    visit_change("export-csv")
+    show_tab "Log"
+    within(log) { assert_not_equal DANGER, color_of(call_button("→ Bash: bin/rails test")) }
+
+    send_result(implement, "toolu_test", "1 failure", error: true)
+
+    using_wait_time(6) { within(log) { assert_selector "button.change-log__call--failed", text: "→ Bash: bin/rails test" } }
+    within(log) { assert_equal DANGER, color_of(call_button("→ Bash: bin/rails test")) }
+  end
+
+  test "output from before tool results: its tool call lines are plain lines that open nothing" do
+    change = @project.project_changes.create!(name: "export-csv")
+    run_step(change, "explore", "[10:00:00] Starting session", "  → Bash: git status", "  → Read: app/models/change.rb")
+    visit_change("export-csv")
+    show_tab "Log"
+
+    within(log) do
+      assert_selector ".change-log__output", text: "→ Read: app/models/change.rb"
+      assert_no_selector "button.change-log__call"
+    end
   end
 
   # Workspace on the change page (add-runners-and-workspaces)

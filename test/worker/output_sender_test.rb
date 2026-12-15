@@ -156,4 +156,97 @@ class GoalnerWorkerOutputSenderTest < ActiveSupport::TestCase
     wait_until("the line") { @api.output(12).any? }
     assert_equal "caf�", @api.output(12).sole
   end
+
+  # Unsent tool results (spec agent-worker, "Unsent tool results";
+  # add-tool-results-to-run-log design.md, decision 5)
+
+  def sent_results(id = 12) = @api.output_batches.select { |batch| batch["request_id"] == id }.flat_map { |batch| batch["results"].to_a }
+
+  def result(output, index, size: 10, request_id: 12, **marks)
+    output.result(request_id, "toolu_#{index}", "r#{index}".ljust(size, "."), error: false, cut: false, **marks)
+  end
+
+  test "results go in their request's batch with its lines and call ids, and alone when no line waits" do
+    output = sender
+    output.call(12, "  → Bash: ls", "toolu_1")
+    output.result(12, "toolu_1", "README.md", error: false, cut: false)
+    output.result(20, "toolu_2", "No such file", error: true, cut: false)
+    output.start
+
+    wait_until("both batches") { @api.output_batches.size == 2 }
+
+    first, second = @api.output_batches
+    assert_equal [ { "seq" => 1, "text" => "  → Bash: ls", "call_id" => "toolu_1" } ], first["lines"]
+    assert_equal [ { "call_id" => "toolu_1", "text" => "README.md", "error" => false, "cut" => false } ], first["results"]
+    assert_equal [ 20, [], [ { "call_id" => "toolu_2", "text" => "No such file", "error" => true, "cut" => false } ] ], second.values_at("request_id", "lines", "results")
+  end
+
+  test "a batch of lines alone carries no results, and a line with no call no call id" do
+    output = sender.start
+    output.call(12, "plain")
+
+    wait_until("the batch") { @api.output_batches.any? }
+
+    assert_nil @api.output_batches.sole["results"]
+    assert_equal [ { "seq" => 1, "text" => "plain" } ], @api.output_batches.sole["lines"]
+  end
+
+  test "at most 100 results a batch, stopping once they reach 1,000,000 characters" do
+    output = sender
+    (1..150).each { |index| result(output, index) }
+    (151..175).each { |index| result(output, index, size: 100_000) }
+    output.start
+
+    wait_until("every result") { sent_results.size == 175 }
+
+    assert_equal [ 100, 60, 10, 5 ], @api.output_batches.map { |batch| batch["results"].size }
+    assert_equal (1..175).map { |index| "toolu_#{index}" }, sent_results.map { |result| result["call_id"] }
+  end
+
+  test "Goalner unreachable during long output: all the lines, and the latest results up to 5,000,000 characters" do
+    @api.output_unreachable = true
+    output = sender.start
+    output.call(12, "line 1")
+    wait_until("the first try") { @api.output_calls.any? }
+
+    (1..60).each do |index|
+      result(output, index, size: 100_000)
+      (0..2).each { |line| output.call(12, "line #{(index * 3) + line - 1}") }
+    end
+    (182..200).each { |index| output.call(12, "line #{index}") }
+    @api.output_unreachable = false
+    wait_until("the lines and results") { @api.output(12).size == 200 && sent_results.size == 50 }
+    sleep 0.3
+
+    assert_equal (1..200).map { |index| "line #{index}" }, @api.output(12)
+    assert_equal (11..60).map { |index| "toolu_#{index}" }, sent_results.map { |result| result["call_id"] }
+  end
+
+  test "a full results queue drops the oldest results and leaves the lines queue alone" do
+    output = sender(results_limit: 30, limit: 20)
+    (1..10).each do |index|
+      output.call(12, "line #{index}")
+      result(output, index)
+    end
+    output.start
+
+    wait_until("the lines") { @api.output(12).size == 10 }
+
+    assert_equal (1..10).map { |index| "line #{index}" }, @api.output(12)
+    assert_equal %w[toolu_8 toolu_9 toolu_10], sent_results.map { |result| result["call_id"] }
+  end
+
+  test "results are sent again with their batch, and once more on stop" do
+    @api.output_unreachable = true
+    output = sender(interval: 10).start
+    result(output, 1)
+    wait_until("two tries") { @api.output_calls.size >= 2 }
+    @api.output_unreachable = false
+    wait_until("the result") { sent_results.any? }
+    result(output, 2)
+
+    output.stop(5)
+
+    assert_equal %w[toolu_1 toolu_2], sent_results.map { |result| result["call_id"] }.uniq
+  end
 end

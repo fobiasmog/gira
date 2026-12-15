@@ -77,6 +77,7 @@ module GoalnerWorker
     end
 
     def run
+      @console.hide_runner_secret(@runner.secret)
       take_lock
       start_output
       stop_orphaned_run
@@ -136,6 +137,7 @@ module GoalnerWorker
         @lease = response.json
         @agent = @lease.fetch("agent")
         @token = @lease.dig("lease", "run_token")
+        @console.hide_run_token(@token)
         @projects = @lease.fetch("projects").select { |project| @runner.clones.key?(project["short_name"]) }
         @state.describe("#{@agent['name']} (agent #{@agent_id})")
         if @projects.empty?
@@ -481,6 +483,7 @@ module GoalnerWorker
         @last_report = nil
         watch_run(child, request, project)
       ensure
+        @console.end_run
         @state.clear_run
       end
 

@@ -101,3 +101,30 @@ All outside traffic reaches the web role through nginx. If kamal-proxy's port
 can be reached from the internet directly, a request can go around nginx with
 the header. Confirm that the port listens on localhost only or is closed by
 the firewall.
+
+## Back up the storage volume
+
+The `goalner_storage` volume, mounted at `/rails/storage` (`config/deploy.yml`),
+must be backed up off the server, alongside the database.
+
+### Why
+
+It holds Active Storage's files (avatars and attachments) and the results of
+agents' tool calls, which the Log tab of a change shows. Results are kept in
+`storage/tool_results/<change id>/<request id>.gz`, one file per request, and
+the database holds only their index (`request_tool_results`). Neither backup
+is complete without the other: a database restored without the volume says
+that no result was kept for every call, and a volume restored without the
+database holds files that nothing reads.
+
+### When
+
+Before deploying `add-tool-results-to-run-log`, and from then on with every
+database backup. Take both at about the same time; results written between
+the two are lost or unread, and nothing else is.
+
+### What this relies on
+
+Results are deleted only with their project, so the volume grows with every
+run, by at most 5,000,000 characters of results per request, compressed.
+There is no expiry yet.
