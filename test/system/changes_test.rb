@@ -1,7 +1,7 @@
 require "application_system_test_case"
 
-# Spec web-client: "Board change tabs", "Board change summary", "Archiving a
-# change", "Changes screen", "Moving tasks on the changes screen", "Archived
+# Spec web-client: "Board change tabs", "Board addresses without a board",
+# "Board change summary", "Archiving a change", "Changes screen", "Moving tasks on the changes screen", "Archived
 # changes on the changes screen", "Agent at work on the changes screen",
 # "Changes screen kept up to date", "Changes grouped by phase", "Collapsible
 # phase groups", "Compact change headers", "Showing a change's tasks on the
@@ -69,27 +69,19 @@ class ChangesTest < ApplicationSystemTestCase
     assert_selector "[role=tabpanel][aria-labelledby='#{selected_tab[:id]}']"
   end
 
-  test "default tab: the newest open change; tabs list changes newest first, then other tasks and New change" do
+  test "default tab: the newest open change; tabs list the open changes only, newest first, then New change" do
     create_change("add-labels")
+    task("Loose task")
     travel(1.minute) { create_change("fix-login") }
     create_change("old-work").archive!
     visit_board
 
     assert_equal "fix-login", selected_tab.find(".ellipsis").text
     tabs = all("[role=tablist] [role=tab]").map { |tab| tab.find(".ellipsis").text }
-    assert_equal [ "fix-login", "add-labels", "Other tasks" ], tabs
+    assert_equal [ "fix-login", "add-labels" ], tabs
     assert_button "New change"
     within(summary) { assert_link "fix-login" }
-  end
-
-  test "no open change: Other tasks is shown, and the tab row holds only it and New change" do
-    task("Loose task")
-    visit_board
-
-    assert_equal [ "Other tasks" ], all("[role=tablist] [role=tab]").map(&:text)
-    assert_selector "[role=tab][aria-selected=true]", text: "Other tasks"
-    assert_text "Loose task"
-    assert_button "New change"
+    assert_no_text "Loose task"
   end
 
   test "reload shows the same tab" do
@@ -119,15 +111,18 @@ class ChangesTest < ApplicationSystemTestCase
     travel(1.minute) { create_change("fix-login") }
     visit_board
 
+    focused = -> { evaluate_script("document.activeElement.querySelector('.ellipsis').textContent") }
     selected_tab.send_keys(:arrow_right)
-    assert_equal "add-labels", evaluate_script("document.activeElement.querySelector('.ellipsis').textContent")
+    assert_equal "add-labels", focused.call
+    page.driver.browser.action.send_keys(:home).perform
+    assert_equal "fix-login", focused.call
     page.driver.browser.action.send_keys(:end).perform
-    assert_equal "Other tasks", evaluate_script("document.activeElement.textContent.trim()")
+    assert_equal "add-labels", focused.call
     page.driver.browser.action.send_keys(:space).perform
 
-    assert_current_path board_path("/other")
-    assert_selector "[role=tab][aria-selected=true]", text: "Other tasks"
-    assert_equal [ "0", "-1", "-1" ].sort, all("[role=tab]").map { |tab| tab[:tabindex] }.sort
+    assert_current_path board_path("/changes/add-labels")
+    assert_selector "[role=tab][aria-selected=true]", text: "add-labels"
+    assert_equal [ "-1", "0" ], all("[role=tab]").map { |tab| tab[:tabindex] }.sort
   end
 
   test "phase and waiting marker: each change tab shows its phase, and the marker when it is waiting for people" do
@@ -161,6 +156,66 @@ class ChangesTest < ApplicationSystemTestCase
 
     assert_equal labels, Task.find_by!(title: "Fix flaky test").change
     within(selected_tab) { assert_no_selector ".change-tabs__count" }
+  end
+
+  # Board addresses without a board
+
+  def assert_changes_screen
+    assert_current_path "/app/projects/#{@project.id}/changes"
+    assert_selector "h1", text: "Changes"
+  end
+
+  test "no open change: the board's addresses show the changes screen, and going back skips them" do
+    task("Loose task")
+    visit "/app/projects/#{@project.id}/members"
+    assert_selector "h1", text: "Team"
+
+    [ "board", "list" ].each do |layout|
+      visit "/app/projects/#{@project.id}/#{layout}"
+      assert_changes_screen
+      assert_text "There are no open changes."
+      assert_no_text "Loose task"
+
+      go_back
+      assert_selector "h1", text: "Team"
+      assert_current_path "/app/projects/#{@project.id}/members"
+    end
+  end
+
+  test "an archived change in the address and no other open: the changes screen with a message" do
+    create_change("add-labels").archive!
+    visit board_path("/changes/add-labels")
+
+    assert_text "The change “add-labels” is archived or does not exist."
+    assert_changes_screen
+  end
+
+  test "the former addresses of the board of other tasks show the changes screen, also with an open change" do
+    create_change("add-labels")
+    task("Loose task")
+
+    [ board_path("/other"), "/app/projects/#{@project.id}/list/other" ].each do |path|
+      visit path
+      assert_changes_screen
+      assert_selector ".change__name", text: "add-labels"
+    end
+  end
+
+  test "a board request that fails after the change's page: an error, with no redirect and no tasks in no change" do
+    create_change("add-labels")
+    task("Loose task")
+    visit "/app/projects/#{@project.id}/changes/add-labels"
+    assert_link "Open board"
+    execute_script(<<~JS)
+      const send = window.fetch
+      window.fetch = (url, options) => String(url).includes("/board") ? Promise.reject(new TypeError("offline")) : send(url, options)
+    JS
+    click_link "Open board"
+
+    assert_selector ".toast", text: /connection|network|offline/i
+    assert_current_path board_path("/changes/add-labels")
+    assert_no_selector ".column"
+    assert_no_text "Loose task"
   end
 
   # Board change summary
@@ -209,15 +264,6 @@ class ChangesTest < ApplicationSystemTestCase
     assert_no_selector ".change-tabs__new--fade"
   end
 
-  test "the board of other tasks has no summary" do
-    create_change("add-labels")
-    task("Loose task")
-    visit_board("/other")
-
-    assert_text "Loose task"
-    assert_no_selector "section[aria-label='Change']"
-  end
-
   test "the summary in Russian" do
     @user.update!(lang: "ru")
     create_change("add-labels")
@@ -228,7 +274,7 @@ class ChangesTest < ApplicationSystemTestCase
       assert_link "Открыть изменение"
       assert_no_button "Только в архив"
     end
-    assert_selector "[role=tab]", text: "Другие задачи"
+    assert_no_selector "[role=tab]", text: "Другие задачи"
   end
 
   # Archiving a change
@@ -267,15 +313,13 @@ class ChangesTest < ApplicationSystemTestCase
     end
 
     assert_text "“add-labels” was archived"
-    visit_board
-    assert_no_selector "[role=tab]", text: "add-labels"
-    assert_selector "[role=tab][aria-selected=true]", text: "Other tasks"
+    assert done.reload.archived?
   end
 
   # New change dialog
 
   test "typing a name lowercases it and turns spaces into hyphens, and shows the format" do
-    visit_board
+    visit "/app/projects/#{@project.id}/changes"
 
     click_button "New change"
     within("dialog[open]") do
@@ -363,23 +407,28 @@ class ChangesTest < ApplicationSystemTestCase
     end
   end
 
-  test "move a task to the other tasks: it leaves the change and keeps its column" do
+  test "no way out of every change: the move menu lists the other open changes only" do
     login = create_change("fix-login")
     create_change("export-csv")
+    create_change("old-work").archive!
     task("TEST-9", change: login, status: :goal_work)
     visit "/app/projects/#{@project.id}/changes"
 
     show_tasks "fix-login"
     within(change_section("fix-login")) { click_button "Move GOAL-1" }
-    click_button "Other tasks"
+    within(".menu:popover-open") { assert_equal [ "export-csv" ], all("button").map(&:text) }
+  end
 
-    assert_text "GOAL-1 moved to the other tasks"
-    within(change_section("fix-login")) { assert_no_text "TEST-9" }
-    moved = Task.find_by!(title: "TEST-9")
-    assert_equal [ nil, statuses(:goal_work) ], [ moved.change, moved.status ]
+  test "only one open change: its tasks offer no move menu" do
+    task("TEST-9", change: create_change("fix-login"))
+    create_change("old-work").archive!
+    visit "/app/projects/#{@project.id}/changes"
 
-    visit_board("/other")
-    within(".column", text: "Work", match: :first) { assert_text "TEST-9" }
+    show_tasks "fix-login"
+    within(change_section("fix-login")) do
+      assert_text "TEST-9"
+      assert_no_button "Move GOAL-1"
+    end
   end
 
   test "move a task into another change: it is listed under that change and keeps its column" do
@@ -402,6 +451,7 @@ class ChangesTest < ApplicationSystemTestCase
 
   test "cards of tasks.md offer no move menu, a task added by hand does" do
     labels = import("add-labels", "## 1. Model\n- [ ] 1.1 Table\n")
+    create_change("export-csv")
     task("Added by hand", change: labels)
     visit "/app/projects/#{@project.id}/changes"
 
@@ -529,12 +579,13 @@ class ChangesTest < ApplicationSystemTestCase
 
   test "the last task moved away: no list and no button are left" do
     task("Login task", change: create_change("fix-login"))
+    create_change("export-csv")
     visit "/app/projects/#{@project.id}/changes"
     show_tasks "fix-login"
     click_button "Move GOAL-1"
-    click_button "Other tasks"
+    within(".menu:popover-open") { click_button "export-csv" }
 
-    assert_text "GOAL-1 moved to the other tasks"
+    assert_text "GOAL-1 moved to export-csv"
     within(change_section("fix-login")) do
       assert_text "0 tasks in total"
       assert_no_button "Hide tasks"
@@ -972,7 +1023,7 @@ class ChangesTest < ApplicationSystemTestCase
   end
 
   test "an idea too long: the dialog stays open with the error at the idea" do
-    visit_board
+    visit "/app/projects/#{@project.id}/changes"
 
     click_button "New change"
     within("dialog[open]") do

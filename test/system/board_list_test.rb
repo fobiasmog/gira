@@ -9,11 +9,12 @@ class BoardListTest < ApplicationSystemTestCase
   setup do
     @project = projects(:goal)
     @user = users(:one)
+    @change = @project.project_changes.create!(name: "add-labels")
     sign_in @user.email_address, "correct horse battery"
   end
 
   def task(title, status)
-    @project.tasks.create!(title: title, creator: @user, status: status && statuses(status))
+    @project.tasks.create!(title: title, creator: @user, status: status && statuses(status), change: @change)
   end
 
   def group(title)
@@ -31,7 +32,7 @@ class BoardListTest < ApplicationSystemTestCase
   test "the list layout groups tasks by column" do
     task("Plan", :goal_todo)
     task("Build", :goal_work)
-    visit "/app/projects/#{@project.id}/list"
+    visit "/app/projects/#{@project.id}/list/changes/add-labels"
 
     assert_equal [ "To Do", "Work", "Done" ], all(".board-list__group h2").map(&:text)
     assert_equal [ "Plan" ], rows("To Do")
@@ -42,7 +43,7 @@ class BoardListTest < ApplicationSystemTestCase
     task("Finished earlier", :goal_done)
     task("Finished later", :goal_done)
     moved = task("Wrap up", :goal_todo)
-    visit "/app/projects/#{@project.id}/list"
+    visit "/app/projects/#{@project.id}/list/changes/add-labels"
 
     drag_and_drop(row("Wrap up").find(".drag-handle", visible: :all), group("Done").find("ol"), before: row("Finished later"))
 
@@ -56,7 +57,7 @@ class BoardListTest < ApplicationSystemTestCase
   test "rows move by keyboard too" do
     task("One", :goal_todo)
     task("Two", :goal_todo)
-    visit "/app/projects/#{@project.id}/list"
+    visit "/app/projects/#{@project.id}/list/changes/add-labels"
 
     link = row("Two").find(".task-row__title")
     execute_script("arguments[0].focus()", link)
@@ -67,9 +68,8 @@ class BoardListTest < ApplicationSystemTestCase
   end
 
   test "the list layout shows a change's tab by its address, offers no switch back, and has no move to the backlog" do
-    change = @project.project_changes.create!(name: "add-labels")
-    task("In the change", :goal_work).update!(change: change)
-    task("In no change", :goal_todo)
+    task("In the change", :goal_work)
+    task("In no change", :goal_todo).update!(change: nil)
     visit "/app/projects/#{@project.id}/list/changes/add-labels"
 
     assert_selector "[role=tab][aria-selected=true]", text: "add-labels"
@@ -81,9 +81,11 @@ class BoardListTest < ApplicationSystemTestCase
     assert_no_link "Board", href: "/app/projects/#{@project.id}/board/changes/add-labels"
     assert_no_selector "nav[aria-label='Layout']"
 
-    find("[role=tab]", text: "Other tasks").click
-    assert_current_path "/app/projects/#{@project.id}/list/other"
-    assert_equal [ "In no change" ], rows("To Do")
+    @project.project_changes.create!(name: "export-csv")
+    visit "/app/projects/#{@project.id}/list"
+    find("[role=tab]", text: "add-labels").click
+    assert_current_path "/app/projects/#{@project.id}/list/changes/add-labels"
+    assert_equal [ "In the change" ], rows("Work")
   end
 
   test "the changes screen's move button shows its purpose and keeps its accessible name" do
@@ -99,6 +101,6 @@ class BoardListTest < ApplicationSystemTestCase
 
     button.click
     assert_button "export-csv"
-    assert_button "Other tasks"
+    assert_no_button "Other tasks"
   end
 end

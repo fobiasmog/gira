@@ -9,7 +9,6 @@ import AppIcon from "../ui/AppIcon.vue"
 import AppToast from "../ui/AppToast.vue"
 import NotFoundPage from "../../pages/NotFoundPage.vue"
 import AnnouncementsPanel from "./AnnouncementsPanel.vue"
-import FeedbackDialog from "./FeedbackDialog.vue"
 import { useMediaQuery } from "../../composables/useMediaQuery.ts"
 import { useProjectsStore } from "../../stores/projects.ts"
 import { useUiStore } from "../../stores/ui.ts"
@@ -23,7 +22,6 @@ const ui = useUiStore()
 const { loading, notFound, announcement, sidebarCollapsed: collapsed } = storeToRefs(ui)
 const wide = useMediaQuery("(min-width: 1024px)")
 const drawerOpen = ref(false)
-const feedbackOpen = ref(false)
 
 watch(() => route.params.pid, (pid) => { projects.currentId = parseId(pid) }, { immediate: true })
 
@@ -34,7 +32,7 @@ const crumbs = computed(() => {
   if (!project || !section) return []
   const key = route.name === "task" ? String(route.params.ref) : null
   const items: { label: string; to?: RouteLocationRaw }[] = [
-    { label: project.title, to: { name: "board", params: { pid: project.id } } },
+    { label: project.title, to: { name: "changes", params: { pid: project.id } } },
     { label: t(section.label), to: key ? { name: section.name, params: { pid: project.id } } : undefined },
   ]
   if (key) items.push({ label: key })
@@ -50,9 +48,6 @@ watch(wide, (isWide) => { if (isWide) drawerOpen.value = false })
     <aside v-if="wide" class="shell__sidebar" :class="{ 'shell__sidebar--collapsed': collapsed }">
       <SideNav :collapsed="collapsed">
         <template #footer>
-          <button type="button" class="nav-button" :title="collapsed ? t('navigation.feedback') : undefined" @click="feedbackOpen = true">
-            <AppIcon name="mail" :size="20" /><span :class="{ 'visually-hidden': collapsed }">{{ t("navigation.feedback") }}</span>
-          </button>
           <button
             type="button"
             class="nav-button"
@@ -66,11 +61,7 @@ watch(wide, (isWide) => { if (isWide) drawerOpen.value = false })
       </SideNav>
     </aside>
     <AppDialog v-else v-model:open="drawerOpen" :title="t('navigation.menu')" drawer>
-      <SideNav @navigate="drawerOpen = false">
-        <template #footer>
-          <button type="button" class="nav-button" @click="drawerOpen = false; feedbackOpen = true"><AppIcon name="mail" :size="20" />{{ t("navigation.feedback") }}</button>
-        </template>
-      </SideNav>
+      <SideNav @navigate="drawerOpen = false" />
     </AppDialog>
 
     <div class="shell__main">
@@ -97,7 +88,6 @@ watch(wide, (isWide) => { if (isWide) drawerOpen.value = false })
       </main>
     </div>
 
-    <FeedbackDialog v-model:open="feedbackOpen" />
     <AppToast />
     <div class="visually-hidden" aria-live="polite" aria-atomic="true">{{ announcement }}</div>
   </div>

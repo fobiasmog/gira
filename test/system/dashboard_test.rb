@@ -1,6 +1,6 @@
 require "application_system_test_case"
 
-# Spec web-client: dashboard, announcements and feedback.
+# Spec web-client: dashboard and announcements.
 class DashboardTest < ApplicationSystemTestCase
   setup do
     @project = projects(:goal)
@@ -32,7 +32,8 @@ class DashboardTest < ApplicationSystemTestCase
     within(".dashboard__deadlines") { assert_link text: "Mine in progress" }
   end
 
-  test "project cards show their open-task count and link to the board" do
+  # Spec web-client, "Opening a project".
+  test "project cards show their open-task count and open the project" do
     task("Mine in progress", @one, :goal_work)
     task("Mine to do", @one, :goal_todo, important: true)
     sign_in @one.email_address, "correct horse battery"
@@ -43,9 +44,11 @@ class DashboardTest < ApplicationSystemTestCase
       assert_selector ".marker[data-tone]"
       assert_selector ".badge", text: "2"
       within(".tile", text: "Mine to do") { assert_selector ".visually-hidden", text: "Important", visible: :all }
-      click_link "Open board"
+      assert_no_link "Open board"
+      click_link "Open project"
     end
-    assert_current_path "/app/projects/#{@project.id}/board"
+    assert_current_path "/app/projects/#{@project.id}/changes"
+    assert_selector "h1", text: "Changes"
   end
 
   # Spec web-client, dashboard deadlines.
@@ -111,24 +114,5 @@ class DashboardTest < ApplicationSystemTestCase
     assert_selector "h1", text: "My tasks"
     assert_no_selector ".announcements"
     assert_equal 2, AnnouncementDismissal.where(user: @one).count
-  end
-
-  test "send feedback" do
-    sign_in @one.email_address, "correct horse battery"
-    visit "/app"
-
-    within(".side-nav") { click_button "Write to us" }
-    within("dialog[open]") do
-      select "A suggestion", from: "Topic"
-      fill_in "Message", with: "Please add a dark theme"
-      click_button "Send"
-    end
-
-    assert_text "Thank you for your feedback!"
-    assert_no_selector "dialog[open]"
-    perform_enqueued_jobs
-    mail = ActionMailer::Base.deliveries.last
-    assert_includes mail.body.decoded, "Please add a dark theme"
-    assert_includes mail.body.decoded, "A suggestion"
   end
 end

@@ -18,8 +18,8 @@ import { language, t, tc } from "../i18n/index.ts"
 import { formatDate } from "../i18n/format.ts"
 
 // The changes screen (spec web-client, "Changes screen"): each open change is
-// a section whose tasks show on request and can be moved between changes
-// and out of them; archived changes are listed below, collapsed. Each name
+// a section whose tasks show on request and can be moved to another open
+// change; archived changes are listed below, collapsed. Each name
 // links to the change's page. An open change's header is one line ("Compact
 // change headers"), with a spinner while an agent works on the change ("Agent
 // at work on the changes screen"). Open changes are grouped by phase under a
@@ -102,11 +102,12 @@ function syncBoard(card: TaskCard) {
   if (board.projectId === props.projectId) board.upsertCard(card)
 }
 
-// Into another open change, or out of its change (null).
-async function moveTask(task: TaskCard, target: Change | null) {
+// Into another open change. The app offers no way out of every change: no
+// board shows such tasks.
+async function moveTask(task: TaskCard, target: Change) {
   try {
-    syncBoard(await store.moveTask(props.projectId, task.id, target?.id ?? null))
-    ui.toast(target ? t("changes.movedTo", { key: task.key, name: target.name }) : t("changes.movedToOther", { key: task.key }))
+    syncBoard(await store.moveTask(props.projectId, task.id, target.id))
+    ui.toast(t("changes.movedTo", { key: task.key, name: target.name }))
   } catch (error) {
     ui.fail(error)
   }
@@ -172,7 +173,7 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
                         <span v-if="isDone(task)" class="chip">{{ t("changes.done") }}</span>
                         <!-- tasks.md keeps its cards in their change (spec changes, "Tasks in a change"). -->
                         <span v-if="task.in_tasks_md" class="chip" :title="t('task.changeFixed')">tasks.md</span>
-                        <AppMenu v-else :label="t('changes.moveTask', { key: task.key })" align="end">
+                        <AppMenu v-else-if="otherChanges(change).length" :label="t('changes.moveTask', { key: task.key })" align="end">
                           <template #trigger="{ id, expanded }">
                             <button
                               type="button"
@@ -185,18 +186,12 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
                             </button>
                           </template>
                           <template #default="{ close }">
-                            <template v-if="otherChanges(change).length">
-                              <p :id="`move-${task.id}-changes`" class="menu__heading">{{ t("changes.toChange") }}</p>
-                              <div role="group" :aria-labelledby="`move-${task.id}-changes`">
-                                <button v-for="target in otherChanges(change)" :key="target.id" type="button" class="menu__item" @click="close(); moveTask(task, target)">
-                                  <AppIcon name="flag" />{{ target.name }}
-                                </button>
-                              </div>
-                              <hr class="menu__separator">
-                            </template>
-                            <button type="button" class="menu__item" @click="close(); moveTask(task, null)">
-                              <AppIcon name="view_kanban" />{{ t("changes.toOther") }}
-                            </button>
+                            <p :id="`move-${task.id}-changes`" class="menu__heading">{{ t("changes.toChange") }}</p>
+                            <div role="group" :aria-labelledby="`move-${task.id}-changes`">
+                              <button v-for="target in otherChanges(change)" :key="target.id" type="button" class="menu__item" @click="close(); moveTask(task, target)">
+                                <AppIcon name="flag" />{{ target.name }}
+                              </button>
+                            </div>
                           </template>
                         </AppMenu>
                       </template>

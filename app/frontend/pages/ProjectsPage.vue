@@ -22,7 +22,7 @@ onMounted(() => ui.load(projects.load()))
 
     <ul v-if="list.length" role="list" class="projects">
       <li v-for="project in list" :key="project.id">
-        <RouterLink :to="{ name: 'board', params: { pid: project.id } }" class="project panel">
+        <RouterLink :to="{ name: 'changes', params: { pid: project.id } }" class="project panel">
           <span class="project__key">{{ project.short_name }}</span>
           <span class="project__title break-word">{{ project.title }}</span>
           <span v-if="project.owned_by_me" class="chip">{{ t("projects.owner") }}</span>

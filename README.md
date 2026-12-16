@@ -83,8 +83,8 @@ Endpoints available to tokens, all under `/api`:
 - downloads of attachments and avatars from the `/files/...` URLs in responses.
 
 Everything else (projects, members, invitations, changing columns, your
-account, tokens, teammates, statistics, announcements and feedback) answers a
-token with 403.
+account, tokens, teammates, statistics and announcements) answers a token with
+403.
 
 The full reference, with every parameter, body and response, is at
 **`/api/docs`** (for example http://localhost:3000/api/docs) for signed-in
@@ -189,10 +189,13 @@ Goalner never sends to these addresses in any case: every mailer drops them.
 Work in a project is grouped into changes. A change is one piece of work,
 named as its OpenSpec change is (such as `add-labels`), with its own tasks and
 its own board. A project holds any number of open changes; none of them is
-"active". The board shows one change at a time, picked from a row of tabs,
-plus an **Other tasks** tab for the tasks in no change. The **Changes** screen
-lists the open changes with their tasks, adds and moves tasks, and creates and
-archives changes.
+"active". A project opens on its **Changes** screen, which lists the open
+changes with their tasks, moves tasks between changes, creates changes, and
+lists the archived ones. A change's name leads to its page, and **Open board**
+there to its board, where tasks are added. The board shows one open change at
+a time, picked from a row of tabs. A task can also be in no change: the API
+and the MCP tools create and list such tasks, and the app shows each one only
+at its own address, and on the dashboard while it is open and assigned.
 
 A change starts from an **idea**: Markdown that says what the work is, given
 in the **New change** dialog (or as `idea` to `createChange`). It can be

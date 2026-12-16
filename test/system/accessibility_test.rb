@@ -43,8 +43,6 @@ class AccessibilityTest < ApplicationSystemTestCase
     Change::Import.new(project: @project, user: @user, name: "fix-login",
       artifacts: { "tasks" => "## 1. Form\n- [ ] 1.1 Field\n", "proposal" => "# Why\n", "specs" => { "login" => "## ADDED\n" } }).run!
     @project.project_changes.find_by!(name: "fix-login").comments.create!(author: @user, body: "A change comment")
-    @archived = @project.tasks.create!(title: "Archived task", creator: @user, status: statuses(:goal_done))
-    @archived.archive!
     @project.invitations.create!(email: "pending@example.com", inviter: @user, token_digest: "x", expires_at: 1.day.from_now)
     Announcement.create!(body: "News for everyone")
     agent = create_agent(@project, name: "Accessible agent")
@@ -70,7 +68,6 @@ class AccessibilityTest < ApplicationSystemTestCase
       "/app/projects/new" => "New project",
       "#{base}/board/changes/add-labels" => "Accessible task",
       "#{base}/list/changes/add-labels" => "Accessible task",
-      "#{base}/board/other" => "Other task",
       "#{base}/board/changes/export-csv" => "is archived or does not exist",
       "#{base}/changes" => "1 task in total",
       "#{base}/changes/fix-login" => "A change comment",
@@ -82,8 +79,6 @@ class AccessibilityTest < ApplicationSystemTestCase
       "#{base}/members" => "pending@example.com",
       "#{base}/agents" => "Accessible agent",
       "#{base}/settings" => "Project settings",
-      "#{base}/archive" => "Archived task",
-      "#{base}/archive/#{@archived.id}" => "Archived task",
       "#{base}/tasks/#{@task.key}" => "A comment",
       "/app/settings/profile" => "Contacts",
       "/app/settings/security" => "Change password",
@@ -156,16 +151,13 @@ class AccessibilityTest < ApplicationSystemTestCase
     assert_empty unfocusable_indicators(12), "the consent page has focusable elements without a visible focus indicator"
   end
 
-  test "the narrow-screen menu dialog and the feedback dialog are named" do
+  test "the narrow-screen menu dialog is named" do
     sign_in @user.email_address, "correct horse battery"
     page.driver.browser.manage.window.resize_to(600, 900)
     visit "/app"
 
     click_button "Menu"
     assert_selector "dialog[open][aria-labelledby]"
-    assert_empty evaluate_script(PROBLEMS)
-    within("dialog[open]") { click_button "Write to us" }
-    assert_selector "dialog[open]", text: "Topic"
     assert_empty evaluate_script(PROBLEMS)
   ensure
     page.driver.browser.manage.window.resize_to(1400, 1000)

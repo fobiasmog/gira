@@ -91,9 +91,8 @@ export const useChangesStore = defineStore("changes", () => {
     return change
   }
 
-  // Into another open change, or into no change (null); the task keeps its
-  // column.
-  async function moveTask(id: Id, taskId: Id, changeId: Id | null): Promise<TaskCard> {
+  // Into another open change; the task keeps its column.
+  async function moveTask(id: Id, taskId: Id, changeId: Id): Promise<TaskCard> {
     const card = await tasksApi.setChange(id, taskId, changeId)
     await load(id)
     return card

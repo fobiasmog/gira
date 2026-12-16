@@ -9,16 +9,16 @@ import type { BoardTab } from "../../stores/board.ts"
 import { t } from "../../i18n/index.ts"
 
 // The board's tabs (spec web-client, "Board change tabs"): one per open
-// change, newest first, then the tasks in no change, then "New change". Each
-// change's tab shows its phase and whether it is waiting for people. Each
-// tab is a link, so the address names the tab; as in any tab list, the arrow
-// keys move between tabs and Enter or Space opens one.
+// change, newest first, then "New change". Each tab shows its change's phase
+// and whether it is waiting for people. Each tab is a link, so the address
+// names the tab; as in any tab list, the arrow keys move between tabs and
+// Enter or Space opens one.
 const props = defineProps<{
   projectId: number
   layout: BoardLayout
   changes: Change[]
-  // The change shown, or null for the tasks in no change.
-  shown: ChangeReference | null
+  // The change shown.
+  shown: ChangeReference
   panelId: string
 }>()
 const emit = defineEmits<{ new: [] }>()
@@ -28,26 +28,18 @@ interface Tab {
   label: string
   tab: BoardTab
   selected: boolean
-  phase: ChangePhase | null
+  phase: ChangePhase
   waiting: boolean
 }
 
-const tabs = computed<Tab[]>(() => [
-  ...props.changes.map((change) => {
-    const selected = props.shown?.id === change.id
-    return {
-      id: changeTabId(change),
-      label: change.name,
-      tab: { kind: "change", name: change.name } as BoardTab,
-      selected,
-      phase: change.phase,
-      waiting: change.waiting_for_people,
-    }
-  }),
-  {
-    id: changeTabId(null), label: t("board.tabs.otherTasks"), tab: { kind: "other" }, selected: props.shown === null, phase: null, waiting: false,
-  },
-])
+const tabs = computed<Tab[]>(() => props.changes.map((change) => ({
+  id: changeTabId(change),
+  label: change.name,
+  tab: { kind: "change", name: change.name },
+  selected: props.shown.id === change.id,
+  phase: change.phase,
+  waiting: change.waiting_for_people,
+})))
 
 // While tabs are hidden past the end of the row, the row fades into "New
 // change"; scrolled to its end, nothing fades over the last tab.
@@ -89,10 +81,9 @@ function onKey(event: KeyboardEvent) {
 </script>
 
 <script lang="ts">
-// The id of a change's tab, or of the tab of other tasks (null), which the
-// board's tab panel is labelled by.
-export function changeTabId(change: ChangeReference | null): string {
-  return change ? `board-tab-${change.id}` : "board-tab-other"
+// The id of a change's tab, which the board's tab panel is labelled by.
+export function changeTabId(change: ChangeReference): string {
+  return `board-tab-${change.id}`
 }
 </script>
 
@@ -113,7 +104,7 @@ export function changeTabId(change: ChangeReference | null): string {
       >
         <span class="ellipsis">{{ tab.label }}</span>
         <WaitingMarker v-if="tab.waiting" />
-        <PhasePill v-if="tab.phase" :phase="tab.phase" />
+        <PhasePill :phase="tab.phase" />
       </RouterLink>
     </div>
     <!-- An action, not a tab, styled as one at the end of the row. -->

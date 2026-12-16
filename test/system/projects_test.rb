@@ -16,11 +16,37 @@ class ProjectsTest < ApplicationSystemTestCase
     assert_field "Short name", with: "MOON"
     click_button "Create project"
 
-    assert_current_path %r{/app/projects/\d+/board}
+    assert_current_path %r{/app/projects/\d+/changes}
     project = Project.find_by!(title: "Moonshot")
-    assert_current_path "/app/projects/#{project.id}/board"
-    assert_selector ".column h2", text: "To Do"
+    assert_current_path "/app/projects/#{project.id}/changes"
+    assert_text "There are no open changes."
+    assert_button "New change"
     assert_selector ".side-nav .switcher", text: "Moonshot"
+  end
+
+  # Spec web-client, "Opening a project".
+  test "choosing a project in the list, and the project's own address, open its changes" do
+    sign_in users(:one).email_address, PASSWORD
+    visit "/app/projects"
+    within("main") { click_link "Goalner" }
+
+    assert_current_path "/app/projects/#{@project.id}/changes"
+    assert_selector "h1", text: "Changes"
+
+    visit "/app/projects/#{@project.id}"
+    assert_current_path "/app/projects/#{@project.id}/changes"
+  end
+
+  # Spec web-client, "Project sections".
+  test "the sections of a project: Changes, Team, Agents and, for the owner, Project settings" do
+    sign_in users(:one).email_address, PASSWORD
+    visit "/app/projects/#{@project.id}/changes"
+
+    within(".side-nav__section") do
+      assert_equal [ "Changes", "Team", "Agents", "Project settings" ], all("a").map(&:text)
+      assert_selector "a[aria-current=page]", text: "Changes"
+    end
+    within(".side-nav") { assert_no_button "Write to us" }
   end
 
   test "validation error: the message is shown under the short-name field and the input is kept" do
@@ -42,11 +68,10 @@ class ProjectsTest < ApplicationSystemTestCase
 
   test "owner-only settings: a member who is not the owner gets no settings entry" do
     sign_in users(:two).email_address, PASSWORD
-    visit "/app/projects/#{@project.id}/board"
-    assert_selector ".column h2", text: "To Do"
+    visit "/app/projects/#{@project.id}/changes"
 
     within(".side-nav") do
-      assert_link "Board"
+      assert_link "Changes"
       assert_no_link "Project settings"
     end
 
@@ -56,7 +81,7 @@ class ProjectsTest < ApplicationSystemTestCase
 
   test "the owner renames the project, changes its short name and archives it" do
     sign_in users(:one).email_address, PASSWORD
-    visit "/app/projects/#{@project.id}/board"
+    visit "/app/projects/#{@project.id}/changes"
     within(".side-nav") { click_link "Project settings" }
 
     fill_in "Project title", with: "Goalner 2"
@@ -122,7 +147,7 @@ class ProjectsTest < ApplicationSystemTestCase
 
     assert_text "You left “Goalner”"
     assert_current_path "/app/projects"
-    within(".side-nav") { assert_no_link "Goalner", href: "/app/projects/#{@project.id}/board" }
+    within("main") { assert_no_link "Goalner" }
     assert_not @project.member?(users(:two))
   end
 end

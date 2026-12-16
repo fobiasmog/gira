@@ -54,8 +54,8 @@ class MarkdownTest < ApplicationSystemTestCase
     # Without setHTML the renderer's own output goes in through innerHTML, so
     # the schema alone has to keep the markup out.
     execute_script("delete Element.prototype.setHTML")
-    within(".side-nav") { click_link "Board" }
-    assert_selector "h2", text: "To Do"
+    within(".side-nav") { click_link "Changes" }
+    assert_selector "h1", text: "Changes"
     go_back
     assert_selector "h1", text: @task.title
     assert_comment_html_is_inert

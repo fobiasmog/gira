@@ -38,7 +38,7 @@ class AgentsTest < ApplicationSystemTestCase
   end
 
   test "agents entry: every member finds Agents among the project's sections" do
-    visit "/app/projects/#{@project.id}/board"
+    visit "/app/projects/#{@project.id}/changes"
 
     within("nav[aria-label='Menu']") { click_link "Agents" }
 
@@ -376,10 +376,11 @@ class AgentsTest < ApplicationSystemTestCase
 
   test "card: an agent assignee carries the marker, named in words" do
     fish = create_agent(@project, name: "Fish")
-    @project.tasks.create!(title: "Fish's task", creator: @user, assignee: fish.user, status: statuses(:goal_todo))
-    @project.tasks.create!(title: "Bob's task", creator: @user, assignee: @user, status: statuses(:goal_todo))
+    change = @project.project_changes.create!(name: "add-labels")
+    @project.tasks.create!(title: "Fish's task", creator: @user, assignee: fish.user, status: statuses(:goal_todo), change: change)
+    @project.tasks.create!(title: "Bob's task", creator: @user, assignee: @user, status: statuses(:goal_todo), change: change)
 
-    visit "/app/projects/#{@project.id}/board"
+    visit "/app/projects/#{@project.id}/board/changes/add-labels"
 
     within(".card", text: "Fish's task") do
       assert_selector "[data-agent]"

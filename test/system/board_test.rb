@@ -1,19 +1,22 @@
 require "application_system_test_case"
 
-# Spec web-client, "Screens" (board) and the board's column management.
+# Spec web-client, "Screens" (board) and the board's column management, on the
+# board of a change.
 class BoardTest < ApplicationSystemTestCase
   setup do
     @project = projects(:goal)
     @user = users(:one)
+    @change = @project.project_changes.create!(name: "add-labels")
   end
 
   def task(title, status, **attributes)
-    @project.tasks.create!(title: title, creator: @user, status: statuses(status), **attributes)
+    @project.tasks.create!(title: title, creator: @user, status: statuses(status), change: @change, **attributes)
   end
 
   def visit_board
     sign_in @user.email_address, "correct horse battery"
-    visit "/app/projects/#{@project.id}/board"
+    visit "/app/projects/#{@project.id}/changes/add-labels"
+    click_link "Open board"
     assert_selector "h2", text: "To Do"
   end
 
@@ -78,7 +81,7 @@ class BoardTest < ApplicationSystemTestCase
     find_field("Task title").send_keys(:enter)
 
     within(".column", text: "To Do") { assert_text "Brand new task" }
-    assert_equal statuses(:goal_todo), Task.find_by!(title: "Brand new task").status
+    assert_equal [ statuses(:goal_todo), @change ], Task.find_by!(title: "Brand new task").then { |task| [ task.status, task.change ] }
   end
 
   test "an overdue deadline is highlighted and named" do
@@ -88,20 +91,8 @@ class BoardTest < ApplicationSystemTestCase
     within("article", text: "Late task") { assert_selector "time.card__deadline--overdue", text: "yesterday" }
   end
 
-  test "the board of other tasks shows no change summary" do
-    task("Plain task", :goal_todo)
-    visit_board
-
-    assert_text "Plain task"
-    assert_selector "[role=tab][aria-selected=true]", text: "Other tasks"
-    assert_no_selector "section[aria-label='Change']"
-    assert_equal [ "To Do", "Work", "Done" ], all(".column h2").map(&:text)
-  end
-
   test "the board header has the project's title, and no layout switch or New task" do
-    sign_in @user.email_address, "correct horse battery"
-    visit "/app/projects/#{@project.id}/board"
-    assert_selector "h2", text: "To Do"
+    visit_board
 
     within(".board-header") do
       assert_selector "h1", text: @project.title

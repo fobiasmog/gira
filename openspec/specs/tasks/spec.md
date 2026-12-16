@@ -82,15 +82,19 @@ Members SHALL be able to add subtasks to a root task. A subtask SHALL be a task 
 - **THEN** the subtask is moved to the done column and counts as complete in its parent's subtask list
 
 ### Requirement: Archive and view archived tasks
-Members SHALL be able to archive a task. Archived tasks SHALL disappear from boards, change task lists, statistics and subtask lists, and SHALL appear in the project's archive list, newest first. Members SHALL be able to open an archived task read-only with its description, comments, subtasks, creator and assignee.
+Members SHALL be able to archive a task. Archived tasks SHALL disappear from boards, change task lists, statistics and subtask lists, and SHALL appear in the API's list of the project's archived tasks, newest first. The API SHALL return an archived task to members, read-only, with its description, comments, subtasks, creator and assignee. The web client shows no archived tasks (spec `web-client`, "No screens for archived tasks").
 
 #### Scenario: Archive a task
 - **WHEN** a member archives task GOAL-5
-- **THEN** GOAL-5 is no longer on the board and appears at the top of the project's archive
+- **THEN** GOAL-5 is no longer on the board and is first in the API's list of the project's archived tasks
 
 #### Scenario: Edit an archived task
 - **WHEN** a client tries to update an archived task
 - **THEN** the request is rejected and the task is unchanged
+
+#### Scenario: Read an archived task
+- **WHEN** a client requests the archived task GOAL-5 by its key
+- **THEN** the response holds its fields, with the time it was archived
 
 ### Requirement: Important flag and deadline
 A task SHALL carry an optional deadline (date and time, stored in UTC) and an importance flag, both editable by members.

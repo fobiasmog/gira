@@ -13,15 +13,14 @@ export interface ProjectSection {
 
 export const projectSections: ProjectSection[] = [
   {
-    name: "board",
-    label: "navigation.board",
-    icon: "view_kanban",
-    also: ["board-other", "board-change", "board-list", "board-list-other", "board-list-change", "task"],
+    name: "changes",
+    label: "navigation.changes",
+    icon: "flag",
+    // A board is its change's, and is opened from the change's page.
+    also: ["change", "board", "board-change", "board-list", "board-list-change", "task"],
   },
-  { name: "changes", label: "navigation.changes", icon: "flag", also: ["change"] },
   { name: "members", label: "navigation.members", icon: "group" },
   { name: "agents", label: "navigation.agents", icon: "robot" },
-  { name: "archive", label: "navigation.archive", icon: "archive", also: ["archived-task"] },
   { name: "project-settings", label: "navigation.projectSettings", icon: "settings", ownerOnly: true },
 ]
 

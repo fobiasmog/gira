@@ -83,7 +83,7 @@ test("422 carries the field errors", async () => {
 
 test("429 is a rate_limited error", async () => {
   respond(429, { error: { code: "rate_limited", message: "Too many requests. Try again later." } })
-  await assert.rejects(api.post("/feedback", {}), { name: "ApiError", status: 429, code: "rate_limited" })
+  await assert.rejects(api.post("/projects", {}), { name: "ApiError", status: 429, code: "rate_limited" })
 })
 
 test("500 without an envelope is an internal_error", async () => {

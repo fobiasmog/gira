@@ -59,7 +59,7 @@ const isActive = (section: ProjectSection) => sectionOf(route.name) === section
         <RouterLink
           v-for="project in list"
           :key="project.id"
-          :to="{ name: 'board', params: { pid: project.id } }"
+          :to="{ name: 'changes', params: { pid: project.id } }"
           class="menu__item"
           :aria-current="current?.id === project.id ? 'page' : undefined"
           @click="close"
@@ -105,7 +105,7 @@ const isActive = (section: ProjectSection) => sectionOf(route.name) === section
     </section>
 
     <div class="grow" />
-    <div class="side-nav__footer">
+    <div v-if="$slots.footer" class="side-nav__footer">
       <slot name="footer" />
     </div>
   </nav>

@@ -74,8 +74,8 @@ function showTasksOf(event: Event) {
               <span aria-hidden="true">{{ openCount(group) }}</span><span class="visually-hidden">{{ tc("board.taskCount", openCount(group)) }}</span>
             </span>
             <span class="grow" />
-            <RouterLink :to="{ name: 'board', params: { pid: group.project.id } }" class="project-card__open">
-              {{ t("dashboard.openBoard") }}<span class="visually-hidden">: {{ group.project.title }}</span><AppIcon name="chevron_right" :size="18" />
+            <RouterLink :to="{ name: 'changes', params: { pid: group.project.id } }" class="project-card__open">
+              {{ t("dashboard.openProject") }}<span class="visually-hidden">: {{ group.project.title }}</span><AppIcon name="chevron_right" :size="18" />
             </RouterLink>
           </header>
           <div class="project-card__columns">

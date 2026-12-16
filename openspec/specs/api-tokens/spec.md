@@ -132,7 +132,7 @@ Tokens SHALL be accepted only by endpoints explicitly opened to them: reading th
 - **THEN** each request receives HTTP 403 and nothing changes
 
 #### Scenario: Data across projects
-- **WHEN** a token requests teammates, statistics or announcements, or sends feedback
+- **WHEN** a token requests teammates, statistics or announcements
 - **THEN** each request receives HTTP 403
 
 #### Scenario: Member list

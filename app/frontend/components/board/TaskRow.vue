@@ -9,7 +9,7 @@ import { personName } from "../../i18n/people.ts"
 import { formatDateTime, formatRelativeDay } from "../../i18n/format.ts"
 import { toneOf } from "../../styles/tones.ts"
 
-// One task as a list row (list layout, changes screen, archive).
+// One task as a list row (list layout, changes screen).
 // column, when given, is shown next to the title.
 const props = defineProps<{
   task: TaskCard
@@ -18,7 +18,6 @@ const props = defineProps<{
   label: Label | null
   column?: Column | null
   describedBy?: string
-  archived?: boolean
 }>()
 defineSlots<{ handle(): unknown; actions(): unknown }>()
 
@@ -31,7 +30,7 @@ const overdue = computed(() => !!props.task.deadline && !props.task.completed_at
     <span class="task-row__key">{{ task.key }}</span>
     <RouterLink
       class="task-row__title ellipsis"
-      :to="archived ? { name: 'archived-task', params: { pid: projectId, tid: task.id } } : { name: 'task', params: { pid: projectId, ref: task.key } }"
+      :to="{ name: 'task', params: { pid: projectId, ref: task.key } }"
       :aria-describedby="describedBy"
       data-move-focus
     >{{ task.title }}</RouterLink>

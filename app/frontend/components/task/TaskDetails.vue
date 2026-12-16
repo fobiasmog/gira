@@ -40,10 +40,12 @@ const labelChoices = computed<Choice<number | null>[]>(() => [
 ])
 const changeChoices = computed<Choice<number | null>[]>(() => {
   const choices = props.changes.map((change) => ({ value: change.id, label: change.name }))
-  // The task's own change stays listed even when it is archived.
+  // Where the task is stays listed: its own change even when it is archived,
+  // and no change only while it is in none, as no board shows such tasks.
   const own = props.task.change
-  if (own && !choices.some((choice) => choice.value === own.id)) choices.push({ value: own.id, label: own.name })
-  return [{ value: null, label: t("task.noChange") }, ...choices]
+  if (!own) return [{ value: null, label: t("task.noChange") }, ...choices]
+  if (!choices.some((choice) => choice.value === own.id)) choices.push({ value: own.id, label: own.name })
+  return choices
 })
 
 const statusColumn = computed(() => props.columns.find((column) => column.id === props.task.status_id) ?? null)
