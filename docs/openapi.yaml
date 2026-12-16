@@ -1753,7 +1753,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/UserCardFields"
         - type: object
-          required: [lang, contact_links, admin]
+          required: [lang, contact_links, admin, squash_merges]
           properties:
             lang:
               type: string
@@ -1769,6 +1769,9 @@ components:
                 slack: { type: string, format: uri }
             admin:
               type: boolean
+            squash_merges:
+              type: boolean
+              description: Whether the user squashes a change into one commit when merging it in the app.
       unevaluatedProperties: false
 
     Project:
@@ -2018,7 +2021,7 @@ components:
 
     ChangeFields:
       type: object
-      required: [id, name, archived_at, phase, base_branch, waiting_for_people, task_counts, request, agent, workspace]
+      required: [id, name, archived_at, phase, base_branch, waiting_for_people, task_counts, request, agent, workspace, merge]
       properties:
         id: { type: integer }
         name:
@@ -2054,6 +2057,11 @@ components:
           description: The change's workspace; `null` until a runner records one.
           oneOf:
             - $ref: "#/components/schemas/Workspace"
+            - type: "null"
+        merge:
+          description: The latest merge of the change's branch that a person asked for; `null` when there was none.
+          oneOf:
+            - $ref: "#/components/schemas/Merge"
             - type: "null"
 
     Change:
@@ -2315,6 +2323,82 @@ components:
                   format: date-time
             - type: "null"
 
+    Merge:
+      type: object
+      additionalProperties: false
+      required: [id, target_branch, strategy, state, requested_by, created_at, finished_at, commit, failure]
+      description: |
+        A merge of the change's branch into another branch, on the machine of
+        its workspace's runner. People ask for merges in the app, when they
+        archive the change or later; the API has no operation for it.
+      properties:
+        id: { type: integer }
+        target_branch:
+          type: string
+          description: The branch it merges into, such as `main`.
+        strategy:
+          $ref: "#/components/schemas/MergeStrategy"
+        state:
+          type: string
+          enum: [waiting, running, done, failed, cancelled]
+          description: |
+            `waiting` until the change is archived and a worker of the runner
+            takes it, then `running`, and `done`, `failed` or `cancelled` once
+            it has ended.
+        requested_by:
+          $ref: "#/components/schemas/UserCard"
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+          description: When it ended; `null` before that.
+        commit:
+          $ref: "#/components/schemas/MergeCommit"
+        failure:
+          description: Why it failed; `null` unless it did.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [reason, files, detail]
+              properties:
+                reason:
+                  $ref: "#/components/schemas/MergeFailureReason"
+                files:
+                  type: array
+                  description: The files that conflict.
+                  items: { type: string }
+                detail:
+                  type: [string, "null"]
+                  description: What git said, or the commit that conflicts.
+            - type: "null"
+
+    MergeStrategy:
+      type: string
+      enum: [squash, merge, rebase]
+      description: |
+        How the branch is merged: `squash` adds one commit, `merge` keeps its
+        commits, with a merge commit when the target branch has moved on, and
+        `rebase` puts its commits on top of the target branch.
+
+    MergeCommit:
+      type: [string, "null"]
+      pattern: "^[0-9a-f]{40}$"
+      description: |
+        The commit a merge that is done brought the target branch to; `null`
+        otherwise, and when there was nothing to merge.
+
+    MergeFailureReason:
+      type: string
+      enum: [conflict, target_missing, branch_missing, uncommitted, target_in_use, error]
+      description: |
+        Why a merge failed, leaving every branch as it was: the branches
+        conflict, the target branch or the change's branch does not exist,
+        uncommitted work is in the way where the target branch is checked
+        out, the target branch is checked out in a change's workspace, or
+        something else.
+
     RequestKind:
       type: string
       enum: [explore, propose, implement, archive, reply]
@@ -2334,17 +2418,18 @@ components:
     ChangeEvent:
       type: object
       additionalProperties: false
-      required: [kind, actor, phase, paths, agent, step, state, created_at]
+      required: [kind, actor, phase, paths, agent, step, state, merge, created_at]
       properties:
         kind:
           type: string
-          enum: [phase, import, request, release, block, restart]
+          enum: [phase, import, request, release, block, restart, merge]
           description: |
             A move to another phase, an import, a step of a request, the
             release of the change's agent, a block because the agent's
-            context is full, or a person's restart of exploring by changing
-            the idea in Exploring.
+            context is full, a person's restart of exploring by changing
+            the idea in Exploring, or a merge asked for or ended.
         actor:
+          description: Who did it. For a merge that is done or failed, who asked for it.
           $ref: "#/components/schemas/UserCard"
         phase:
           type: [string, "null"]
@@ -2368,7 +2453,26 @@ components:
         state:
           type: [string, "null"]
           enum: [asked, taken, done, failed, cancelled, null]
-          description: What happened to the request; `null` for the other kinds.
+          description: What happened to the request or the merge; `null` for the other kinds.
+        merge:
+          description: The merge asked for or ended; `null` for the other kinds.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [target_branch, strategy, commit, reason]
+              properties:
+                target_branch:
+                  type: string
+                strategy:
+                  $ref: "#/components/schemas/MergeStrategy"
+                commit:
+                  $ref: "#/components/schemas/MergeCommit"
+                reason:
+                  description: Why it failed; `null` unless it did.
+                  oneOf:
+                    - $ref: "#/components/schemas/MergeFailureReason"
+                    - type: "null"
+            - type: "null"
         created_at:
           type: string
           format: date-time

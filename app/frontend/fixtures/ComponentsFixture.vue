@@ -6,6 +6,7 @@ import AppMenu from "../components/ui/AppMenu.vue"
 import AppTextarea from "../components/ui/AppTextarea.vue"
 import AppToast from "../components/ui/AppToast.vue"
 import AppIcon from "../components/ui/AppIcon.vue"
+import SplitButton from "../components/ui/SplitButton.vue"
 import ProgressBar from "../components/ProgressBar.vue"
 import { useMediaQuery } from "../composables/useMediaQuery.ts"
 import { useUiStore } from "../stores/ui.ts"
@@ -17,6 +18,9 @@ const dialogOpen = ref(false)
 const changeName = ref("")
 const picked = ref("nothing")
 const notes = ref("")
+const way = ref("save")
+const WAYS = [{ value: "save", label: "Save" }, { value: "send", label: "Save and send" }]
+const pressed = ref("nothing")
 const wide = useMediaQuery("(min-width: 800px)")
 </script>
 
@@ -50,6 +54,11 @@ const wide = useMediaQuery("(min-width: 800px)")
         </template>
       </AppMenu>
       <span>Picked: {{ picked }}</span>
+    </section>
+
+    <section class="row">
+      <SplitButton v-model="way" :choices="WAYS" menu-label="Ways to save" @press="pressed = way" />
+      <span>Pressed: {{ pressed }}</span>
     </section>
 
     <section class="row">

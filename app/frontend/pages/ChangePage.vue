@@ -6,6 +6,7 @@ import AppField from "../components/ui/AppField.vue"
 import AppIcon, { type IconName } from "../components/ui/AppIcon.vue"
 import AppTextarea from "../components/ui/AppTextarea.vue"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
+import SplitButton from "../components/ui/SplitButton.vue"
 import MarkdownView from "../components/MarkdownView.vue"
 import CommentItem from "../components/task/CommentItem.vue"
 import CommentForm from "../components/task/CommentForm.vue"
@@ -14,14 +15,17 @@ import { phaseName } from "../components/changes/PhasePill.vue"
 import WaitingMarker from "../components/changes/WaitingMarker.vue"
 import ChangeWorkspace from "../components/changes/ChangeWorkspace.vue"
 import ChangeLog from "../components/changes/ChangeLog.vue"
+import ChangeMerge from "../components/changes/ChangeMerge.vue"
+import MergeDialog from "../components/changes/MergeDialog.vue"
 import { agentOption, historyText, statusText } from "../components/changes/requestTexts.ts"
 import { changesApi, type ChangeFields } from "../api/changes.ts"
 import { activeAgents, agentsApi } from "../api/agents.ts"
 import { tasksApi } from "../api/tasks.ts"
 import { ApiError } from "../api/client.ts"
-import { CHANGE_PHASES, type ChangeDetail, type ChangeEvent, type Comment, type ProjectAgent } from "../api/types.ts"
+import { CHANGE_PHASES, type ChangeDetail, type ChangeEvent, type Comment, type MergeStrategy, type ProjectAgent } from "../api/types.ts"
 import {
-  asksForReply, boardProgress, canAskStep, nextStep, refresher, statusLine, threadEntries, unfinished, type ThreadOrder,
+  asksForReply, boardProgress, canAskStep, MERGE_CHOICES, mergeOpen, nextStep, refresher, statusLine, threadEntries, unfinished, type MergeChoice,
+  type ThreadOrder,
 } from "../composables/changes.ts"
 import { boardLocation, changeLocation } from "../router/routes.ts"
 import { OTHER_TAB, useBoardStore } from "../stores/board.ts"
@@ -44,7 +48,8 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
 const board = useBoardStore()
-const { profile } = storeToRefs(useMeStore())
+const me = useMeStore()
+const { profile } = storeToRefs(me)
 
 const TASKS_MD = "tasks.md"
 
@@ -59,6 +64,11 @@ const editingIdea = ref(false)
 // shown as its source.
 const fileTexts = ref(new Map<string, string>())
 const source = ref(false)
+// What the button that archives does, chosen in its menu; and the merge
+// dialog: whether it is open, and for which way to merge.
+const archiveChoice = ref<"archive" | MergeChoice>("archive")
+const mergeChoice = ref<MergeChoice>("merge")
+const mergeDialog = ref(false)
 
 watch(() => [props.projectId, props.changeRef] as const, async ([projectId, changeRef]) => {
   loaded.value = false
@@ -67,6 +77,8 @@ watch(() => [props.projectId, props.changeRef] as const, async ([projectId, chan
   editingIdea.value = false
   fileTexts.value = new Map()
   source.value = false
+  archiveChoice.value = "archive"
+  mergeDialog.value = false
   // The board store has the columns that tell which cards are done.
   const ready = await ui.load(board.projectId === projectId ? Promise.resolve(true) : board.load(projectId, OTHER_TAB).then(() => true))
   if (!ready) return
@@ -173,10 +185,11 @@ async function reload() {
   }
 }
 
-// While the change has an open request, so that its state, the agent's
-// comments and the phase show up without reloading the page.
+// While the change has an open request or an open merge, so that their
+// state, the agent's comments and the phase show up without reloading the
+// page.
 const autoRefresh = refresher(reload)
-watch(() => Boolean(change.value && isOpen.value && change.value.request), (open) => autoRefresh.set(open), { immediate: true })
+watch(() => Boolean(change.value && ((isOpen.value && change.value.request) || mergeOpen(change.value))), (open) => autoRefresh.set(open), { immediate: true })
 onBeforeUnmount(() => autoRefresh.set(false))
 
 async function cancelRequest() {
@@ -294,7 +307,7 @@ function jumpToNewest() {
 }
 
 const EVENT_ICONS: Record<ChangeEvent["kind"], IconName> = {
-  phase: "flag", import: "description", request: "robot", release: "logout", block: "close", restart: "undo",
+  phase: "flag", import: "description", request: "robot", release: "logout", block: "close", restart: "undo", merge: "link",
 }
 
 const eventKey = (at: number, event: ChangeEvent) => `event-${at}-${event.kind}-${event.phase}-${event.step}-${event.state}`
@@ -419,6 +432,58 @@ async function archive() {
   ui.toast(t("changes.archived", { name: current.name }))
   await router.replace(changeLocation(props.projectId, archived))
 }
+
+// Merging the change's branch (spec web-client, "Ways to archive a change",
+// "Merge dialog" and "Merge an archived change"; merge-to-main-button
+// design.md, decision 9): with archiving, as the arrow of the archive button
+// offers, or alone once the change is archived. A change no runner worked on
+// has no branch to merge, so its button has no arrow.
+
+const archiveChoices = computed(() => [
+  { value: "archive" as const, label: t("changePage.steps.archiveAndSync") },
+  ...(change.value?.workspace ? MERGE_CHOICES.map((value) => ({ value, label: t(`changePage.archiveAnd.${value}`) })) : []),
+])
+
+function pressArchive() {
+  if (archiveChoice.value === "archive") void askStep()
+  else openMergeDialog(archiveChoice.value)
+}
+
+function openMergeDialog(choice: MergeChoice) {
+  mergeChoice.value = choice
+  mergeDialog.value = true
+}
+
+// The comment field's text goes with the archive request. The squash choice
+// is saved once the merge is asked for.
+async function askMerge(fields: { target_branch: string; strategy: MergeStrategy }) {
+  await changesApi.merge(props.projectId, change.value!.id, { ...fields, comment: isOpen.value ? draft.value : "" })
+  draft.value = ""
+  ui.toast(t("changePage.mergeAsked", { target: fields.target_branch }))
+  if (fields.strategy !== "rebase") void saveSquash(fields.strategy === "squash")
+  await reload()
+}
+
+async function saveSquash(squash: boolean) {
+  if (me.profile?.squash_merges === squash) return
+  try {
+    await me.update({ squash_merges: squash })
+  } catch (error) {
+    ui.fail(error)
+  }
+}
+
+async function cancelMerge() {
+  const merge = change.value?.merge
+  if (!merge) return
+  try {
+    await changesApi.cancelMerge(props.projectId, merge.id)
+    ui.toast(t("changePage.mergeCancelled"))
+    await reload()
+  } catch (error) {
+    ui.fail(error)
+  }
+}
 </script>
 
 <template>
@@ -482,13 +547,23 @@ async function archive() {
       </div>
       <div class="change-request__actions">
         <template v-if="askable">
-          <button type="button" class="button" :disabled="asking" @click="askStep">{{ t(`changePage.steps.${askable.label}`) }}</button>
+          <SplitButton
+            v-if="askable.kind === 'archive'"
+            v-model="archiveChoice"
+            :choices="archiveChoices"
+            :menu-label="t('changePage.archiveWays')"
+            :disabled="asking"
+            @press="pressArchive"
+          />
+          <button v-else type="button" class="button" :disabled="asking" @click="askStep">{{ t(`changePage.steps.${askable.label}`) }}</button>
           <span v-if="draft.trim()" class="small muted">{{ t("changePage.stepWithComment") }}</span>
         </template>
         <button v-if="change.request" type="button" class="button button--secondary" @click="cancelRequest">{{ t("changePage.cancelRequest") }}</button>
         <button v-if="agentOn" type="button" class="button button--secondary" @click="release">{{ t("changePage.release", { name: agentOn.name }) }}</button>
       </div>
     </section>
+
+    <ChangeMerge v-if="change.merge || (!isOpen && change.workspace)" :change="change" @merge="openMergeDialog" @cancel="cancelMerge" />
 
     <ChangeWorkspace v-if="change.workspace" :workspace="change.workspace" />
 
@@ -635,6 +710,7 @@ async function archive() {
       </div>
     </div>
 
+    <MergeDialog v-model:open="mergeDialog" :change="change" :choice="mergeChoice" :with-comment="draft.trim() !== ''" :on-confirm="askMerge" />
     <ArchiveChangeDialog v-model:open="archiving" :change="change" :unfinished="unfinished(progress)" :on-confirm="archive" />
     <ConfirmDialog
       v-model:open="confirmingRestart"

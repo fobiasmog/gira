@@ -1,12 +1,12 @@
-import type { ChangeEvent, ProjectAgent } from "../../api/types.ts"
-import { agentState, type StatusLine, type WorkAtHand } from "../../composables/changes.ts"
+import type { Change, ChangeEvent, ProjectAgent } from "../../api/types.ts"
+import { agentState, mergeStatus, type StatusLine, type WorkAtHand } from "../../composables/changes.ts"
 import { language, t } from "../../i18n/index.ts"
 import { formatDateTime } from "../../i18n/format.ts"
 import { personName } from "../../i18n/people.ts"
 
-// The texts of requests and agents (spec web-client, "Requests on the change
-// page", "New change dialog" and "Agent at work on the changes screen"), in
-// the viewer's language.
+// The texts of requests, agents and merges (spec web-client, "Requests on the
+// change page", "New change dialog", "Agent at work on the changes screen"
+// and "State of a merge on the change page"), in the viewer's language.
 
 // An agent as the pickers offer it: free, on which change, or offline.
 export function agentOption(agent: Pick<ProjectAgent, "name" | "online" | "working_on">): string {
@@ -33,6 +33,34 @@ export function workingText({ agent, step }: WorkAtHand): string {
   return t("changes.working", { name: agent.name, step: t(`changePage.requestSteps.${step}`) })
 }
 
+// What the texts of a change's latest merge name.
+function mergeFacts({ merge, workspace }: Pick<Change, "merge" | "workspace">) {
+  return {
+    target: merge?.target_branch ?? "", commit: merge?.commit?.slice(0, 7) ?? "", branch: workspace?.branch ?? "", runner: workspace?.runner.name ?? "",
+  }
+}
+
+// Where the latest merge of a change stands.
+export function mergeText(change: Pick<Change, "archived_at" | "merge" | "workspace">): string {
+  return t(`changePage.mergeStates.${mergeStatus(change)}`, mergeFacts(change))
+}
+
+// Why it failed, and what to do about it.
+export function mergeFailureText(change: Pick<Change, "merge" | "workspace">): string {
+  const failure = change.merge?.failure
+  return failure ? t(`changePage.mergeFailures.${failure.reason}`, mergeFacts(change)) : ""
+}
+
+function mergeLine(event: ChangeEvent, name: string): string {
+  const facts = { name, target: event.merge!.target_branch, commit: event.merge!.commit?.slice(0, 7) ?? "" }
+  switch (event.state) {
+    case "done": return t(event.merge!.commit ? "changePage.mergeDoneLine" : "changePage.mergeNothingLine", facts)
+    case "failed": return t("changePage.mergeFailedLine", facts)
+    case "cancelled": return t("changePage.mergeCancelledLine", facts)
+    default: return t("changePage.mergeAskedLine", facts)
+  }
+}
+
 // A line of the change's history in the thread.
 export function historyText(event: ChangeEvent): string {
   const name = personName(event.actor)
@@ -42,6 +70,7 @@ export function historyText(event: ChangeEvent): string {
     case "release": return t("changePage.releaseLine", { name, agent: event.agent ? personName(event.agent) : "" })
     case "block": return t("changePage.blockLine", { name })
     case "restart": return t("changePage.restartLine", { name })
+    case "merge": return mergeLine(event, name)
     case "request": {
       const step = t(`changePage.requestSteps.${event.step!}`)
       return t(`changePage.${event.state!}Line`, { name, step })

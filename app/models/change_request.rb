@@ -34,6 +34,9 @@ class ChangeRequest < ApplicationRecord
   belongs_to :requested_by, class_name: "User"
   belongs_to :taken_by, class_name: "User", optional: true
   belongs_to :finished_by, class_name: "User", optional: true
+  # The merge that waits for this archive request, when it was asked for
+  # with one (spec change-merges, "Archive and merge").
+  has_one :merge_after, class_name: "ChangeMerge", inverse_of: :change_request, dependent: nil
   # Deleted with the request by the foreign key.
   has_many :output_lines, -> { order(:id) }, class_name: "RequestOutputLine", inverse_of: :change_request, dependent: nil
   # Deleted with the request by the foreign key, and their file with its
@@ -218,9 +221,13 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # Ends a request with state, as by.
+  # Ends a request with state, as by. Every end of a request comes through
+  # here, so this is where the merge that waits for an archive request is
+  # cancelled, unless the request is done (merge-to-main-button design.md,
+  # decision 3).
   def close!(state, by:)
     update!(state:, finished_by: by, finished_at: Time.current)
+    merge_after&.cancel!(by:) unless state == "done"
   end
 
   private

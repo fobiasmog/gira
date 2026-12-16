@@ -1,0 +1,138 @@
+# A merge of a change's branch into another branch (spec change-merges;
+# merge-to-main-button design.md, decisions 1 to 4), done by the runner whose
+# machine has the branch. It is waiting until that runner takes it, then
+# running, then done, failed or cancelled. Waiting and running merges are
+# open, and a change has at most one open merge, which the partial unique
+# index backs.
+#
+# Only people ask for merges, from a signed-in session. For an open change,
+# the merge is asked for together with its archive request, and waits until
+# that request is done: it can be taken once the change is archived, and is
+# cancelled when the request ends in any other way (ChangeRequest#close!).
+#
+# Asking runs under the project's lock, as asking for a step does. Refusals
+# raise ActiveRecord::RecordInvalid with the errors on the merge.
+class ChangeMerge < ApplicationRecord
+  STRATEGIES = %w[squash merge rebase].freeze
+  STATES = %w[waiting running done failed cancelled].freeze
+  OPEN_STATES = %w[waiting running].freeze
+  OUTCOMES = %w[done failed].freeze
+  # Why a merge failed, as its runner reports it (spec change-merges,
+  # "Outcome of a merge").
+  FAILURE_REASONS = %w[conflict target_missing branch_missing uncommitted target_in_use error].freeze
+  # What is kept of a failure: this many file paths, each of so many
+  # characters, and so many characters of text.
+  FILES_LIMIT = 100
+  FILE_LENGTH = 1_000
+  DETAIL_LENGTH = 2_000
+  COMMIT_FORMAT = /\A\h{40}\z/
+  TARGET_LIMIT = 255
+  # The names git takes for a branch (git check-ref-format), so that a runner
+  # can never read one as an option or a revision expression.
+  TARGET_FORMAT = %r{\A
+    (?!-|/|HEAD\z|@\z)
+    (?!.*(?:\.\.|//|@\{|/\z|\.\z))
+    (?!(?:.*/)?\.)
+    (?!.*\.lock(?:/|\z))
+    [^\p{Cntrl}\ ~^:?*\[\\]+
+  \z}x
+
+  belongs_to :change
+  # The archive request the merge waits for, when asked for with one.
+  belongs_to :change_request, optional: true
+  belongs_to :requested_by, class_name: "User"
+  belongs_to :cancelled_by, class_name: "User", optional: true
+
+  scope :unfinished, -> { where(state: OPEN_STATES) }
+  scope :waiting, -> { where(state: "waiting") }
+  scope :running, -> { where(state: "running") }
+
+  normalizes :target_branch, with: ->(branch) { branch.strip }
+  normalizes :commit_sha, with: ->(commit) { commit.downcase }
+
+  validates :strategy, inclusion: { in: STRATEGIES }
+  validates :state, inclusion: { in: STATES }
+  validates :target_branch, presence: true, length: { maximum: TARGET_LIMIT }, format: { with: TARGET_FORMAT, allow_blank: true }
+  validate :not_into_itself, on: :create
+  validates :commit_sha, format: { with: COMMIT_FORMAT }, allow_nil: true
+  validates :failure_reason, inclusion: { in: FAILURE_REASONS }, if: -> { state == "failed" }
+
+  # Asks to merge the branch of change into target_branch as by (spec
+  # change-merges, "Ask for a merge", "Merges that cannot be done" and
+  # "Archive and merge"). For an open change it asks for the archive request
+  # too, with the optional comment, and the merge waits for it; when either
+  # is refused, neither is created. An archived change takes no comment.
+  def self.ask!(change:, strategy:, target_branch:, by:, comment: nil)
+    change.project.with_lock do
+      change.reload
+      merge = new(change:, strategy: strategy.to_s, target_branch: target_branch.to_s, requested_by: by)
+      merge.validate
+      merge.errors.add(:base, :open_merge) if change.merges.unfinished.exists?
+      if change.workspace.nil?
+        merge.errors.add(:base, :no_workspace)
+      elsif change.workspace.runner.revoked?
+        merge.errors.add(:base, :runner_revoked)
+      end
+      merge.errors.add(:base, :comment_archived) if change.archived? && comment
+      raise ActiveRecord::RecordInvalid, merge if merge.errors.any?
+
+      merge.change_request = ChangeRequest.ask!(change:, kind: "archive", by:, comment:) unless change.archived?
+      merge.tap(&:save!)
+    end
+  end
+
+  # The merge runner does next, or nil (spec change-merges, "Take a merge";
+  # design.md, decision 4), of the changes whose workspace it recorded: the
+  # one it took and has not finished, as after a crash, or else the oldest
+  # waiting one whose change is archived, which is then running.
+  def self.take!(runner:)
+    transaction do
+      mine = joins(change: :workspace).where(workspaces: { runner_id: runner.id }).where.not(changes: { archived_at: nil })
+      mine.running.order(:taken_at, :id).first ||
+        mine.waiting.order(:created_at, :id).lock("FOR UPDATE OF change_merges").first&.tap do |merge|
+          merge.update!(state: "running", taken_at: Time.current)
+        end
+    end
+  end
+
+  # Finishes a running merge as its runner reports it (spec change-merges,
+  # "Outcome of a merge"): done, with the commit the target branch is at, or
+  # nil when there was nothing to merge; or failed, with a reason, and the
+  # files and the text that explain it, cut to what is kept.
+  def finish!(outcome:, commit: nil, reason: nil, files: [], detail: nil)
+    with_lock do
+      errors.clear
+      errors.add(:base, :not_running) unless state == "running"
+      errors.add(:state, :inclusion) unless OUTCOMES.include?(outcome)
+      raise ActiveRecord::RecordInvalid, self if errors.any?
+
+      assign_attributes(state: outcome, finished_at: Time.current)
+      if outcome == "done"
+        self.commit_sha = commit
+      else
+        assign_attributes(failure_reason: reason, failure_files: files.first(FILES_LIMIT).map { |file| clean(file)[0, FILE_LENGTH] },
+          failure_detail: clean(detail.to_s)[0, DETAIL_LENGTH].presence)
+      end
+      save!
+    end
+    self
+  end
+
+  # Cancels a waiting merge as by (spec change-merges, "Cancel a merge"). A
+  # merge that is running or has ended stays as it is. Under the row's lock,
+  # which .take! takes too, so that a merge is cancelled or run, never both.
+  def cancel!(by:)
+    with_lock do
+      update!(state: "cancelled", cancelled_by: by, finished_at: Time.current) if state == "waiting"
+    end
+    self
+  end
+
+  private
+    # Without the null characters a text column cannot hold.
+    def clean(text) = text.delete("\u0000")
+
+    def not_into_itself
+      errors.add(:target_branch, :own_branch) if target_branch.present? && target_branch == change&.workspace&.branch
+    end
+end

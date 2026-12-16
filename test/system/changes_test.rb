@@ -455,6 +455,30 @@ class ChangesTest < ApplicationSystemTestCase
 
   # Showing a change's tasks on the changes screen
 
+  test "merges of archived changes: a failed one, a done one and a waiting one say so, and one never merged says nothing" do
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    archived = %w[export-csv add-tags add-labels fix-login].to_h do |name|
+      change = @project.project_changes.create!(name:)
+      Workspace.create!(change:, runner: laptop, path: "/w/#{name}", branch: name, base_branch: "main")
+      [ name, change.tap(&:archive!) ]
+    end
+    ask = ->(name, target = "main") { ChangeMerge.ask!(change: archived[name], strategy: "squash", target_branch: target, by: users(:one)) }
+    ask.("export-csv")
+    ChangeMerge.take!(runner: laptop).finish!(outcome: "failed", reason: "conflict")
+    ask.("add-tags", "release")
+    ChangeMerge.take!(runner: laptop).finish!(outcome: "done", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678")
+    ask.("add-labels")
+
+    visit "/app/projects/#{@project.id}/changes"
+    find("summary", text: "Archived changes").click
+
+    row = ->(name) { find(".archived-change", text: name) }
+    assert_includes row.("export-csv").text, "merging into main failed"
+    assert_includes row.("add-tags").text, "merged into release"
+    assert_includes row.("add-labels").text, "waiting to be merged into main"
+    assert_no_match(/merg/, row.("fix-login").text)
+  end
+
   test "show and hide tasks: the list opens below its header, the button says which way it goes, and the other changes stay hidden" do
     task("Model", change: create_change("add-labels"))
     task("Login task", change: travel(1.minute) { create_change("fix-login") })

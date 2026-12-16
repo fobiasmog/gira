@@ -1,6 +1,7 @@
 import { api, request, UPLOAD_TIMEOUT_MS } from "./client.ts"
 import type {
-  AskableKind, Change, ChangeDetail, ChangeFile, ChangeRequest, ChosenPhase, Comment, Id, OutputPage, RequestWithOutput, TaskCard, ToolResult,
+  AskableKind, Change, ChangeDetail, ChangeFile, ChangeRequest, ChosenPhase, Comment, Id, Merge, MergeStrategy, OutputPage,
+  RequestWithOutput, TaskCard, ToolResult,
 } from "./types.ts"
 
 const base = (projectId: Id) => `/projects/${projectId}/changes`
@@ -12,6 +13,15 @@ export interface ChangeFields {
   phase?: ChosenPhase
   // An agent's id to pick, or null for any free agent.
   agent?: Id | null
+}
+
+// A merge to ask for: into which branch, and how. The comment field's text,
+// if any, goes with the archive request asked for with the merge of an open
+// change.
+export interface MergeFields {
+  target_branch: string
+  strategy: MergeStrategy
+  comment?: string
 }
 
 export const changesApi = {
@@ -28,6 +38,11 @@ export const changesApi = {
   askStep: (projectId: Id, ref: Id | string, kind: AskableKind, comment = "") =>
     api.post<ChangeRequest>(`${one(projectId, ref)}/requests`, comment.trim() ? { kind, comment } : { kind }),
   cancelRequest: (projectId: Id, requestId: Id) => api.post<ChangeRequest>(`/projects/${projectId}/requests/${requestId}/cancellation`),
+  // Asks to merge the change's branch; for an open change, once the archive
+  // request it asks for too is done (spec change-merges).
+  merge: (projectId: Id, ref: Id | string, { comment = "", ...fields }: MergeFields) =>
+    api.post<Merge>(`${one(projectId, ref)}/merges`, comment.trim() ? { ...fields, comment } : fields),
+  cancelMerge: (projectId: Id, mergeId: Id) => api.post<Merge>(`/projects/${projectId}/merges/${mergeId}/cancellation`),
   // The requests that have output, newest first (spec run-logs, "Read output").
   requestsWithOutput: (projectId: Id, ref: Id | string) => api.get<RequestWithOutput[]>(`${one(projectId, ref)}/requests`),
   // A request's output from its start, or the lines after the line with id after.

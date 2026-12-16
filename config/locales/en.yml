@@ -242,6 +242,25 @@ en:
             agent:
               not_an_agent: must be an agent of the project that is not deleted
               on_the_change: is on the change; release it first
+        change_merge:
+          attributes:
+            base:
+              open_merge: This change already has a merge that has not ended
+              no_workspace: No runner has worked on this change, so there is no branch to merge
+              runner_revoked: The runner that has this change's branch was revoked
+              comment_archived: An archived change takes no comment
+              not_running: The merge is not running
+            target_branch:
+              invalid: is not a valid branch name
+              own_branch: is this change's own branch
+            strategy:
+              inclusion: must be squash, merge or rebase
+            state:
+              inclusion: must be done or failed
+            commit_sha:
+              invalid: must be 40 hexadecimal characters
+            failure_reason:
+              inclusion: must be conflict, target_missing, branch_missing, uncommitted, target_in_use or error
         change_request:
           attributes:
             base:
@@ -279,6 +298,9 @@ en:
             base:
               archived: Archived tasks cannot be changed
     attributes:
+      change_merge:
+        target_branch: Target branch
+        strategy: Strategy
       api_token:
         name: Name
         project_id: Project

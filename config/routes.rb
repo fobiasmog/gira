@@ -65,6 +65,8 @@ Rails.application.routes.draw do
       get "workspaces", to: "workspaces#index", as: :workspaces
       patch "workspaces/:id", to: "workspaces#update", as: :workspace
       post "requests/:id/output", to: "request_outputs#create", as: :request_output
+      post "merges/claim", to: "merges#claim", as: :merge_claim
+      post "merges/:id/finish", to: "merges#finish", as: :merge_finish
     end
 
     resources :teammates, only: :index
@@ -121,7 +123,12 @@ Rails.application.routes.draw do
               end
             end
             resource :agent_release, only: :create
+            # Session only, and not in the API document, as is cancelling.
+            resources :merges, only: :create
           end
+        end
+        resources :merges, only: [] do
+          post :cancellation, on: :member
         end
         # Requests for the steps of changes, as agents take and finish them.
         resources :requests, only: [] do

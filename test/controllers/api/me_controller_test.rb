@@ -14,7 +14,8 @@ class Api::MeControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_equal({ "id" => @user.id, "name" => "User One", "email_address" => "one@example.com", "lang" => "en",
-                   "contact_links" => {}, "admin" => false, "avatar_url" => nil, "agent" => false, "deleted" => false }, response.parsed_body)
+                   "contact_links" => {}, "admin" => false, "avatar_url" => nil, "agent" => false, "deleted" => false,
+                   "squash_merges" => true }, response.parsed_body)
   end
 
   # Spec agents, "Agents in API responses".
@@ -38,6 +39,24 @@ class Api::MeControllerTest < ActionDispatch::IntegrationTest
 
     patch api_me_path, params: { name: "" }, as: :json
     assert_includes response.parsed_body.dig("error", "fields", "name"), "Имя не может быть пустым"
+  end
+
+  # Spec user-profile, "Squash choice".
+  test "squash choice: turned off, it stays off for another session, and the name and language are unchanged" do
+    patch api_me_path, params: { squash_merges: false }, as: :json
+    assert_response :success
+    assert_equal [ false, "User One", "en" ], response.parsed_body.values_at("squash_merges", "name", "lang")
+
+    sign_out
+    sign_in_as @user
+    get api_me_path
+    assert_equal false, response.parsed_body["squash_merges"]
+
+    patch api_me_path, params: { name: "Bob" }, as: :json
+    assert_equal false, response.parsed_body["squash_merges"]
+    patch api_me_path, params: { squash_merges: nil }, as: :json
+    assert_response :unprocessable_content
+    assert_equal false, @user.reload.squash_merges
   end
 
   test "unsupported language" do

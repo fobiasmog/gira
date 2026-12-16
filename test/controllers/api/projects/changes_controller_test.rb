@@ -609,7 +609,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert_equal %w[proposal.md specs/export/spec.md tasks.md], response.parsed_body["history"].first["paths"]
   end
 
-  test "the changes list and the board take the same number of queries for one change and for five, workspaces included" do
+  test "the changes list and the board take the same number of queries for one change and for five, workspaces and merges included" do
     fish = create_agent(@project).user
     laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
     count_queries = lambda do |path|
@@ -627,6 +627,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
       change.update!(agent:)
       ChangeRequest.take!(project: @project, agent:)
       Workspace.create!(change:, runner: laptop, path: "/w/#{name}", branch: name, base_branch: "main")
+      2.times { change.merges.create!(strategy: "squash", target_branch: "main", requested_by: users(:two), state: "cancelled") }
     end
 
     add_change.("change-0")
@@ -635,7 +636,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     five = [ count_queries.(api_project_changes_path(@project)), count_queries.(api_project_board_path(@project)) ]
 
     assert_equal one, five
-    assert_equal 5, response.parsed_body["changes"].count { |change| change["request"] && change["agent"] && change["workspace"] }
+    assert_equal 5, response.parsed_body["changes"].count { |change| change["request"] && change["agent"] && change["workspace"] && change["merge"] }
   end
 
   # Base branch of a change, and its workspace
@@ -690,5 +691,80 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     get api_project_change_path(@project, "add-tags")
 
     assert_nil response.parsed_body["workspace"]
+  end
+
+  # Merge in change responses (spec change-merges), and merges in the change
+  # history
+
+  MERGED = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".freeze
+
+  # An archived change whose workspace is on laptop.
+  def archived_with_workspace(name = "export-csv")
+    @laptop ||= Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    create_change(name).tap do |change|
+      Workspace.create!(change:, runner: @laptop, path: "/w/#{name}", branch: name, base_branch: "main")
+      change.archive!(by: users(:one))
+    end
+  end
+
+  def merge_of(change, by: users(:one), **outcome)
+    merge = ChangeMerge.ask!(change:, strategy: "squash", target_branch: "main", by:)
+    ChangeMerge.take!(runner: @laptop)
+    merge.reload.finish!(**outcome)
+  end
+
+  test "failed merge: opening the change and the list show it as failed, with its target, reason, file and text" do
+    change = archived_with_workspace
+    merge_of(change, outcome: "done", commit: MERGED)
+    failed = merge_of(change, by: users(:two), outcome: "failed", reason: "conflict", files: [ "app/models/task.rb" ], detail: "a1b2c3d Change the task")
+
+    get api_project_change_path(@project, change)
+    shown = response.parsed_body["merge"]
+    get api_project_changes_path(@project, view: "archived")
+
+    assert_equal shown, response.parsed_body.sole["merge"]
+    assert_equal [ failed.id, "main", "squash", "failed", "User Two", nil ], [ *shown.values_at("id", "target_branch", "strategy", "state"), shown.dig("requested_by", "name"), shown["commit"] ]
+    assert_equal({ "reason" => "conflict", "files" => [ "app/models/task.rb" ], "detail" => "a1b2c3d Change the task" }, shown["failure"])
+    assert_equal failed.finished_at.as_json, shown["finished_at"]
+  end
+
+  test "never merged: null, when opened and in the list" do
+    create_change("add-tags")
+
+    get api_project_change_path(@project, "add-tags")
+    assert response.parsed_body.key?("merge")
+    assert_nil response.parsed_body["merge"]
+    get api_project_changes_path(@project)
+    assert_nil response.parsed_body.sole.fetch("merge")
+  end
+
+  def merge_lines
+    get api_project_change_path(@project, @shown)
+    response.parsed_body["history"].select { |entry| entry["kind"] == "merge" }
+      .map { |entry| [ entry.dig("actor", "name"), entry["state"], *entry["merge"].values_at("target_branch", "strategy", "commit", "reason") ] }
+  end
+
+  test "merged: the history lists the member asking, and the merge as done with its commit, then a failed one with its reason" do
+    @shown = archived_with_workspace
+    merge_of(@shown, outcome: "done", commit: MERGED)
+    merge_of(@shown, by: users(:two), outcome: "failed", reason: "conflict")
+
+    assert_equal [
+      [ "User One", "asked", "main", "squash", nil, nil ], [ "User One", "done", "main", "squash", MERGED, nil ],
+      [ "User Two", "asked", "main", "squash", nil, nil ], [ "User Two", "failed", "main", "squash", nil, "conflict" ]
+    ], merge_lines
+  end
+
+  test "cancelled with its archive request: the history lists Fish failing the request, then the merge as cancelled by Fish" do
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    @shown = create_change("export-csv")
+    Workspace.create!(change: @shown, runner: laptop, path: "/w/export-csv", branch: "export-csv", base_branch: "main")
+    fish = create_agent(@project, name: "Fish").user
+    ChangeMerge.ask!(change: @shown, strategy: "rebase", target_branch: "main", by: users(:one))
+    ChangeRequest.take!(project: @project, agent: fish, runner: laptop).finish!(by: fish, outcome: "failed", comment: "The specs do not validate.")
+
+    assert_equal [ [ "User One", "asked", "main", "rebase", nil, nil ], [ "Fish", "cancelled", "main", "rebase", nil, nil ] ], merge_lines
+    assert_equal [ [ "request", "asked" ], [ "merge", "asked" ], [ "request", "taken" ], [ "request", "failed" ], [ "merge", "cancelled" ] ],
+      response.parsed_body["history"].map { |entry| entry.values_at("kind", "state") }
   end
 end

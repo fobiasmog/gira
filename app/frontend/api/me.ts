@@ -5,6 +5,7 @@ export interface ProfileChanges {
   name?: string
   lang?: Language
   contact_links?: ContactLinks
+  squash_merges?: boolean
 }
 
 export const meApi = {

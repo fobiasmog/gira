@@ -7,7 +7,7 @@ class Api::MeController < Api::BaseController
 
   def update
     user = Current.user
-    user.assign_attributes(params.permit(:name, :lang))
+    user.assign_attributes(params.permit(:name, :lang, :squash_merges))
     user.merge_contact_links(params.fetch(:contact_links, {}).permit(*User::CONTACT_SERVICES)) if params.key?(:contact_links)
 
     if user.save

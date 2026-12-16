@@ -56,6 +56,34 @@ class UiComponentsTest < ApplicationSystemTestCase
     assert_text "Picked: second"
   end
 
+  test "a split button: choosing in its menu changes the button and presses nothing, with the mouse" do
+    click_button "Ways to save"
+    assert_selector "button[aria-current=true]", text: "Save", exact_text: true
+    click_button "Save and send"
+
+    assert_selector "button[aria-expanded=false][aria-label='Ways to save']"
+    assert_text "Pressed: nothing"
+    click_button "Save and send"
+    assert_text "Pressed: send"
+  end
+
+  test "a split button works by keyboard, with visible focus, and focus returns to the arrow" do
+    active = -> { evaluate_script("document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent.trim()") }
+    outlined = -> { evaluate_script("document.activeElement.matches(':focus-visible') && getComputedStyle(document.activeElement).outlineStyle !== 'none'") }
+    find_button("Save", exact: true).send_keys(:tab)
+    assert_equal [ "Ways to save", true ], [ active.call, outlined.call ]
+
+    page.driver.browser.action.send_keys(:enter).perform
+    assert_selector "button[aria-expanded=true][aria-label='Ways to save']"
+    page.driver.browser.action.send_keys(:tab).send_keys(:tab).perform
+    assert_equal [ "Save and send", true ], [ active.call, outlined.call ]
+    page.driver.browser.action.send_keys(:enter).perform
+
+    assert_button "Save and send"
+    assert_equal "Ways to save", active.call
+    assert_text "Pressed: nothing"
+  end
+
   test "a toast is announced through a polite live region" do
     click_button "Show toast"
 
