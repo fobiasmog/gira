@@ -8,7 +8,7 @@ export type IconName =
   | "format_quote" | "format_strikethrough" | "group" | "home" | "link" | "local_fire_department"
   | "local_fire_department_filled" | "logout" | "mail" | "menu" | "more_vert" | "person"
   | "radio_button_unchecked" | "redo" | "restore_from_trash" | "robot" | "self_improvement" | "settings"
-  | "thumb_up" | "undo" | "view_kanban" | "view_list"
+  | "thumb_up" | "undo" | "view_list"
 </script>
 
 <script setup lang="ts">

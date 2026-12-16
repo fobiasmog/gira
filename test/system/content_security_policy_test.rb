@@ -9,7 +9,8 @@ class ContentSecurityPolicyTest < ApplicationSystemTestCase
 
   test "sign in, move a card, edit a description and post a comment with no CSP violation or third-party request" do
     project = projects(:goal)
-    task = project.tasks.create!(title: "Policy check", creator: users(:one), status: statuses(:goal_todo))
+    change = project.project_changes.create!(name: "add-labels")
+    task = project.tasks.create!(title: "Policy check", creator: users(:one), status: statuses(:goal_todo), change: change)
 
     production_csp = ProductionProbe.request({ url: "https://goalner.test/app" }).first.dig("headers", "content-security-policy")
     assert_includes production_csp, "style-src 'self'"
@@ -17,7 +18,7 @@ class ContentSecurityPolicyTest < ApplicationSystemTestCase
     # The browser's log buffer still holds earlier tests' entries.
     page.driver.browser.logs.get(:browser)
     sign_in users(:one).email_address, "correct horse battery"
-    visit "/app/projects/#{project.id}/board"
+    visit "/app/projects/#{project.id}/board/changes/add-labels"
     assert_selector ".column h2", text: "Work"
     assert_equal production_csp, evaluate_async_script(<<~JS)
       const done = arguments[0]

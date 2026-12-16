@@ -8,5 +8,4 @@ export const accountApi = {
   dismissAnnouncements: () => api.delete("/announcements"),
   overview: (userId?: Id) => api.get<StatisticsProject[]>("/statistics/overview", { user_id: userId }),
   deadlines: (userId?: Id) => api.get<Deadline[]>("/statistics/deadlines", { user_id: userId }),
-  sendFeedback: (reason: string, message: string) => api.post<void>("/feedback", { reason, message }),
 }

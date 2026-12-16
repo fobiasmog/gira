@@ -9,8 +9,8 @@ class SentryTest < ActiveSupport::TestCase
 
     event = Sentry::ErrorEvent.new(configuration: configuration)
     event.user = { id: 7, email: "ada@example.com", ip_address: "203.0.113.9" }
-    event.rack_env = Rack::MockRequest.env_for("https://goalner.test/api/feedback",
-      method: "POST", input: "message=private+text", "CONTENT_TYPE" => "application/x-www-form-urlencoded",
+    event.rack_env = Rack::MockRequest.env_for("https://goalner.test/api/projects/1/changes/2/comments",
+      method: "POST", input: "body=private+text", "CONTENT_TYPE" => "application/x-www-form-urlencoded",
       "HTTP_COOKIE" => "session_id=abc", "REMOTE_ADDR" => "203.0.113.9", "HTTP_X_FORWARDED_FOR" => "203.0.113.9")
     assert event.request.data.present?, "precondition: the unscrubbed event carries a body"
 

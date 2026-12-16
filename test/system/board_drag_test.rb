@@ -8,15 +8,16 @@ class BoardDragTest < ApplicationSystemTestCase
   setup do
     @project = projects(:goal)
     @user = users(:one)
+    @change = @project.project_changes.create!(name: "add-labels")
   end
 
   def task(title, status)
-    @project.tasks.create!(title: title, creator: @user, status: statuses(status))
+    @project.tasks.create!(title: title, creator: @user, status: statuses(status), change: @change)
   end
 
   def visit_board
     sign_in @user.email_address, "correct horse battery"
-    visit "/app/projects/#{@project.id}/board"
+    visit "/app/projects/#{@project.id}/board/changes/add-labels"
     assert_selector ".column h2", text: "Done"
   end
 

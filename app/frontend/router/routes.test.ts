@@ -1,8 +1,13 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { createMemoryHistory, createRouter, type RouteRecordRaw } from "vue-router"
 import { boardLocation, changeLocation, parseId, routes } from "./routes.ts"
 import { projectSections, sectionOf } from "./sections.ts"
+
+// The routes without their page components, which Node cannot load, to follow
+// redirects.
+const withoutPages = (records: RouteRecordRaw[]) =>
+  records.map((record) => ("redirect" in record && record.redirect ? record : { ...record, component: {} }) as RouteRecordRaw)
 
 test("parseId accepts positive integers only", () => {
   assert.equal(parseId("7"), 7)
@@ -19,22 +24,32 @@ test("every project section and the routes inside it exist, and each route belon
   assert.equal(new Set(inside).size, inside.length)
 })
 
-test("the sections: Board, Changes, Members, Agents, Archive and Settings, without backlog, sprints or milestones", () => {
-  assert.deepEqual(projectSections.map((section) => section.name), ["board", "changes", "members", "agents", "archive", "project-settings"])
+test("the sections: Changes, Members, Agents and Settings, without a board, archive, backlog, sprints or milestones", () => {
+  assert.deepEqual(projectSections.map((section) => section.name), ["changes", "members", "agents", "project-settings"])
   const names = routes.map((route) => String(route.name))
   assert.deepEqual(names.filter((name) => /backlog|sprint|milestone/.test(name)), [])
 })
 
 test("a route's section", () => {
-  assert.equal(sectionOf("task")?.name, "board")
-  for (const name of ["board-list", "board-change", "board-other", "board-list-change", "board-list-other"]) {
-    assert.equal(sectionOf(name)?.name, "board", name)
+  for (const name of ["changes", "change", "task", "board", "board-list", "board-change", "board-list-change"]) {
+    assert.equal(sectionOf(name)?.name, "changes", name)
   }
-  assert.equal(sectionOf("changes")?.name, "changes")
-  assert.equal(sectionOf("change")?.name, "changes")
-  assert.equal(sectionOf("archived-task")?.name, "archive")
   assert.equal(sectionOf("dashboard"), null)
   assert.equal(sectionOf(undefined), null)
+})
+
+test("a project's address, and those of the former board of other tasks, lead to its changes", async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: withoutPages(routes) })
+  for (const path of ["/projects/3", "/projects/3/board/other", "/projects/3/list/other"]) {
+    await router.push("/")
+    await router.push(path)
+    assert.equal(router.currentRoute.value.fullPath, "/projects/3/changes", path)
+  }
+})
+
+test("the former addresses of the archive show the not-found screen", () => {
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  for (const path of ["/projects/3/archive", "/projects/3/archive/12"]) assert.equal(router.resolve(path).name, "not-found", path)
 })
 
 test("each board tab has an address in both layouts, and a change named other keeps its own", () => {
@@ -42,11 +57,9 @@ test("each board tab has an address in both layouts, and a change named other ke
   const href = (location: Parameters<typeof router.resolve>[0]) => router.resolve(location).href
 
   assert.equal(href(boardLocation(3, "kanban", { kind: "default" })), "/projects/3/board")
-  assert.equal(href(boardLocation(3, "kanban", { kind: "other" })), "/projects/3/board/other")
   assert.equal(href(boardLocation(3, "kanban", { kind: "change", name: "add-labels" })), "/projects/3/board/changes/add-labels")
   assert.equal(href(boardLocation(3, "kanban", { kind: "change", name: "other" })), "/projects/3/board/changes/other")
   assert.equal(href(boardLocation(3, "list", { kind: "default" })), "/projects/3/list")
-  assert.equal(href(boardLocation(3, "list", { kind: "other" })), "/projects/3/list/other")
   assert.equal(href(boardLocation(3, "list", { kind: "change", name: "add-labels" })), "/projects/3/list/changes/add-labels")
 })
 
@@ -59,7 +72,8 @@ test("a board address gives the page its layout and tab", () => {
   }
 
   assert.deepEqual(props("/projects/3/board"), { projectId: 3, layout: "kanban", tab: { kind: "default" } })
-  assert.deepEqual(props("/projects/3/list/other"), { projectId: 3, layout: "list", tab: { kind: "other" } })
+  assert.deepEqual(props("/projects/3/list"), { projectId: 3, layout: "list", tab: { kind: "default" } })
+  assert.deepEqual(props("/projects/3/board/changes/other"), { projectId: 3, layout: "kanban", tab: { kind: "change", name: "other" } })
   assert.deepEqual(props("/projects/3/board/changes/export-csv"), { projectId: 3, layout: "kanban", tab: { kind: "change", name: "export-csv" } })
 })
 

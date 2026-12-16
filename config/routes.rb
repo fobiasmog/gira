@@ -84,7 +84,6 @@ Rails.application.routes.draw do
       resource :overview, only: :show
       resources :deadlines, only: :index
     end
-    resource :feedback, only: :create
 
     resources :projects, only: %i[index show create update destroy] do
       scope module: :projects do

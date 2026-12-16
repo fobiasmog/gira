@@ -7,7 +7,6 @@ class RequiredSecretsTest < ActiveSupport::TestCase
     smtp: { address: "smtp.example.com", user_name: "user", password: "secret", domain: "example.com" },
     mailer: { host: "app.example.com", from: "no-reply@example.com" },
     sentry: { backend_dsn: "https://k@o0.ingest.sentry.io/0", frontend_dsn: "https://k@o0.ingest.sentry.io/1" },
-    feedback: { operators_email: "operators@example.com" },
     mcp: { jwt_private_key: "-----BEGIN EC PRIVATE KEY-----" }
   }.freeze
 

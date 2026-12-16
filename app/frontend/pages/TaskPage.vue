@@ -16,6 +16,7 @@ import { labelsApi } from "../api/labels.ts"
 import { changesApi } from "../api/changes.ts"
 import type { Change, Comment, Subtask, TaskCard, TaskDetail } from "../api/types.ts"
 import { OTHER_TAB, useBoardStore } from "../stores/board.ts"
+import { boardLocation } from "../router/routes.ts"
 import { useMeStore } from "../stores/me.ts"
 import { useUiStore } from "../stores/ui.ts"
 import { toneOf } from "../styles/tones.ts"
@@ -38,8 +39,10 @@ watch(() => [props.projectId, props.taskRef] as const, async ([projectId, taskRe
   task.value = null
   const loaded = await ui.load(tasksApi.show(projectId, taskRef))
   if (!loaded) return
+  // The API still returns an archived task, but the app shows none (spec
+  // web-client, "No screens for archived tasks").
   if (loaded.archived_at) {
-    await router.replace({ name: "archived-task", params: { pid: projectId, tid: loaded.id } })
+    ui.notFound = true
     return
   }
   // The board store has the columns, members and labels.
@@ -150,15 +153,23 @@ const removeComment = (comment: Comment) => run(async () => {
   comments.value = comments.value.filter((c) => c.id !== comment.id)
 })
 
+// The open change of the task or of its parent: only there can a task be
+// archived, to remove one added by mistake (spec web-client, "Archiving a
+// task").
+const openChange = computed(() => changes.value.find((change) => change.id === task.value?.change_id) ?? null)
+
+// Goes on to the board of the task's change, in place of the task's page,
+// which has nothing to show any more.
 async function archive() {
-  if (!task.value) return
+  if (!task.value || !openChange.value) return
   const { key } = task.value
+  const { name } = openChange.value
   const taskId = id()
   try {
     await tasksApi.archive(props.projectId, taskId)
     board.removeTask(taskId)
     ui.toast(t("task.archived", { key }))
-    await router.push({ name: "board", params: { pid: props.projectId } })
+    await router.replace(boardLocation(props.projectId, "kanban", { kind: "change", name }))
   } catch (error) {
     ui.fail(error)
   }
@@ -243,10 +254,12 @@ async function archive() {
         @create-label="createLabel"
         @change="setChange"
       />
-      <hr class="task-page__rule">
-      <button type="button" class="button button--text task-page__archive" @click="confirmingArchive = true">
-        <AppIcon name="archive" :size="20" />{{ t("task.archive") }}
-      </button>
+      <template v-if="openChange">
+        <hr class="task-page__rule">
+        <button type="button" class="button button--text task-page__archive" @click="confirmingArchive = true">
+          <AppIcon name="archive" :size="20" />{{ t("task.archive") }}
+        </button>
+      </template>
     </aside>
 
     <ConfirmDialog

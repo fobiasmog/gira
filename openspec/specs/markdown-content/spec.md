@@ -32,7 +32,7 @@ Comments SHALL be written as Markdown in a plain text field and displayed format
 - **THEN** the comment shows a clickable link and the word "note" in bold
 
 ### Requirement: One feature set for editing and display
-Every place that displays Markdown — descriptions, comments, archived tasks, announcements, the ideas of changes and the files of changes — SHALL support exactly the formatting the description editor supports. Markdown constructs outside that set, such as tables or images, SHALL NOT produce their HTML elements; their text content (cell text, image alt text) SHALL be kept as plain text.
+Every place that displays Markdown — descriptions, comments, announcements, the ideas of changes and the files of changes — SHALL support exactly the formatting the description editor supports. Markdown constructs outside that set, such as tables or images, SHALL NOT produce their HTML elements; their text content (cell text, image alt text) SHALL be kept as plain text.
 
 #### Scenario: Image syntax in a comment
 - **WHEN** a comment contains `![x](https://tracker.example/pixel.png)`
@@ -53,12 +53,12 @@ Rendering Markdown SHALL NOT produce any element or attribute outside the suppor
 - **WHEN** a description contains `[click](javascript:alert(1))`
 - **THEN** "click" is shown as plain text without a link
 
-### Requirement: Read-only Markdown views
-Archived tasks, announcements and the files of changes SHALL display their Markdown content formatted, through the same renderer, without any editing controls.
+### Requirement: Markdown shown without editing
+Announcements and the files of changes SHALL display their Markdown content formatted, through the same renderer, without any editing controls.
 
-#### Scenario: Archived task description
-- **WHEN** a member opens an archived task whose description contains a heading and a list
-- **THEN** the heading and list are shown formatted and cannot be edited
+#### Scenario: Announcement
+- **WHEN** a user is shown an announcement whose text contains a list
+- **THEN** the list is shown formatted and cannot be edited
 
 #### Scenario: Proposal of a change
 - **WHEN** a member reads the `proposal.md` of a change on its page

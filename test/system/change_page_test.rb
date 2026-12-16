@@ -2,7 +2,7 @@ require "application_system_test_case"
 
 # Spec web-client, "Change page", "Requests on the change page" and "Log
 # tab"; spec markdown-content, "One feature set for editing and display" and
-# "Read-only Markdown views"; add-change-run-log design.md, decision 7.
+# "Markdown shown without editing"; add-change-run-log design.md, decision 7.
 class ChangePageTest < ApplicationSystemTestCase
   TASKS = "## 1. Export\n\n- [ ] 1.1 Add the endpoint\n- [ ] 1.2 Add the button\n"
   PROPOSAL = "# Proposal\n\n## Why\n\nPeople want CSV.\n\n- one row per task\n- no archived tasks\n"

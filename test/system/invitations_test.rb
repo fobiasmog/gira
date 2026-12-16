@@ -18,7 +18,7 @@ class InvitationsTest < ApplicationSystemTestCase
     sign_in users(:stranger).email_address, PASSWORD
     click_button "Accept invitation"
 
-    assert_current_path "/app/projects/#{@project.id}/board"  # the SPA opens the project board
+    assert_current_path "/app/projects/#{@project.id}/changes"  # the SPA opens the project's changes
     assert @project.member?(users(:stranger))
   end
 
@@ -61,7 +61,7 @@ class InvitationsTest < ApplicationSystemTestCase
 
     assert_current_path invitation_path(token)
     click_button "Accept invitation"
-    assert_current_path "/app/projects/#{@project.id}/board"  # the SPA opens the project board
+    assert_current_path "/app/projects/#{@project.id}/changes"  # the SPA opens the project's changes
     assert @project.member?(User.find_by!(email_address: "newcomer@example.com"))
   end
 end

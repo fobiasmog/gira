@@ -18,7 +18,6 @@ module RequiredSecrets
     %i[smtp address], %i[smtp user_name], %i[smtp password], %i[smtp domain],
     %i[mailer host], %i[mailer from],
     %i[sentry backend_dsn], %i[sentry frontend_dsn],
-    %i[feedback operators_email],
     %i[mcp jwt_private_key]
   ].freeze
 

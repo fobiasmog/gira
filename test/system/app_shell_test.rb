@@ -68,7 +68,7 @@ class AppShellTest < ApplicationSystemTestCase
     within("dialog[open]") { click_button "Choose a project" }
     within(".menu:popover-open") { click_link "Goalner" }
     assert_no_selector "dialog[open]"
-    assert_current_path "/app/projects/#{projects(:goal).id}/board"
+    assert_current_path "/app/projects/#{projects(:goal).id}/changes"
   ensure
     page.driver.browser.manage.window.resize_to(1400, 1000)
   end
@@ -77,7 +77,7 @@ class AppShellTest < ApplicationSystemTestCase
   test "switch to another project from the project switcher" do
     other = Project.create!(title: "Mobile app", short_name: "MOB", owner: users(:one))
     sign_in users(:one).email_address, PASSWORD
-    visit "/app/projects/#{projects(:goal).id}/board"
+    visit "/app/projects/#{projects(:goal).id}/changes"
 
     within(".side-nav") { click_button "Switch project: Goalner" }
     within(".menu:popover-open") do
@@ -86,7 +86,7 @@ class AppShellTest < ApplicationSystemTestCase
       click_link "Mobile app"
     end
 
-    assert_current_path "/app/projects/#{other.id}/board"
+    assert_current_path "/app/projects/#{other.id}/changes"
     assert_selector ".side-nav .switcher", text: "Mobile app"
     assert_selector ".side-nav .switcher", text: "MOB"
     assert_no_selector ".menu:popover-open"
@@ -95,7 +95,7 @@ class AppShellTest < ApplicationSystemTestCase
   test "the sidebar lists no projects below its sections: the switcher is the only list" do
     Project.create!(title: "Mobile app", short_name: "MOB", owner: users(:one))
     sign_in users(:one).email_address, PASSWORD
-    visit "/app/projects/#{projects(:goal).id}/board"
+    visit "/app/projects/#{projects(:goal).id}/changes"
 
     within(".side-nav") do
       assert_no_link "Mobile app"
@@ -106,7 +106,7 @@ class AppShellTest < ApplicationSystemTestCase
 
   test "create a project from the project switcher" do
     sign_in users(:one).email_address, PASSWORD
-    visit "/app/projects/#{projects(:goal).id}/board"
+    visit "/app/projects/#{projects(:goal).id}/changes"
 
     within(".side-nav") { click_button "Switch project: Goalner" }
     within(".menu:popover-open") { click_link "New project" }
@@ -121,8 +121,6 @@ class AppShellTest < ApplicationSystemTestCase
 
     within(".side-nav") do
       assert_button "Choose a project"
-      assert_no_link "Goalner", href: "/app/projects/#{projects(:goal).id}/board"
-      assert_no_link "Board"
       assert_no_link "Changes"
       assert_no_link "Team"
     end
@@ -142,7 +140,7 @@ class AppShellTest < ApplicationSystemTestCase
     within(".menu:popover-open") { click_link "Mobile app" }
 
     assert_no_selector "dialog[open]"
-    assert_current_path "/app/projects/#{other.id}/board"
+    assert_current_path "/app/projects/#{other.id}/changes"
     click_button "Menu"
     within("dialog[open]") do
       assert_selector ".switcher", text: "Mobile app"
@@ -159,16 +157,32 @@ class AppShellTest < ApplicationSystemTestCase
     visit "/app/projects/#{projects(:goal).id}/tasks/#{task.key}"
     assert_selector "h1", text: "Write the spec"
     within("nav[aria-label=Breadcrumb]") do
-      assert_text "Goalner / Board / #{task.key}"
+      assert_text "Goalner / Changes / #{task.key}"
       assert_selector "[aria-current=page]", text: task.key
-      click_link "Board"
+      click_link "Changes"
     end
-    assert_current_path "/app/projects/#{projects(:goal).id}/board"
-    within("nav[aria-label=Breadcrumb]") { assert_text "Goalner / Board" }
+    assert_current_path "/app/projects/#{projects(:goal).id}/changes"
+    within("nav[aria-label=Breadcrumb]") { assert_text "Goalner / Changes" }
+
+    visit "/app/projects/#{projects(:goal).id}/tasks/#{task.key}"
+    within("nav[aria-label=Breadcrumb]") { click_link "Goalner" }
+    assert_current_path "/app/projects/#{projects(:goal).id}/changes"
 
     visit "/app"
     assert_selector "h1", text: "My tasks"
     assert_no_selector "nav[aria-label=Breadcrumb]"
+  end
+
+  # Spec web-client, "Project sections".
+  test "a board opened from its change's page is inside Changes" do
+    projects(:goal).project_changes.create!(name: "add-labels")
+    sign_in users(:one).email_address, PASSWORD
+    visit "/app/projects/#{projects(:goal).id}/changes/add-labels"
+    click_link "Open board"
+
+    assert_current_path "/app/projects/#{projects(:goal).id}/board/changes/add-labels"
+    assert_selector ".side-nav a[aria-current=page]", text: "Changes"
+    within("nav[aria-label=Breadcrumb]") { assert_text "Goalner / Changes" }
   end
 
   test "the user menu shows the first name, opens and signs out" do
@@ -188,9 +202,10 @@ class AppShellTest < ApplicationSystemTestCase
 
   # Spec web-client, "Collapsible sidebar".
   test "collapse the sidebar to icons and navigate from the rail" do
-    board = "/app/projects/#{projects(:goal).id}/board"
+    projects(:goal).project_changes.create!(name: "add-labels")
     sign_in users(:one).email_address, PASSWORD
-    visit board
+    visit "/app/projects/#{projects(:goal).id}/board/changes/add-labels"
+    assert_selector ".column h2", text: "To Do"
     main_width = find(".shell__main").evaluate_script("this.offsetWidth")
 
     click_button "Collapse menu"
@@ -198,7 +213,6 @@ class AppShellTest < ApplicationSystemTestCase
     assert_operator find(".shell__main").evaluate_script("this.offsetWidth"), :>, main_width
     within(".side-nav") do
       assert_equal 1, label_width("Changes")
-      assert_no_link "Goalner", href: board
       assert_link "Dashboard"
       click_link "Changes"
     end
@@ -210,19 +224,19 @@ class AppShellTest < ApplicationSystemTestCase
   test "switch project from the collapsed sidebar" do
     other = Project.create!(title: "Mobile app", short_name: "MOB", owner: users(:one))
     sign_in users(:one).email_address, PASSWORD
-    visit "/app/projects/#{projects(:goal).id}/board"
+    visit "/app/projects/#{projects(:goal).id}/changes"
 
     click_button "Collapse menu"
     within(".side-nav") { click_button "Switch project: Goalner" }
     within(".menu:popover-open") { click_link "Mobile app" }
 
-    assert_current_path "/app/projects/#{other.id}/board"
+    assert_current_path "/app/projects/#{other.id}/changes"
     assert_selector ".side-nav .switcher[title='Mobile app']"
   end
 
   test "expanding the sidebar restores the labels and keeps focus on the toggle" do
     sign_in users(:one).email_address, PASSWORD
-    visit "/app/projects/#{projects(:goal).id}/board"
+    visit "/app/projects/#{projects(:goal).id}/changes"
 
     click_button "Collapse menu"
     assert_sidebar_width 64
@@ -249,7 +263,7 @@ class AppShellTest < ApplicationSystemTestCase
 
   test "the narrow-screen menu is never collapsed" do
     sign_in users(:one).email_address, PASSWORD
-    visit "/app/projects/#{projects(:goal).id}/board"
+    visit "/app/projects/#{projects(:goal).id}/changes"
     click_button "Collapse menu"
     assert_button "Expand menu"
 

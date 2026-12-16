@@ -66,8 +66,8 @@ class Task < ApplicationRecord
     status&.done? || false
   end
 
-  # Archives the task: it leaves the board and every list, and stays
-  # readable in the project's archive.
+  # Archives the task: it leaves the board and every list but the API's of
+  # archived tasks, where it stays readable.
   def archive!
     transaction do
       remove_from_list

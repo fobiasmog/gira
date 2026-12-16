@@ -20,16 +20,19 @@ export function reorder<T extends { position: number | null }>(from: T[], to: T[
 }
 
 // Which board the address asks for (spec web-client, "Board change tabs"):
-// the default one, the tasks in no change, or an open change by name.
-export type BoardTab = { kind: "default" } | { kind: "other" } | { kind: "change"; name: string }
+// the default one, or an open change's by name.
+export type BoardTab = { kind: "default" } | { kind: "change"; name: string }
 export const DEFAULT_TAB: BoardTab = { kind: "default" }
-export const OTHER_TAB: BoardTab = { kind: "other" }
+// The tasks in no change. No page shows that board: pages load it for the
+// project's columns, members and labels.
+export type OtherTab = { kind: "other" }
+export const OTHER_TAB: OtherTab = { kind: "other" }
 
 // The change a tab shows among the open changes, newest first, or null for
 // the tasks in no change. Without a tab, and for a change that is not open,
 // that is the newest open change, or no change when none is open; missing
 // then names the change the address asked for.
-export function resolveTab(tab: BoardTab, changes: ChangeReference[]): { change: ChangeReference | null; missing: string | null } {
+export function resolveTab(tab: BoardTab | OtherTab, changes: ChangeReference[]): { change: ChangeReference | null; missing: string | null } {
   if (tab.kind === "other") return { change: null, missing: null }
   const named = tab.kind === "change" ? changes.find((change) => change.name === tab.name) : undefined
   return { change: named ?? changes[0] ?? null, missing: tab.kind === "change" && !named ? tab.name : null }
@@ -90,8 +93,9 @@ export const useBoardStore = defineStore("board", () => {
 
   // A named change takes one request. The default tab, or a change that is
   // not open, takes the board of the tasks in no change first, which lists
-  // the open changes to choose from.
-  async function load(id: Id, tab: BoardTab = DEFAULT_TAB) {
+  // the open changes to choose from. Resolves to whether its answer was
+  // taken: not when a later load overtook it.
+  async function load(id: Id, tab: BoardTab | OtherTab = DEFAULT_TAB): Promise<boolean> {
     const ticket = ++loads
     let board = tab.kind === "change" ? await changeBoard(id, tab.name) : null
     let missing: string | null = null
@@ -101,7 +105,7 @@ export const useBoardStore = defineStore("board", () => {
       missing = resolved.missing
       board = resolved.change ? await tasksApi.board(id, resolved.change.id) : other
     }
-    if (ticket !== loads) return
+    if (ticket !== loads) return false
     projectId.value = id
     columns.value = board.columns.sort(byPosition)
     tasks.value = board.tasks
@@ -111,6 +115,7 @@ export const useBoardStore = defineStore("board", () => {
     changes.value = board.changes
     missingChange.value = missing
     useProjectsStore().upsert(board.project)
+    return true
   }
 
   function snapshot() {
@@ -166,7 +171,7 @@ export const useBoardStore = defineStore("board", () => {
     await load(requireProject(), change.value ? { kind: "change", name: change.value.name } : OTHER_TAB)
   }
 
-  // In the change shown, or in no change on the board of other tasks.
+  // In the change shown.
   async function createTask(fields: NewTask): Promise<TaskCard> {
     const task = await tasksApi.create(requireProject(), { ...fields, change_id: change.value?.id ?? null })
     upsertCard(task)

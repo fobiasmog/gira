@@ -60,7 +60,8 @@ class TaskPageTest < ApplicationSystemTestCase
     eventually { @task.reload.important }
   end
 
-  # Spec changes, "Tasks in a change"; spec web-client, "Screens" (task details).
+  # Spec changes, "Tasks in a change"; spec web-client, "Change of a task on its
+  # page".
   test "edit the label and the change; there is no milestone" do
     change = @project.project_changes.create!(name: "export-csv")
     @project.project_changes.create!(name: "old-work").archive!
@@ -77,13 +78,25 @@ class TaskPageTest < ApplicationSystemTestCase
     choose "Label", "No label"
     eventually { @task.reload.label.nil? }
 
-    find("button[aria-label^='Change Change:']").click
+    find("button[aria-label='Change Change: No change']").click
     assert_no_button "old-work"
     click_button "export-csv"
     eventually { @task.reload.change == change }
     assert_selector "button[aria-label='Change Change: export-csv']"
-    choose "Change", "No change"
-    eventually { @task.reload.change.nil? }
+  end
+
+  test "a task in a change can go to another open change, but not out of every change" do
+    login = @project.project_changes.create!(name: "fix-login")
+    export = travel(1.minute) { @project.project_changes.create!(name: "export-csv") }
+    @task.update!(change: login)
+    visit_task
+
+    find("button[aria-label='Change Change: fix-login']").click
+    within(".menu:popover-open") do
+      assert_equal [ "export-csv", "fix-login" ], all("button").map(&:text)
+      click_button "export-csv"
+    end
+    eventually { @task.reload.change == export }
   end
 
   test "a card of tasks.md cannot leave its change, and the page says why" do
@@ -204,15 +217,69 @@ class TaskPageTest < ApplicationSystemTestCase
     end
   end
 
-  test "archive the task" do
+  # Spec web-client, "Archiving a task".
+
+  def archive_task
+    click_button "Archive task"
+    within("dialog[open]") do
+      assert_text "It leaves the board, and can then no longer be opened or restored in the app."
+      click_button "Archive task"
+    end
+  end
+
+  test "archive a card added by mistake: its change's board is shown without it, and going back does not return to it" do
+    labels = @project.project_changes.create!(name: "add-labels")
+    travel(1.minute) { @project.project_changes.create!(name: "fix-login") }
+    @task.update!(change: labels)
+    @project.tasks.create!(title: "Stays", creator: @user, change: labels)
+    visit "/app/projects/#{@project.id}/members"
+    assert_selector "h1", text: "Team"
+    visit_task
+    archive_task
+
+    assert_text "#{@task.key} was archived"
+    assert_current_path "/app/projects/#{@project.id}/board/changes/add-labels"
+    within(".board") do
+      assert_text "Stays"
+      assert_no_text "Plan the release"
+    end
+    assert @task.reload.archived?
+
+    go_back
+    assert_selector "h1", text: "Team"
+  end
+
+  test "archive a subtask added by mistake: the board of its card's change is shown, and the card no longer lists it" do
+    @task.update!(change: @project.project_changes.create!(name: "add-labels"))
+    subtask = @project.tasks.create!(title: "Book a venue", creator: @user, parent: @task)
+    visit_task(subtask)
+    archive_task
+
+    assert_text "#{subtask.key} was archived"
+    assert_current_path "/app/projects/#{@project.id}/board/changes/add-labels"
+    click_link "Plan the release"
+    assert_selector "h1", text: "Plan the release"
+    assert_no_text "Book a venue"
+  end
+
+  test "a task of an archived change, opened from the changes screen, cannot be archived" do
+    change = @project.project_changes.create!(name: "fix-login")
+    @task.update!(change: change)
+    change.archive!
+    visit "/app/projects/#{@project.id}/changes"
+    find("summary", text: "Archived changes (1)").click
+    click_button "Show tasks of fix-login"
+    click_link "Plan the release"
+
+    assert_selector "h1", text: "Plan the release"
+    assert_selector "button[aria-label='Change Change: fix-login']"
+    assert_no_button "Archive task"
+  end
+
+  test "a task in no change cannot be archived" do
     visit_task
 
-    click_button "Archive task"
-    within("dialog[open]") { click_button "Archive task" }
-
-    assert_text "#{@task.key} was moved to the archive"
-    assert_current_path "/app/projects/#{@project.id}/board"
-    assert_no_text "Plan the release"
-    assert @task.reload.archived_at
+    assert_selector "button[aria-label='Change Change: No change']"
+    assert_no_button "Archive task"
   end
 end

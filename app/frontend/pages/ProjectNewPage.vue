@@ -10,7 +10,7 @@ const projects = useProjectsStore()
 
 async function create(fields: ProjectFields) {
   const project = await projects.create(fields)
-  await router.push({ name: "board", params: { pid: project.id } })
+  await router.push({ name: "changes", params: { pid: project.id } })
 }
 </script>
 

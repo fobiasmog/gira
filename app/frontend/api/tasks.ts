@@ -24,15 +24,12 @@ export interface Placement {
   position: number
 }
 
-export type TaskView = "board" | "archived"
-
 const base = (projectId: Id) => `/projects/${projectId}/tasks`
 
 export const tasksApi = {
   // The board of an open change, named by its id or name, or of the tasks in
   // no change (null).
   board: (projectId: Id, change: Id | string | null) => api.get<Board>(`/projects/${projectId}/board`, { change_id: change }),
-  list: (projectId: Id, view: TaskView) => api.get<TaskCard[]>(base(projectId), { view }),
   show: (projectId: Id, ref: string | Id) => api.get<TaskDetail>(`${base(projectId)}/${encodeURIComponent(ref)}`),
   create: (projectId: Id, fields: NewTask) => api.post<TaskDetail>(base(projectId), fields),
   update: (projectId: Id, id: Id, fields: TaskFields) => api.patch<TaskDetail>(`${base(projectId)}/${id}`, fields),

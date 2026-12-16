@@ -18,8 +18,8 @@ import { useProjectsStore } from "../stores/projects.ts"
 import { useUiStore } from "../stores/ui.ts"
 import { t } from "../i18n/index.ts"
 
-// The board of one change, or of the tasks in no change, picked from a row of
-// tabs (spec web-client, "Board change tabs" and "Board change summary").
+// The board of one open change, picked from a row of tabs (spec web-client,
+// "Board change tabs" and "Board change summary").
 const props = defineProps<{ projectId: number; layout: BoardLayout; tab: BoardTab }>()
 const router = useRouter()
 const board = useBoardStore()
@@ -61,9 +61,19 @@ async function startAddingColumn() {
 // project keeps the page and swaps the board.
 watch(() => [props.projectId, JSON.stringify(props.tab)] as const, async ([id], previous) => {
   if (previous?.[0] !== id) loaded.value = false
-  await ui.load(board.load(id, props.tab))
-  loaded.value = board.projectId === id
+  const taken = await ui.load(board.load(id, props.tab))
+  // When the load failed, the store may still hold the tasks in no change
+  // that another page loaded: that is no answer to this page.
+  loaded.value = board.projectId === id && (taken === true || change.value !== null)
 }, { immediate: true })
+
+// Without an open change there is no board: the changes are shown instead
+// (spec web-client, "Board addresses without a board").
+watch(() => loaded.value && change.value === null, async (none) => {
+  if (!none) return
+  if (missingChange.value) ui.toast(t("board.tabs.missing", { name: missingChange.value }))
+  await router.replace({ name: "changes", params: { pid: props.projectId } })
+})
 
 async function addColumn() {
   const title = columnTitle.value.trim()
@@ -86,7 +96,7 @@ async function showCreated(created: Change) {
 </script>
 
 <template>
-  <section v-if="loaded" class="page page--full board-page">
+  <section v-if="loaded && change" class="page page--full board-page">
     <div class="board-top">
       <header class="board-header">
         <h1 class="ellipsis">{{ project?.title }}</h1>
@@ -108,7 +118,6 @@ async function showCreated(created: Change) {
     <div :id="panelId" role="tabpanel" :aria-labelledby="changeTabId(change)" class="board-panel">
       <p v-if="missingChange" class="notice" role="status">{{ t("board.tabs.missing", { name: missingChange }) }}</p>
       <ChangeSummary
-        v-if="change"
         :project-id="projectId"
         :change="change"
         :columns="columns"
