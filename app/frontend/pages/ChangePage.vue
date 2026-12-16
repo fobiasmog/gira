@@ -55,16 +55,26 @@ const agents = ref<ProjectAgent[]>([])
 const missing = ref(false)
 const loaded = ref(false)
 const editingIdea = ref(false)
+// Whether the page's dialogs are open: restarting exploring, and archiving.
+const confirmingRestart = ref(false)
+const archiving = ref(false)
 // The texts of the files shown so far, by path, and whether the file is
 // shown as its source.
 const fileTexts = ref(new Map<string, string>())
 const source = ref(false)
 
-watch(() => [props.projectId, props.changeRef] as const, async ([projectId, changeRef]) => {
+watch(() => [props.projectId, props.changeRef] as const, load, { immediate: true })
+
+// Shows the change the address names, with nothing left of the one before.
+async function load([projectId, changeRef]: readonly [number, string]) {
   loaded.value = false
   missing.value = false
   change.value = null
   editingIdea.value = false
+  // This takes the dialogs off the page, and then they can no longer say that
+  // they closed (double-archive-dialog design.md, decision 1).
+  confirmingRestart.value = false
+  archiving.value = false
   fileTexts.value = new Map()
   source.value = false
   // The board store has the columns that tell which cards are done.
@@ -83,7 +93,7 @@ watch(() => [props.projectId, props.changeRef] as const, async ([projectId, chan
     else ui.fail(error)
   }
   loaded.value = true
-}, { immediate: true })
+}
 
 const isOpen = computed(() => change.value?.archived_at === null)
 const progress = computed(() => boardProgress(board.columns, change.value?.cards ?? []))
@@ -225,7 +235,6 @@ async function pickAgent(event: Event) {
 const ideaDraft = ref("")
 const ideaErrors = ref<string[]>([])
 const savingIdea = ref(false)
-const confirmingRestart = ref(false)
 const ideaEditable = computed(() => isOpen.value && (change.value?.phase === "idea" || change.value?.phase === "exploring"))
 // The idea as the server stores it: no text is no idea.
 const draftIdea = () => (ideaDraft.value.trim() ? ideaDraft.value : null)
@@ -409,15 +418,17 @@ const live = computed(() => change.value?.request?.state === "taken")
 
 // Archive
 
-const archiving = ref(false)
-
 async function archive() {
   const current = change.value!
+  // Opened by its id, the change keeps its address when archived, so the page
+  // has to load it again itself (double-archive-dialog design.md, decision 4).
+  const openedById = props.changeRef === String(current.id)
   const archived = board.projectId === props.projectId
     ? await board.archiveChange(current.id)
     : await changesApi.archive(props.projectId, current.id)
   ui.toast(t("changes.archived", { name: current.name }))
   await router.replace(changeLocation(props.projectId, archived))
+  if (openedById) await load([props.projectId, props.changeRef])
 }
 </script>
 
