@@ -104,7 +104,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_090000) do
     t.index ["project_id"], name: "index_api_tokens_on_project_id"
     t.index ["token_digest"], name: "index_api_tokens_on_token_digest", unique: true
     t.index ["user_id"], name: "index_api_tokens_on_user_id"
-    t.check_constraint "project_id IS NOT NULL AND oauth_access_token_id IS NULL AND issuer_id IS NULL AND channels IS NULL AND agent_lease_id IS NULL OR project_id IS NULL AND oauth_access_token_id IS NOT NULL AND issuer_id IS NULL AND channels IS NULL AND agent_lease_id IS NULL OR project_id IS NULL AND oauth_access_token_id IS NULL AND issuer_id IS NOT NULL AND channels IS NOT NULL AND (channels::text = ANY (ARRAY['api'::character varying, 'mcp'::character varying, 'api_mcp'::character varying]::text[]))", name: "api_tokens_kind"
+    t.check_constraint "project_id IS NOT NULL AND oauth_access_token_id IS NULL AND issuer_id IS NULL AND channels IS NULL AND agent_lease_id IS NULL OR project_id IS NULL AND oauth_access_token_id IS NOT NULL AND issuer_id IS NULL AND channels IS NULL AND agent_lease_id IS NULL OR project_id IS NULL AND oauth_access_token_id IS NULL AND issuer_id IS NOT NULL AND channels IS NOT NULL AND (channels::text = ANY (ARRAY['api'::character varying::text, 'mcp'::character varying::text, 'api_mcp'::character varying::text]))", name: "api_tokens_kind"
   end
 
   create_table "change_events", force: :cascade do |t|
@@ -174,13 +174,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_090000) do
     t.bigint "results_size", default: 0, null: false
     t.boolean "results_cut", default: false, null: false
     t.index ["change_id"], name: "index_change_requests_on_change_id"
-    t.index ["change_id"], name: "index_change_requests_open", unique: true, where: "((state)::text = ANY ((ARRAY['waiting'::character varying, 'taken'::character varying])::text[]))"
+    t.index ["change_id"], name: "index_change_requests_open", unique: true, where: "((state)::text = ANY (ARRAY[('waiting'::character varying)::text, ('taken'::character varying)::text]))"
     t.index ["created_at", "id"], name: "index_change_requests_waiting", where: "((state)::text = 'waiting'::text)"
     t.index ["finished_by_id"], name: "index_change_requests_on_finished_by_id"
     t.index ["requested_by_id"], name: "index_change_requests_on_requested_by_id"
     t.index ["taken_by_id"], name: "index_change_requests_on_taken_by_id"
-    t.check_constraint "kind::text = ANY (ARRAY['explore'::character varying, 'propose'::character varying, 'implement'::character varying, 'archive'::character varying, 'reply'::character varying]::text[])", name: "change_requests_kind"
-    t.check_constraint "state::text = ANY (ARRAY['waiting'::character varying, 'taken'::character varying, 'done'::character varying, 'failed'::character varying, 'cancelled'::character varying]::text[])", name: "change_requests_state"
+    t.check_constraint "kind::text = ANY (ARRAY['explore'::character varying::text, 'propose'::character varying::text, 'implement'::character varying::text, 'archive'::character varying::text, 'reply'::character varying::text])", name: "change_requests_kind"
+    t.check_constraint "state::text = ANY (ARRAY['waiting'::character varying::text, 'taken'::character varying::text, 'done'::character varying::text, 'failed'::character varying::text, 'cancelled'::character varying::text])", name: "change_requests_state"
   end
 
   create_table "changes", force: :cascade do |t|
@@ -206,7 +206,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_090000) do
     t.index ["project_id"], name: "index_changes_on_project_id"
     t.check_constraint "(agent_taken_at IS NULL OR agent_id IS NOT NULL) AND (agent_blocked_at IS NULL OR agent_taken_at IS NOT NULL)", name: "changes_agent"
     t.check_constraint "agent_session_id IS NULL OR agent_taken_at IS NOT NULL", name: "changes_agent_session"
-    t.check_constraint "phase::text = ANY (ARRAY['idea'::character varying, 'exploring'::character varying, 'proposed'::character varying, 'implementing'::character varying]::text[])", name: "changes_phase"
+    t.check_constraint "phase::text = ANY (ARRAY['idea'::character varying::text, 'exploring'::character varying::text, 'proposed'::character varying::text, 'implementing'::character varying::text])", name: "changes_phase"
   end
 
   create_table "comments", force: :cascade do |t|
@@ -301,7 +301,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_090000) do
     t.datetime "updated_at", null: false
     t.datetime "first_authorized_at"
     t.index ["uid"], name: "index_oauth_applications_on_uid", unique: true
-    t.check_constraint "registration::text = ANY (ARRAY['cimd'::character varying, 'dcr'::character varying]::text[])", name: "oauth_applications_registration"
+    t.check_constraint "registration::text = ANY (ARRAY['cimd'::character varying::text, 'dcr'::character varying::text])", name: "oauth_applications_registration"
   end
 
   create_table "projects", force: :cascade do |t|
@@ -594,7 +594,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_090000) do
     t.index ["change_id"], name: "index_workspaces_on_change_id", unique: true
     t.index ["runner_id"], name: "index_workspaces_on_runner_id"
     t.check_constraint "(head_commit IS NULL) = (checkpoint_at IS NULL) AND (uncommitted IS NULL) = (checkpoint_at IS NULL)", name: "workspaces_checkpoint"
-    t.check_constraint "state::text = ANY (ARRAY['active'::character varying, 'kept'::character varying, 'removed'::character varying]::text[])", name: "workspaces_state"
+    t.check_constraint "state::text = ANY (ARRAY['active'::character varying::text, 'kept'::character varying::text, 'removed'::character varying::text])", name: "workspaces_state"
   end
 
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
