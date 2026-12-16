@@ -888,9 +888,7 @@ class ChangesTest < ApplicationSystemTestCase
     click_button "Archive only"
     within("dialog[open]") { click_button "Archive only" }
     assert_text "“old-work” was archived"
-    # By its address: the dialog can come back after archiving and cover the
-    # menu, which is the change double-archive-dialog.
-    visit changes_path
+    within(".side-nav") { click_link "Changes" }
 
     assert_selector ".phase-group", count: 1
     assert_equal [ [ "Idea", "1", [ "fix-login" ] ] ], phase_groups

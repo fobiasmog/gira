@@ -744,7 +744,94 @@ class ChangePageTest < ApplicationSystemTestCase
     assert_text "“fix-login” was archived"
     assert_current_path page_path(change.id)
     assert_text "This change was archived on"
+    assert_no_open_dialog
     assert change.reload.archived?
+  end
+
+  # The address stays the same, so nothing else makes the page load the change
+  # again (double-archive-dialog design.md, decision 4).
+  test "archive from the page opened by its id: it shows the archived change, its saved idea and the cancelled request" do
+    change = @project.project_changes.create!(name: "fix-login", idea: "People cannot sign in")
+    ask(change, "explore")
+    visit_change(change.id)
+    within(request_area) { assert_button "Cancel request" }
+    click_button "Edit idea"
+    find_field("Idea").set("Nobody can sign in")
+
+    click_button "Archive only"
+    within("dialog[open]") { click_button "Archive only" }
+
+    assert_text "This change was archived on"
+    assert_current_path page_path(change.id)
+    assert_no_open_dialog
+    within(idea_section) { assert_text "People cannot sign in" }
+    within(thread) { assert_text "User One cancelled" }
+    assert_no_field "Idea"
+    assert_no_field "Comment"
+    assert_no_button "Archive only"
+    assert_no_button "Cancel request"
+    assert_equal [ true, "People cannot sign in" ], change.reload.then { |archived| [ archived.archived?, archived.idea ] }
+  end
+
+  # Confirmations on the change page (double-archive-dialog design.md,
+  # decision 3)
+
+  # Also counts a dialog that has just opened: it fades in from opacity 0, at
+  # which Selenium takes it for hidden.
+  def assert_no_open_dialog = assert_no_selector("dialog[open]", visible: :all)
+
+  # The page of other, then that of name through the changes screen, in one
+  # document: going back two entries shows other on the same page component.
+  def visit_after(other, name)
+    visit_change(other)
+    within(".side-nav") { click_link "Changes" }
+    within(".change", text: name) { click_link name }
+    assert_selector "h1", text: name
+  end
+
+  def go_back_to(other)
+    execute_script("history.go(-2)")
+    assert_current_path page_path(other)
+    assert_selector "h1", text: other
+  end
+
+  test "archiving cancelled: the dialog closes, and the change stays open" do
+    change = @project.project_changes.create!(name: "fix-login")
+    visit_change("fix-login")
+
+    click_button "Archive only"
+    within("dialog[open]") { click_button "Cancel" }
+
+    assert_no_open_dialog
+    assert_button "Archive only"
+    assert_not change.reload.archived?
+  end
+
+  test "another change while the archive dialog is open: its page shows no dialog, and both changes stay open" do
+    changes = %w[add-labels fix-login].map { |name| @project.project_changes.create!(name:) }
+    visit_after("add-labels", "fix-login")
+    click_button "Archive only"
+    assert_selector "dialog[open]", text: "Archive only: “fix-login”"
+
+    go_back_to("add-labels")
+
+    assert_no_open_dialog
+    assert changes.none? { |change| change.reload.archived? }
+  end
+
+  test "another change while the restart confirmation is open: its page shows no dialog, and both ideas are unchanged" do
+    labels = @project.project_changes.create!(name: "add-labels", idea: "Labels for tasks")
+    export = explored_by_fish
+    visit_after("add-labels", "export-csv")
+    click_button "Edit idea"
+    find_field("Idea").set("CSV and JSON")
+    click_button "Save"
+    assert_selector "dialog[open]", text: "Restart exploring?"
+
+    go_back_to("add-labels")
+
+    assert_no_open_dialog
+    assert_equal [ "Labels for tasks", "CSV for weekly reports" ], [ labels, export ].map { |change| change.reload.idea }
   end
 
   test "unknown change: the page says it is archived or does not exist" do
