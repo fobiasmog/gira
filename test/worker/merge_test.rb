@@ -2,10 +2,12 @@ require "test_helper"
 require "support/goalner_worker_harness"
 require Rails.root.join("lib/goalner_worker/merge").to_s
 
-# Spec agent-worker, "Merge strategies", "Message of a squashed commit",
-# "Target branch checked out" and "Failed merges change nothing";
-# merge-to-main-button design.md, decisions 5 and 6. On real repositories in
-# a temporary directory: a clone on main, with the branch export-csv.
+# Spec agent-worker, "Merge strategies", "Check before merging", "Message of
+# a squashed commit", "Target branch checked out" and "Failed merges change
+# nothing"; merge-to-main-button design.md, decisions 5 and 6;
+# merged-branch-is-showing-merge-button design.md, decisions 4 and 5. On real
+# repositories in a temporary directory: a clone on main, with the branch
+# export-csv.
 class MergeTest < ActiveSupport::TestCase
   include GoalnerWorkerHarness
 
@@ -58,6 +60,10 @@ class MergeTest < ActiveSupport::TestCase
   def message_at(ref) = git(@clone, "log", "-1", "--format=%B", ref).strip
   def status(directory = @clone) = git(directory, "status", "--porcelain", "--branch", "--untracked-files=all")
   def file(path, directory = @clone) = File.read(File.join(directory, path))
+
+  # What git keeps in the clone while a merge, a rebase or a cherry-pick is
+  # unfinished.
+  def unfinished = Dir.children(File.join(@clone, ".git")).grep(/\A(?:MERGE_|CHERRY_PICK_HEAD|REBASE_HEAD|rebase-|sequencer|AUTO_MERGE)/)
 
   # Every branch, and the status and files of every working copy.
   def everything
@@ -154,6 +160,50 @@ class MergeTest < ActiveSupport::TestCase
     end
   end
 
+  # Check before merging
+
+  # Two commits on the branch that change the same line one after the other,
+  # to first and then to second.
+  def change_twice(first, second)
+    commit("export-csv", "First", { "task.rb" => "#{first}\ntwo\nthree\n" })
+    commit("export-csv", "Second", { "task.rb" => "#{second}\ntwo\nthree\n" })
+  end
+
+  def assert_nothing_to_merge(message = nil)
+    %w[squash merge rebase].each do |strategy|
+      outcome = assert_unchanged { merge(strategy) }
+      assert_equal({ "outcome" => "done" }, outcome.to_params, [ strategy, message ].compact.join(", "))
+    end
+  end
+
+  test "squashed by hand before: main is unchanged, and the merge is done without a commit, by every strategy" do
+    change_twice("ONE", "UNO")
+    git(@clone, "merge", "-q", "--squash", "export-csv")
+    git(@clone, "commit", "-q", "-m", "Squashed by hand")
+
+    assert_nothing_to_merge
+  end
+
+  test "commits that cancel out: main is unchanged, and the merge is done without a commit, whether or not main moved on" do
+    change_twice("ONE", "one")
+
+    assert_nothing_to_merge("main where it was")
+    commit_on_main("Main moves on", "README.md" => "# Changed\n")
+    assert_nothing_to_merge("main moved on")
+  end
+
+  test "first commit already there: the branch as a whole conflicts, and a rebase adds the second commit alone" do
+    change_twice("ONE", "UNO")
+    moved = commit_on_main("First, picked by hand", "task.rb" => "ONE\ntwo\nthree\n")
+    assert_equal "conflict", assert_unchanged { merge("squash") }.reason
+
+    outcome = merge("rebase")
+
+    assert_equal [ "done", sha("main") ], [ outcome.outcome, outcome.commit ]
+    assert_equal [ "Second" ], subjects("#{moved}..main")
+    assert_equal "UNO\ntwo\nthree\n", file("task.rb")
+  end
+
   # Message of a squashed commit
 
   test "several commits: the change's name, their first lines oldest first, and their co-author once, by the clone's identity" do
@@ -228,6 +278,7 @@ class MergeTest < ActiveSupport::TestCase
     commit("side", "Side", { "side.rb" => "side\n" })
     commit_on_main("Main moves on", "README.md" => "# Changed\n")
     git(@clone, "merge", "-q", "--no-commit", "--no-ff", "side")
+    assert_not_empty unfinished
     assert_equal "uncommitted", assert_unchanged { merge("squash") }.reason
     git(@clone, "merge", "--abort")
 
@@ -268,10 +319,13 @@ class MergeTest < ActiveSupport::TestCase
   test "conflict: failed with the file, and main, its files and the branch are unchanged, by every strategy" do
     commit("export-csv", "Change the task", { "task.rb" => "ONE\ntwo\nthree\n", "ok.rb" => "ok\n" })
     commit_on_main("Change it too", "task.rb" => "eins\ntwo\nthree\n")
+    File.write(File.join(@clone, "README.md"), "# Mine\n")
 
     %w[squash merge rebase].each do |strategy|
       outcome = assert_unchanged { merge(strategy) }
       assert_equal [ "failed", "conflict", [ "task.rb" ], nil ], [ outcome.outcome, outcome.reason, outcome.files, outcome.commit ], strategy
+      assert_empty unfinished, strategy
+      assert_equal "# Mine\n", file("README.md")
     end
   end
 
@@ -287,6 +341,7 @@ class MergeTest < ActiveSupport::TestCase
 
     assert_equal [ "conflict", [ "task.rb" ] ], [ outcome.reason, outcome.files ]
     assert_match(/\A#{third[0, 7]}\h* Step 3\z/, outcome.detail)
+    assert_empty unfinished
   end
 
   test "file names beyond ASCII and with spaces are named as they are" do

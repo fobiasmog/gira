@@ -643,6 +643,16 @@ worker of that runner merges it, when you ask for it on the change's page:
 - on the page of an archived change, **Merge** merges it later, or again after
   a failure. Its arrow offers **Rebase and merge**.
 
+**Merge** goes away once nothing is left to merge: the change was merged into
+its base branch, `main`, or there was nothing to merge there, or the clone no
+longer has its branch. It stays after a merge into another branch, so that
+`main` can follow. Goalner does not see what you do in git yourself:
+
+- a branch you merged by hand shows **Merge** until someone chooses it and the
+  worker finds nothing to merge;
+- when you take a merge back out of `main`, or restore a deleted branch,
+  **Merge** does not come back. Merge by hand then.
+
 The dialog asks for the target branch, `main` unless you type another one that
 exists in the clone, and whether to squash the change into one commit. Your
 last choice about squashing is kept in your account.
@@ -660,8 +670,12 @@ waits, and you can cancel it. Good to know:
 - it changes your clone. When the target branch is checked out there, its
   files follow, as if you had merged by hand. Your uncommitted changes to
   other files stay. When the merge would overwrite uncommitted work, it fails;
-- a merge that fails, as on a conflict, changes nothing. The page says why and
-  names the files that conflict: merge those by hand;
+- it first checks whether the branch would change anything in the target. When
+  it would not, as when you have already merged it by hand, it adds no commit,
+  whichever way you merge;
+- a merge that fails, as on a conflict, changes nothing: it adds no commit, not
+  even those that would fit, and leaves no unfinished merge or rebase to abort.
+  The page says why and names the files that conflict: merge those by hand;
 - it pushes nothing, and runs no tests on the result. Check it, then push;
 - the commits it makes are not signed, even with `commit.gpgsign`, because
   signing may ask for a passphrase that nobody sees;

@@ -1554,6 +1554,7 @@ class ChangePageTest < ApplicationSystemTestCase
     texts.each do |lang, by_reason|
       @user.update!(lang:)
       by_reason.each do |reason, text|
+        change.merges.delete_all # After branch_missing, no other could be asked for.
         ask_merge(change)
         finish_merge(outcome: "failed", reason:)
         visit page_path(change.id)
@@ -1562,20 +1563,86 @@ class ChangePageTest < ApplicationSystemTestCase
     end
   end
 
-  test "done, and nothing to merge: the commit's first seven characters, or that main has everything" do
+  # The merge area offers no other merge.
+  def assert_no_merge_offered
+    assert_no_button "Merge", exact: true
+    assert_no_button "Ways to merge"
+  end
+
+  # Asks on the page to merge the change into main, and has the worker end it
+  # with outcome.
+  def merge_on_page(**outcome)
+    within(merge_area) { click_button "Merge", exact: true }
+    within("dialog[open]") { click_button "Merge" }
+    within(merge_area) { assert_text "Waiting for a worker on laptop to merge into main" }
+    finish_merge(**outcome)
+  end
+
+  test "merged: without reloading, the page shows the commit's first seven characters, and offers no other merge" do
+    visit_change archived_change.id
+
+    merge_on_page(outcome: "done", commit: MERGED)
+
+    using_wait_time(15) do
+      within(merge_area) do
+        assert_selector "[role=status]", text: "Merged into main as a1b2c3d", exact_text: true
+        assert_no_merge_offered
+      end
+    end
+  end
+
+  test "already merged by hand: the page says that main has everything, and offers no other merge" do
+    visit_change archived_change.id
+
+    merge_on_page(outcome: "done")
+
+    using_wait_time(15) do
+      within(merge_area) do
+        assert_selector "[role=status]", text: "There was nothing to merge: main already has everything"
+        assert_no_merge_offered
+      end
+    end
+  end
+
+  test "branch gone: the page says so, and offers no other merge" do
     change = archived_change
-    ask_merge(change)
+    ask_merge(change, target_branch: "release")
+    finish_merge(outcome: "failed", reason: "branch_missing")
+    visit_change change.id
+
+    within(merge_area) do
+      assert_text "The clone on laptop no longer has the branch export-csv."
+      assert_no_merge_offered
+    end
+  end
+
+  test "merged into another branch: the page says so, and the change can be merged into main" do
+    change = archived_change
+    ask_merge(change, target_branch: "release")
     finish_merge(outcome: "done", commit: MERGED)
     visit_change change.id
     within(merge_area) do
-      assert_selector "[role=status]", text: "Merged into main as a1b2c3d", exact_text: true
-      assert_button "Merge", exact: true
+      assert_selector "[role=status]", text: "Merged into release as a1b2c3d", exact_text: true
+      assert_button "Ways to merge"
     end
 
-    ask_merge(change)
-    finish_merge(outcome: "done")
+    merge_on_page(outcome: "done", commit: MERGED)
+
+    assert_equal [ [ "squash", "release", "done" ], [ "squash", "main", "done" ] ], merges_of(change)
+  end
+
+  test "merged while the dialog is open: the dialog says so and stays open, and no merge is asked for" do
+    change = archived_change
     visit_change change.id
-    within(merge_area) { assert_text "There was nothing to merge: main already has everything" }
+    within(merge_area) { click_button "Merge", exact: true }
+    ask_merge(change)
+    finish_merge(outcome: "done", commit: MERGED)
+
+    within("dialog[open]") do
+      click_button "Merge"
+      assert_selector "[role=alert]", text: "This change is already merged into main"
+    end
+    assert_equal [ [ "squash", "main", "done" ] ], merges_of(change)
   end
 
   test "from archiving to merged: without reloading, the change is archived, and later merged into main with the commit" do
@@ -1601,11 +1668,11 @@ class ChangePageTest < ApplicationSystemTestCase
 
   test "merges in the thread: asked for and done with the commit, nothing to merge, failed, and cancelled" do
     change = archived_change
-    ask_merge(change)
-    finish_merge(outcome: "done", commit: MERGED)
-    ask_merge(change)
-    finish_merge(outcome: "done")
     ask_merge(change, target_branch: "release")
+    finish_merge(outcome: "done", commit: MERGED)
+    ask_merge(change, target_branch: "release")
+    finish_merge(outcome: "done")
+    ask_merge(change, target_branch: "stable")
     finish_merge(outcome: "failed", reason: "target_missing")
     ask_merge(change).cancel!(by: users(:two))
     visit_change change.id
@@ -1615,8 +1682,8 @@ class ChangePageTest < ApplicationSystemTestCase
       all(".thread-event > span").map { |line| line.text.split(" · ").first }
     end
     assert_equal [
-      "User One asked to merge into main", "The branch was merged into main as a1b2c3d", "User One asked to merge into main", "There was nothing to merge into main",
-      "User One asked to merge into release", "Merging into release, asked for by User One, failed", "User One asked to merge into main", "User Two cancelled merging into main"
+      "User One asked to merge into release", "The branch was merged into release as a1b2c3d", "User One asked to merge into release", "There was nothing to merge into release",
+      "User One asked to merge into stable", "Merging into stable, asked for by User One, failed", "User One asked to merge into main", "User Two cancelled merging into main"
     ], lines
   end
 end

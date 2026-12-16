@@ -124,10 +124,19 @@ export function mergeOpen(change: Pick<Change, "merge">): boolean {
   return change.merge?.state === "waiting" || change.merge?.state === "running"
 }
 
+// Whether nothing is left to merge, going by the change's latest merge (spec
+// change-merges, "Nothing left to merge"): it is in the base branch, also when
+// there was nothing to merge, or the clone no longer has the change's branch.
+// The server refuses another merge by the same rule (ChangeMerge#nothing_left).
+export function nothingLeftToMerge({ base_branch, merge }: Pick<Change, "base_branch" | "merge">): boolean {
+  if (merge?.state === "done") return merge.target_branch === base_branch
+  return merge?.state === "failed" && merge.failure?.reason === "branch_missing"
+}
+
 // Whether a merge alone can be asked for: of an archived change whose branch
-// is on some runner, with no merge open.
-export function canMerge(change: Pick<Change, "archived_at" | "workspace" | "merge">): boolean {
-  return change.archived_at !== null && change.workspace !== null && !mergeOpen(change)
+// is on some runner, with no merge open and something left to merge.
+export function canMerge(change: Pick<Change, "archived_at" | "base_branch" | "workspace" | "merge">): boolean {
+  return change.archived_at !== null && change.workspace !== null && !mergeOpen(change) && !nothingLeftToMerge(change)
 }
 
 // Where the latest merge of a change stands, as a message key; none when no

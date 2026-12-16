@@ -14,8 +14,9 @@ module GoalnerWorker
   #   as when uncommitted work is in the way.
   #
   # When the target branch moved between the two, it starts over. A branch
-  # whose changes the target already has leaves the target as it is, so a
-  # merge done twice, as after a crash, does no harm.
+  # that would change nothing in the target leaves it as it is (spec
+  # agent-worker, "Check before merging"), so a merge done twice, as after a
+  # crash, does no harm.
   class Merge
     # What became of a merge, as Goalner takes it: outcome is done, with the
     # commit the target branch is at now, or nil when there was nothing to
@@ -81,10 +82,10 @@ module GoalnerWorker
         output.strip if ok
       end
 
-      # The commit to move the target branch to from base, or nil when it
-      # already has everything.
+      # The commit to move the target branch to from base, or nil when the
+      # branch would change nothing there, by any strategy.
       def prepare(base, tip)
-        return if ancestor?(tip, base)
+        return if changes_nothing?(base, tip)
 
         case @strategy
         when "squash" then squash(base, tip)
@@ -94,20 +95,28 @@ module GoalnerWorker
         end
       end
 
-      def squash(base, tip)
-        tree = merged_tree(base, tip)
-        commit_tree(tree, [ base ], squash_message(base, tip)) unless tree == tree_of(base)
+      # Whether the branch as a whole would leave the target's files as they
+      # are (merged-branch-is-showing-merge-button design.md, decision 4).
+      # Only a clean result says so. After a conflict the strategy goes on:
+      # a rebase leaves out the commits the target already has, and may add
+      # the others without one.
+      def changes_nothing?(base, tip)
+        return true if ancestor?(tip, base)
+
+        output, _error, clean = merge_tree(base, tip)
+        clean && output.split("\0").first == tree_of(base)
       end
+
+      def squash(base, tip) = commit_tree(merged_tree(base, tip), [ base ], squash_message(base, tip))
 
       def merge(base, tip)
         return tip if ancestor?(base, tip)
 
-        tree = merged_tree(base, tip)
-        commit_tree(tree, [ base, tip ], "Merge branch '#{@branch}'\n") unless tree == tree_of(base)
+        commit_tree(merged_tree(base, tip), [ base, tip ], "Merge branch '#{@branch}'\n")
       end
 
       # The branch's commits one by one on top of base, as a cherry-pick of
-      # each would put them there.
+      # each would put them there, without those that change nothing.
       def rebase(base, tip)
         return tip if ancestor?(base, tip) && git!("rev-list", "--merges", "#{base}..#{tip}").empty?
 
@@ -126,12 +135,18 @@ module GoalnerWorker
       # Merges theirs into ours, from their merge base or from parent, and
       # returns the tree, or fails with the files that conflict.
       def merged_tree(ours, theirs, parent: nil, picking: false)
-        output, error, _ok, status = git("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", *("--merge-base=#{parent}" if parent), ours, theirs)
+        output, error, _ok, status = merge_tree(ours, theirs, parent:)
         tree, *files = output.split("\0")
         return tree if status.zero?
         raise Failed.new("error", error.strip) unless status == 1
 
         raise Failed.new("conflict", (log(theirs, "%h %s").strip if picking), files: files.reject(&:empty?).uniq)
+      end
+
+      # The merged tree, then the files that conflict. It writes only objects
+      # that nothing refers to, and so changes no branch and no file.
+      def merge_tree(ours, theirs, parent: nil)
+        git("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", *("--merge-base=#{parent}" if parent), ours, theirs)
       end
 
       def commit_tree(tree, parents, message, author = {})

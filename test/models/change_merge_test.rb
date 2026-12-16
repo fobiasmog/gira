@@ -1,6 +1,7 @@
 require "test_helper"
 
-# Spec change-merges; merge-to-main-button design.md, decisions 1 to 4.
+# Spec change-merges; merge-to-main-button design.md, decisions 1 to 4;
+# merged-branch-is-showing-merge-button design.md, decisions 1 to 3.
 # goal: one ("Bob", owner) and two.
 class ChangeMergeTest < ActiveSupport::TestCase
   COMMIT = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".freeze
@@ -85,6 +86,62 @@ class ChangeMergeTest < ActiveSupport::TestCase
     archive
 
     assert_refused(:strategy) { ask(strategy: "octopus") }
+  end
+
+  # Nothing left to merge
+
+  # A merge of the change that the laptop has finished with outcome.
+  def ended(target_branch: "main", **outcome)
+    ask(target_branch:)
+    ChangeMerge.take!(runner: @laptop).tap { |merge| merge.finish!(**outcome) }
+  end
+
+  def assert_nothing_left(kind)
+    %w[main release].each { |target_branch| assert_no_difference(-> { ChangeMerge.count }) { assert_refused(:base, kind) { ask(target_branch:) } } }
+  end
+
+  # What a member is told who asks for another.
+  def refusal = assert_raises(ActiveRecord::RecordInvalid) { ask(target_branch: "release") }.record.errors[:base]
+
+  test "merged into the base branch, with a commit or with nothing to merge: another is refused, into any branch" do
+    [ COMMIT, nil ].each do |commit|
+      @change = archive(create_change("merged-#{commit ? 'now' : 'before'}"))
+      ended(outcome: "done", commit:)
+
+      assert_nothing_left(:merged)
+      assert_equal [ "This change is already merged into main" ], refusal
+      assert_equal [ "Это изменение уже слито в main" ], I18n.with_locale(:ru) { refusal }
+    end
+  end
+
+  test "branch gone: another is refused, into any branch, whatever the target was" do
+    archive
+    ended(target_branch: "release", outcome: "failed", reason: "branch_missing")
+
+    assert_nothing_left(:branch_gone)
+    assert_equal [ "The runner's clone no longer has this change's branch" ], refusal
+    assert_equal [ "В клоне раннера больше нет ветки этого изменения" ], I18n.with_locale(:ru) { refusal }
+  end
+
+  test "merged into another branch, or nothing to merge there: the base branch can follow" do
+    archive
+    ended(target_branch: "release", outcome: "done", commit: COMMIT)
+    ended(target_branch: "release", outcome: "done")
+
+    merge = ask
+
+    assert_equal [ "waiting", "main" ], [ merge.state, merge.target_branch ]
+  end
+
+  test "any other failure, and a cancelled merge: another can be asked for" do
+    archive
+    reasons = ChangeMerge::FAILURE_REASONS - [ "branch_missing" ]
+
+    reasons.each { |reason| ended(outcome: "failed", reason:) }
+    ask.cancel!(by: @member)
+
+    assert_equal "waiting", ask.state
+    assert_equal [ *reasons, nil, nil ], @change.merges.order(:id).pluck(:failure_reason)
   end
 
   # Merges that cannot be done
@@ -334,13 +391,13 @@ class ChangeMergeTest < ActiveSupport::TestCase
 
   # Outcome of a merge
 
-  def running_merge
+  def running_merge(**options)
     archive
-    ask.tap { ChangeMerge.take!(runner: @laptop) }.reload
+    ask(**options).tap { ChangeMerge.take!(runner: @laptop) }.reload
   end
 
   test "done: with the commit, or with none when there was nothing to merge" do
-    merge = running_merge
+    merge = running_merge(target_branch: "release")
     merge.finish!(outcome: "done", commit: COMMIT.upcase)
 
     assert_equal [ "done", COMMIT, nil ], [ merge.reload.state, merge.commit_sha, merge.failure_reason ]

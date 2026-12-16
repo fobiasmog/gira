@@ -1,10 +1,10 @@
 import { mock, test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, mergeOpen, mergeStatus, mergeStrategy, nextStep, PHASE_GROUP_ORDER, phaseGroups, refresher, statusLine,
+  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, mergeOpen, mergeStatus, mergeStrategy, nextStep, nothingLeftToMerge, PHASE_GROUP_ORDER, phaseGroups, refresher, statusLine,
   threadEntries, typedChangeName, unfinished,
 } from "./changes.ts"
-import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, Merge, MergeState, ProjectAgent, UserCard, Workspace } from "../api/types.ts"
+import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, Merge, MergeFailureReason, MergeState, ProjectAgent, UserCard, Workspace } from "../api/types.ts"
 
 const columns = [{ id: 1, done: false }, { id: 2, done: false }, { id: 3, done: true }]
 
@@ -230,14 +230,32 @@ test("merge strategy: squash or merge by the checkbox, and rebase whatever it sa
 })
 
 test("a merge can be asked for on an archived change with a workspace and no open merge", () => {
-  assert.equal(canMerge({ archived_at: ARCHIVED, workspace, merge: null }), true)
-  for (const state of ["done", "failed", "cancelled"] as const) assert.equal(canMerge({ archived_at: ARCHIVED, workspace, merge: mergeIn(state) }), true)
+  const archived = { archived_at: ARCHIVED, base_branch: "main", workspace }
+  assert.equal(canMerge({ ...archived, merge: null }), true)
+  assert.equal(canMerge({ ...archived, merge: mergeIn("cancelled") }), true)
 
-  assert.equal(canMerge({ archived_at: null, workspace, merge: null }), false)
-  assert.equal(canMerge({ archived_at: ARCHIVED, workspace: null, merge: null }), false)
+  assert.equal(canMerge({ ...archived, archived_at: null, merge: null }), false)
+  assert.equal(canMerge({ ...archived, workspace: null, merge: null }), false)
   for (const state of ["waiting", "running"] as const) {
     assert.equal(mergeOpen({ merge: mergeIn(state) }), true)
-    assert.equal(canMerge({ archived_at: ARCHIVED, workspace, merge: mergeIn(state) }), false)
+    assert.equal(canMerge({ ...archived, merge: mergeIn(state) }), false)
+  }
+})
+
+test("nothing is left to merge once the branch is in the base branch, or gone; then no merge can be asked for", () => {
+  const archived = { archived_at: ARCHIVED, base_branch: "main", workspace }
+  const done = (target_branch: string, commit: string | null) => ({ ...mergeIn("done", commit), target_branch })
+  const failed = (reason: MergeFailureReason, target_branch = "main") => ({ ...mergeIn("failed"), target_branch, failure: { reason, files: [], detail: null } })
+
+  for (const merge of [done("main", "a1b2c3d"), done("main", null), failed("branch_missing"), failed("branch_missing", "release")]) {
+    assert.equal(nothingLeftToMerge({ base_branch: "main", merge }), true)
+    assert.equal(canMerge({ ...archived, merge }), false)
+  }
+
+  const others = (["conflict", "target_missing", "uncommitted", "target_in_use", "error"] as const).map((reason) => failed(reason))
+  for (const merge of [null, mergeIn("cancelled"), done("release", "a1b2c3d"), done("release", null), ...others]) {
+    assert.equal(nothingLeftToMerge({ base_branch: "main", merge }), false)
+    assert.equal(canMerge({ ...archived, merge }), true)
   }
 })
 

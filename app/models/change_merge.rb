@@ -5,6 +5,11 @@
 # open, and a change has at most one open merge, which the partial unique
 # index backs.
 #
+# Once the latest merge went into the change's base branch, or found that the
+# branch is gone, nothing is left to merge, and no other merge can be asked
+# for (#nothing_left; merged-branch-is-showing-merge-button design.md,
+# decisions 1 to 3). The client has the same rule (composables/changes.ts).
+#
 # Only people ask for merges, from a signed-in session. For an open change,
 # the merge is asked for together with its archive request, and waits until
 # that request is done: it can be taken once the change is archived, and is
@@ -58,16 +63,21 @@ class ChangeMerge < ApplicationRecord
   validates :failure_reason, inclusion: { in: FAILURE_REASONS }, if: -> { state == "failed" }
 
   # Asks to merge the branch of change into target_branch as by (spec
-  # change-merges, "Ask for a merge", "Merges that cannot be done" and
-  # "Archive and merge"). For an open change it asks for the archive request
-  # too, with the optional comment, and the merge waits for it; when either
-  # is refused, neither is created. An archived change takes no comment.
+  # change-merges, "Ask for a merge", "Nothing left to merge", "Merges that
+  # cannot be done" and "Archive and merge"). The latest merge is read once:
+  # an open one is always the latest, and one that ends meanwhile is seen
+  # either as open or as ended. For an open change it asks for the archive
+  # request too, with the optional comment, and the merge waits for it; when
+  # either is refused, neither is created. An archived change takes no
+  # comment.
   def self.ask!(change:, strategy:, target_branch:, by:, comment: nil)
     change.project.with_lock do
       change.reload
       merge = new(change:, strategy: strategy.to_s, target_branch: target_branch.to_s, requested_by: by)
       merge.validate
-      merge.errors.add(:base, :open_merge) if change.merges.unfinished.exists?
+      latest = change.latest_merge
+      merge.errors.add(:base, :open_merge) if latest&.unfinished?
+      merge.errors.add(:base, latest.nothing_left, branch: latest.target_branch) if latest&.nothing_left
       if change.workspace.nil?
         merge.errors.add(:base, :no_workspace)
       elsif change.workspace.runner.revoked?
@@ -93,6 +103,18 @@ class ChangeMerge < ApplicationRecord
           merge.update!(state: "running", taken_at: Time.current)
         end
     end
+  end
+
+  def unfinished? = OPEN_STATES.include?(state)
+
+  # Why nothing is left to merge of the change when this is its latest merge,
+  # or nil when another can be asked for (spec change-merges, "Nothing left
+  # to merge"): it is in its base branch, also when there was nothing to
+  # merge; or the runner's clone no longer has its branch.
+  def nothing_left
+    return :merged if state == "done" && target_branch == change.base_branch
+
+    :branch_gone if state == "failed" && failure_reason == "branch_missing"
   end
 
   # Finishes a running merge as its runner reports it (spec change-merges,

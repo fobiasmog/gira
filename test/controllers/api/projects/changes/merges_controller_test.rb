@@ -1,8 +1,9 @@
 require "test_helper"
 
-# Spec change-merges, "Ask for a merge", "Merges that cannot be done",
-# "Archive and merge" and "Cancel a merge"; merge-to-main-button design.md,
-# decision 2. goal: one (owner, "Bob") and two.
+# Spec change-merges, "Ask for a merge", "Nothing left to merge", "Merges that
+# cannot be done", "Archive and merge" and "Cancel a merge";
+# merge-to-main-button design.md, decision 2. goal: one (owner, "Bob") and
+# two.
 class Api::Projects::Changes::MergesControllerTest < ActionDispatch::IntegrationTest
   setup do
     @project = projects(:goal)
@@ -54,6 +55,36 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
     assert_response :unprocessable_content
     assert_equal [ "This change already has a merge that has not ended" ], fields["base"]
     assert_equal [ [ "main", "waiting" ] ], @change.merges.pluck(:target_branch, :state)
+  end
+
+  test "nothing left to merge: 422 that says why, and no merge" do
+    sign_in_as users(:one)
+    @change.archive!
+    refusals = {
+      { state: "done" } => "This change is already merged into main",
+      { state: "failed", failure_reason: "branch_missing" } => "The runner's clone no longer has this change's branch"
+    }
+
+    refusals.each do |outcome, text|
+      @change.merges.delete_all
+      @change.merges.create!(strategy: "squash", target_branch: "main", requested_by: users(:one), finished_at: Time.current, **outcome)
+      ask
+      assert_response :unprocessable_content
+      assert_equal [ text ], fields["base"]
+      assert_equal [ outcome[:state] ], @change.merges.pluck(:state)
+    end
+  end
+
+  test "a refusal for a member who reads Russian: 422 as well" do
+    users(:one).update!(lang: "ru")
+    sign_in_as users(:one)
+    @change.archive!
+    @change.merges.create!(strategy: "squash", target_branch: "main", requested_by: users(:one), state: "done", finished_at: Time.current)
+
+    ask
+
+    assert_response :unprocessable_content
+    assert fields["base"].present?
   end
 
   test "an invalid branch name: 422 on the target branch, and neither a request nor a merge" do

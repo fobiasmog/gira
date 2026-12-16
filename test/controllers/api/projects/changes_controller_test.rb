@@ -707,15 +707,15 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  def merge_of(change, by: users(:one), **outcome)
-    merge = ChangeMerge.ask!(change:, strategy: "squash", target_branch: "main", by:)
+  def merge_of(change, by: users(:one), target_branch: "main", **outcome)
+    merge = ChangeMerge.ask!(change:, strategy: "squash", target_branch:, by:)
     ChangeMerge.take!(runner: @laptop)
     merge.reload.finish!(**outcome)
   end
 
   test "failed merge: opening the change and the list show it as failed, with its target, reason, file and text" do
     change = archived_with_workspace
-    merge_of(change, outcome: "done", commit: MERGED)
+    merge_of(change, target_branch: "release", outcome: "done", commit: MERGED)
     failed = merge_of(change, by: users(:two), outcome: "failed", reason: "conflict", files: [ "app/models/task.rb" ], detail: "a1b2c3d Change the task")
 
     get api_project_change_path(@project, change)
@@ -746,11 +746,11 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
 
   test "merged: the history lists the member asking, and the merge as done with its commit, then a failed one with its reason" do
     @shown = archived_with_workspace
-    merge_of(@shown, outcome: "done", commit: MERGED)
+    merge_of(@shown, target_branch: "release", outcome: "done", commit: MERGED)
     merge_of(@shown, by: users(:two), outcome: "failed", reason: "conflict")
 
     assert_equal [
-      [ "User One", "asked", "main", "squash", nil, nil ], [ "User One", "done", "main", "squash", MERGED, nil ],
+      [ "User One", "asked", "release", "squash", nil, nil ], [ "User One", "done", "release", "squash", MERGED, nil ],
       [ "User Two", "asked", "main", "squash", nil, nil ], [ "User Two", "failed", "main", "squash", nil, "conflict" ]
     ], merge_lines
   end
