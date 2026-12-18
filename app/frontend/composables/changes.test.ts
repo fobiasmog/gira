@@ -20,8 +20,9 @@ test("unfinished cards: those not in the done column", () => {
   assert.equal(unfinished({ done: 2, total: 2 }), 0)
 })
 
-// Changes as the list gives them, newest first.
-const inList = (phase: ChangePhase, name: string, waiting = false) => ({ name, phase, waiting_for_people: waiting })
+// Changes as the list gives them, newest first; ideas with their place.
+const inList = (phase: ChangePhase, name: string, waiting = false, position: number | null = null) =>
+  ({ name, phase, waiting_for_people: waiting, position })
 const grouped = (groups: { phase: ChangePhase; changes: { name: string }[] }[]) =>
   groups.map((group) => [group.phase, group.changes.map((change) => change.name)])
 
@@ -34,15 +35,29 @@ test("phase groups: Done, Implementing, Proposed, Exploring, Idea, leaving out t
   ])
 })
 
-test("phase groups: in a group, the changes waiting for people first, each part in the list's order", () => {
+test("phase groups: in a group other than Idea, the changes waiting for people first, each part in the list's order", () => {
   const changes = [
-    inList("proposed", "newest"), inList("proposed", "waiting-new", true), inList("idea", "dark-mode"),
-    inList("proposed", "older"), inList("proposed", "waiting-old", true), inList("idea", "fix-login"),
+    inList("proposed", "newest"), inList("proposed", "waiting-new", true), inList("exploring", "dark-mode"),
+    inList("proposed", "older"), inList("proposed", "waiting-old", true), inList("exploring", "fix-login"),
   ]
 
   assert.deepEqual(grouped(phaseGroups(changes)), [
-    ["proposed", ["waiting-new", "waiting-old", "newest", "older"]], ["idea", ["dark-mode", "fix-login"]],
+    ["proposed", ["waiting-new", "waiting-old", "newest", "older"]], ["exploring", ["dark-mode", "fix-login"]],
   ])
+})
+
+test("phase groups: ideas in the order people set, whether or not they are waiting, whatever the list's order", () => {
+  const changes = [
+    inList("idea", "dark-mode", false, 2), inList("proposed", "export-csv"), inList("idea", "add-tags", true, 1), inList("idea", "fix-login", false, 0),
+  ]
+
+  assert.deepEqual(grouped(phaseGroups(changes)), [["proposed", ["export-csv"]], ["idea", ["fix-login", "add-tags", "dark-mode"]]])
+})
+
+test("phase groups: an idea with no place yet comes after the others, in the list's order", () => {
+  const changes = [inList("idea", "unplaced-a"), inList("idea", "dark-mode", false, 1), inList("idea", "unplaced-b"), inList("idea", "fix-login", false, 0)]
+
+  assert.deepEqual(grouped(phaseGroups(changes)), [["idea", ["fix-login", "dark-mode", "unplaced-a", "unplaced-b"]]])
 })
 
 test("phase groups: none for no change", () => {

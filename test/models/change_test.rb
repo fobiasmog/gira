@@ -250,7 +250,7 @@ class ChangeTest < ActiveSupport::TestCase
 
   test "the same idea again is no change, whatever the phase" do
     change = @project.project_changes.create!(name: "export-csv", idea: "First")
-    change.update_column(:phase, "proposed")
+    change.update_columns(phase: "proposed", position: nil)
 
     assert change.reload.update(idea: "First")
   end
@@ -454,7 +454,7 @@ class ChangeTest < ActiveSupport::TestCase
       assert_equal "idea", change.reload.phase
     end
     assert_empty change.events
-    assert_raises(ActiveRecord::StatementInvalid) { change.update_column(:phase, "done") }
+    assert_raises(ActiveRecord::StatementInvalid) { change.update_columns(phase: "done", position: nil) }
   end
 
   test "an archived change keeps its phase and cannot be moved or edited" do
@@ -567,5 +567,80 @@ class ChangeTest < ActiveSupport::TestCase
     result = Change::Import.new(project: projects(:goal), user: users(:one), name: "add-tags", artifacts: { "tasks" => "## 1. Tags\n\n- [ ] 1.1 Add tags\n" }).run!
 
     assert_equal "main", result.change.reload.base_branch
+  end
+
+  # Order of ideas (spec changes; sorting-ideas-on-changes-page design.md,
+  # decision 1)
+
+  def places(project = @project) = project.project_changes.order(:id).pluck(:name, :position).to_h
+
+  test "new idea first: a created idea goes to place 0, and the others move down" do
+    create_change("export-csv")
+    create_change("add-labels")
+
+    create_change("fix-login")
+
+    assert_equal({ "export-csv" => 2, "add-labels" => 1, "fix-login" => 0 }, places)
+    assert_equal %w[fix-login add-labels export-csv], @project.project_changes.ideas.pluck(:name)
+  end
+
+  test "an idea leaves the order when it moves out of Idea, and the ideas below it move up" do
+    fix = create_change("fix-login")
+    export = create_change("export-csv")
+    create_change("add-labels")
+
+    export.move_to!("exploring", by: users(:one))
+
+    assert_equal({ "fix-login" => 1, "export-csv" => nil, "add-labels" => 0 }, places)
+    fix.move_to!("proposed", by: users(:one))
+    assert_equal({ "fix-login" => nil, "export-csv" => nil, "add-labels" => 0 }, places)
+  end
+
+  test "moved back to Idea: first again, the other ideas one place further down" do
+    export = create_change("export-csv")
+    export.move_to!("exploring", by: users(:one))
+    create_change("add-labels")
+
+    export.move_to!("idea", by: users(:one))
+
+    assert_equal({ "export-csv" => 0, "add-labels" => 1 }, places)
+  end
+
+  test "an archived idea leaves the order, and archiving twice changes nothing" do
+    create_change("fix-login")
+    export = create_change("export-csv")
+    create_change("add-labels")
+
+    export.archive!
+    export.archive!
+
+    assert_equal({ "fix-login" => 1, "export-csv" => nil, "add-labels" => 0 }, places)
+  end
+
+  test "a change at work moving between phases has no place, and leaves the ideas as they are" do
+    create_change("add-labels")
+    export = create_change("export-csv")
+    export.move_to!("exploring", by: users(:one))
+
+    export.move_to!("implementing", by: users(:one))
+    export.archive!
+
+    assert_equal({ "add-labels" => 0, "export-csv" => nil }, places)
+  end
+
+  test "each project has its own order of ideas" do
+    create_change("add-labels")
+    create_change("theirs", project: projects(:side))
+
+    assert_equal({ "add-labels" => 0 }, places)
+    assert_equal({ "theirs" => 0 }, places(projects(:side)))
+  end
+
+  test "the database refuses a place for a change that is not an open idea" do
+    change = create_change("export-csv")
+
+    assert_raises(ActiveRecord::StatementInvalid) { ActiveRecord::Base.transaction(requires_new: true) { change.update_columns(phase: "proposed") } }
+    assert_raises(ActiveRecord::StatementInvalid) { ActiveRecord::Base.transaction(requires_new: true) { change.update_columns(archived_at: Time.current) } }
+    assert_equal [ "idea", 0 ], change.reload.values_at(:phase, :position)
   end
 end

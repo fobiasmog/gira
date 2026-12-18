@@ -123,6 +123,24 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert response.parsed_body.none? { |change| change.key?("active") }
   end
 
+  # Spec changes, "Order of ideas".
+  test "each change carries its place among the ideas, null when it is not an open idea; the list stays newest first" do
+    labels = create_change("add-labels")
+    travel 1.minute
+    create_change("export-csv")
+    travel 1.minute
+    create_change("fix-login").move_to!("proposed", by: users(:one))
+    labels.insert_at(0)
+
+    get api_project_changes_path(@project)
+
+    assert_response :success
+    assert_equal [ [ "fix-login", nil ], [ "export-csv", 1 ], [ "add-labels", 0 ] ], response.parsed_body.map { it.values_at("name", "position") }
+
+    get api_project_change_path(@project, "export-csv")
+    assert_equal 1, response.parsed_body["position"]
+  end
+
   test "archived changes, most recently archived first, with their archive time, and not among the open ones" do
     labels = create_change("add-labels")
     login = create_change("fix-login")
@@ -402,7 +420,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
 
   test "fixed once proposed: 422 on the idea, and the idea unchanged" do
     change = @project.project_changes.create!(name: "export-csv", idea: "First")
-    change.update_column(:phase, "proposed")
+    change.update_columns(phase: "proposed", position: nil)
 
     assert_no_difference -> { ChangeRequest.count } do
       update_change("export-csv", idea: "Second")
@@ -415,7 +433,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
 
   test "edit while exploring with no agent: restarted, and the explore request in the shared pool" do
     change = @project.project_changes.create!(name: "export-csv", idea: "First")
-    change.update_column(:phase, "exploring")
+    change.update_columns(phase: "exploring", position: nil)
 
     update_change("export-csv", idea: "Second")
 

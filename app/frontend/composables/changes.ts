@@ -33,16 +33,24 @@ export interface PhaseGroup<T> {
 }
 
 // Open changes grouped by their reported phase, in PHASE_GROUP_ORDER, leaving
-// out the phases with no change. In a group, the changes waiting for people
-// come first, then the others, each part in the given order: the list's
-// newest first.
-export function phaseGroups<T extends Pick<Change, "phase" | "waiting_for_people">>(changes: readonly T[]): PhaseGroup<T>[] {
+// out the phases with no change. The Idea group follows the order of ideas
+// that people set, by position (spec changes, "Order of ideas"). In every
+// other group, the changes waiting for people come first, then the others,
+// each part in the given order: the list's newest first.
+export function phaseGroups<T extends Pick<Change, "phase" | "waiting_for_people" | "position">>(changes: readonly T[]): PhaseGroup<T>[] {
   return PHASE_GROUP_ORDER
     .map((phase) => {
       const inPhase = changes.filter((change) => change.phase === phase)
+      if (phase === "idea") return { phase, changes: inOrderOfIdeas(inPhase) }
       return { phase, changes: [...inPhase.filter((change) => change.waiting_for_people), ...inPhase.filter((change) => !change.waiting_for_people)] }
     })
     .filter((group) => group.changes.length > 0)
+}
+
+// Ideas by position; one with no position yet keeps its place in the given
+// order, after those that have one.
+export function inOrderOfIdeas<T extends Pick<Change, "position">>(ideas: readonly T[]): T[] {
+  return [...ideas].sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity))
 }
 
 // A change name as it is typed: capitals become lowercase and spaces become

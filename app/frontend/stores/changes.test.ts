@@ -11,6 +11,10 @@ let server: Record<string, unknown>
 let calls: string[]
 let down: boolean
 let held: (() => void)[] | null
+// The writes it got, as "METHOD path" with their bodies, and whether it
+// refuses them.
+let writes: [string, unknown][]
+let refusing: boolean
 
 const OPEN = "/projects/1/changes?view=open"
 const ARCHIVED = "/projects/1/changes?view=archived"
@@ -20,7 +24,7 @@ const tasksOf = (id: Id) => `/projects/1/changes/${id}/tasks`
 const counts = (by_status: Record<string, number>): TaskCounts => ({ by_status, total: Object.values(by_status).reduce((sum, count) => sum + count, 0) })
 
 const change = (id: Id, fields: Partial<Change> = {}) =>
-  ({ id, name: `change-${id}`, archived_at: null, phase: "proposed", task_counts: counts({ "1": 1 }), request: null, agent: null, ...fields })
+  ({ id, name: `change-${id}`, archived_at: null, phase: "proposed", position: null, task_counts: counts({ "1": 1 }), request: null, agent: null, ...fields })
 
 const ids = (changes: { id: Id }[]) => changes.map(({ id }) => id)
 
@@ -36,8 +40,11 @@ function holding(run: () => Promise<void>) {
 beforeEach(() => {
   setActivePinia(createPinia())
   calls = []
+  writes = []
   down = false
+  refusing = false
   held = null
+  Object.assign(globalThis, { document: { querySelector: () => null } })
   server = {
     [OPEN]: [change(9), change(7)],
     [ARCHIVED]: [change(3, { archived_at: "2026-12-01T10:00:00Z" })],
@@ -48,8 +55,14 @@ beforeEach(() => {
     "/projects/2/changes?view=archived": [],
     "/projects/2/agents": [],
   }
-  globalThis.fetch = async (input) => {
+  globalThis.fetch = async (input, init) => {
     const path = String(input).replace(/^\/api/, "")
+    if (init?.method && init.method !== "GET") {
+      writes.push([`${init.method} ${path}`, JSON.parse(String(init.body))])
+      if (down) throw new TypeError("Failed to fetch")
+      const status = refusing ? 422 : 200
+      return new Response(JSON.stringify(refusing ? { error: { code: "validation_failed", fields: {} } } : {}), { status, headers: { "Content-Type": "application/json" } })
+    }
     calls.push(path)
     if (down) throw new TypeError("Failed to fetch")
     // The answer is what the server holds when it gets the request.
@@ -171,4 +184,71 @@ test("refresh: failing on a task list changes nothing either, so the next one lo
   server[tasksOf(9)] = [{ ...(tasks as object[])[0], status_id: 3 }]
   await store.refresh(1)
   assert.equal(store.tasks.get(9)![0]!.status_id, 3)
+})
+
+// Moving ideas (spec changes, "Move an idea in the order";
+// sorting-ideas-on-changes-page design.md, decision 5): ideas 9, 7 and 5 in
+// that order, and 3 at work.
+async function ideasLoaded() {
+  server[OPEN] = [change(9, { phase: "idea", position: 0 }), change(7, { phase: "idea", position: 1 }), change(3), change(5, { phase: "idea", position: 2 })]
+  const store = useChangesStore()
+  await store.load(1)
+  calls = []
+  return store
+}
+
+const places = (store: ReturnType<typeof useChangesStore>) => store.open.map(({ id, position }) => [id, position])
+
+test("move an idea: before the idea at its new place, every idea in its new place at once", async () => {
+  const store = await ideasLoaded()
+
+  const moving = store.moveChange(1, 5, 0)
+  assert.deepEqual(places(store), [[9, 1], [7, 2], [3, null], [5, 0]], "in place before the server answers")
+  await moving
+
+  assert.deepEqual(writes, [["PUT /projects/1/changes/5/placement", { before: 9 }]])
+  assert.deepEqual(places(store), [[9, 1], [7, 2], [3, null], [5, 0]])
+})
+
+test("move an idea to the end: after the last other idea", async () => {
+  const store = await ideasLoaded()
+
+  await store.moveChange(1, 9, 2)
+
+  assert.deepEqual(writes, [["PUT /projects/1/changes/9/placement", { after: 5 }]])
+  assert.deepEqual(places(store), [[9, 2], [7, 0], [3, null], [5, 1]])
+})
+
+test("move an idea: nothing is sent for a single idea, or to where it already is", async () => {
+  const store = await ideasLoaded()
+  await store.moveChange(1, 7, 1)
+  server[OPEN] = [change(9, { phase: "idea", position: 0 }), change(3)]
+  await store.load(1)
+  await store.moveChange(1, 9, 0)
+  await store.moveChange(1, 9, 1)
+
+  assert.deepEqual(writes, [])
+})
+
+test("move an idea: a refused or failed save puts every idea back, and rejects", async () => {
+  const store = await ideasLoaded()
+  refusing = true
+  await assert.rejects(store.moveChange(1, 5, 0), (error) => error instanceof ApiError && error.status === 422)
+  assert.deepEqual(places(store), [[9, 0], [7, 1], [3, null], [5, 2]])
+
+  refusing = false
+  down = true
+  await assert.rejects(store.moveChange(1, 9, 2), (error) => error instanceof ApiError && error.code === "network")
+  assert.deepEqual(places(store), [[9, 0], [7, 1], [3, null], [5, 2]])
+})
+
+test("move an idea: a refresh under way is dropped, so the old order does not come back", async () => {
+  const store = await ideasLoaded()
+  const refresh = holding(() => store.refresh(1))
+
+  await store.moveChange(1, 5, 0)
+  refresh.release()
+  await refresh.done
+
+  assert.deepEqual(places(store), [[9, 1], [7, 2], [3, null], [5, 0]])
 })

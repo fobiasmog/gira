@@ -1,9 +1,10 @@
 import { defineStore } from "pinia"
 import { ref } from "vue"
 import { activeAgents, agentsApi } from "../api/agents.ts"
-import { changesApi } from "../api/changes.ts"
+import { changesApi, type IdeaNeighbour } from "../api/changes.ts"
 import { tasksApi } from "../api/tasks.ts"
 import type { Change, Id, ProjectAgent, TaskCard, TaskCounts } from "../api/types.ts"
+import { inOrderOfIdeas } from "../composables/changes.ts"
 
 const agentsById = (agents: ProjectAgent[]) => new Map(activeAgents(agents).map((agent) => [agent.id, agent]))
 
@@ -91,6 +92,35 @@ export const useChangesStore = defineStore("changes", () => {
     return change
   }
 
+  // Moves an open idea to toIndex among the other ideas (spec changes, "Move
+  // an idea in the order"; sorting-ideas-on-changes-page design.md, decision
+  // 5). The ideas take their new places at once. The server is told the idea
+  // it goes just before, or the last other idea it goes after. A refresh
+  // under way while it saves is dropped, so that it cannot bring the old
+  // order back. A failed save puts every place back and rejects. Moving to
+  // where it is, or a single idea, sends nothing.
+  async function moveChange(id: Id, changeId: Id, toIndex: number) {
+    const ideas = inOrderOfIdeas(open.value.filter((change) => change.phase === "idea"))
+    const moved = ideas.find((change) => change.id === changeId)
+    if (!moved || ideas.indexOf(moved) === toIndex) return
+    const others = ideas.filter((change) => change !== moved)
+    if (others.length === 0) return
+    const next = others[toIndex]
+    const neighbour: IdeaNeighbour = next ? { before: next.id } : { after: others.at(-1)!.id }
+    const saved = ideas.map((change) => [change, change.position] as const)
+    others.splice(Math.min(toIndex, others.length), 0, moved)
+    others.forEach((change, place) => { change.position = place })
+    loads++
+    try {
+      await changesApi.place(id, changeId, neighbour)
+    } catch (error) {
+      saved.forEach(([change, position]) => { change.position = position })
+      throw error
+    } finally {
+      loads++
+    }
+  }
+
   // Into another open change; the task keeps its column.
   async function moveTask(id: Id, taskId: Id, changeId: Id): Promise<TaskCard> {
     const card = await tasksApi.setChange(id, taskId, changeId)
@@ -98,5 +128,5 @@ export const useChangesStore = defineStore("changes", () => {
     return card
   }
 
-  return { projectId, open, archived, agents, tasks, load, refresh, loadTasks, create, moveTask }
+  return { projectId, open, archived, agents, tasks, load, refresh, loadTasks, create, moveChange, moveTask }
 })

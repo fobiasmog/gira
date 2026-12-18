@@ -1,12 +1,16 @@
 require "application_system_test_case"
+require "support/drag_and_drop_helper"
 
 # Spec web-client: "Board change tabs", "Board addresses without a board",
 # "Board change summary", "Archiving a change", "Changes screen", "Moving tasks on the changes screen", "Archived
 # changes on the changes screen", "Agent at work on the changes screen",
 # "Changes screen kept up to date", "Changes grouped by phase", "Collapsible
 # phase groups", "Compact change headers", "Showing a change's tasks on the
-# changes screen" and "New change dialog".
+# changes screen", "New change dialog", "Drag ideas on the changes screen",
+# "Failed idea moves are rolled back" and "Keyboard moves of ideas".
 class ChangesTest < ApplicationSystemTestCase
+  include DragAndDropHelper
+
   setup do
     @project = projects(:goal)
     @user = users(:one)
@@ -1046,5 +1050,130 @@ class ChangesTest < ApplicationSystemTestCase
 
     assert_text "Change “fix-login” created"
     assert change_section("fix-login")
+  end
+
+  # Drag ideas on the changes screen (sorting-ideas-on-changes-page design.md,
+  # decision 6)
+
+  def changes_path = "/app/projects/#{@project.id}/changes"
+
+  def phase_group(name)
+    find(".phase-group") { |group| group.find(".phase-group__name").text == name }
+  end
+
+  def ideas_shown = phase_group("Idea").all("[data-drag-item=change] .change__name").map(&:text)
+
+  def idea_item(name) = find("[data-drag-item=change]", text: name) { |item| item.find(".change__name").text == name }
+
+  def idea_handle(name) = idea_item(name).find(".drag-handle", visible: :all)
+
+  def idea_list = phase_group("Idea").find("ul.changes")
+
+  # Ideas created oldest first, so each new one goes first: dark-mode,
+  # fix-login, add-tags; and export-csv at work, in Proposed.
+  def ideas_and_one_at_work
+    %w[add-tags fix-login dark-mode].each { |name| create_change(name) }
+    create_change("export-csv").move_to!("proposed", by: @user)
+    visit changes_path
+    assert_selector ".phase-group__name", text: "Idea"
+  end
+
+  test "drag an idea within the Idea group: it shows in its new place at once and stays there after a reload" do
+    ideas_and_one_at_work
+    assert_equal %w[dark-mode fix-login add-tags], ideas_shown
+
+    drag_and_drop(idea_handle("add-tags"), idea_list, before: idea_item("fix-login"))
+
+    assert_selector "[data-drag-item=change]:nth-child(2) .change__name", text: "add-tags"
+    assert_equal %w[dark-mode add-tags fix-login], ideas_shown
+    page.driver.browser.navigate.refresh
+    assert_selector ".phase-group__name", text: "Idea"
+    assert_equal %w[dark-mode add-tags fix-login], ideas_shown
+    assert_equal %w[dark-mode add-tags fix-login], @project.project_changes.ideas.pluck(:name)
+  end
+
+  test "changes at work have no drag handle, and a drop on another group sends nothing" do
+    ideas_and_one_at_work
+    watch_requests("/placement")
+
+    within(phase_group("Proposed")) do
+      assert_text "export-csv"
+      assert_no_selector ".drag-handle", visible: :all
+      assert_no_selector "[data-drag-item]"
+    end
+    drag_and_drop(idea_handle("fix-login"), phase_group("Proposed").find("ul.changes"))
+
+    assert_no_selector ".is-dragging"
+    assert_equal %w[dark-mode fix-login add-tags], ideas_shown
+    assert_equal 0, watched_requests
+  end
+
+  test "Escape during a drag leaves the idea where it was and sends nothing" do
+    ideas_and_one_at_work
+    watch_requests("/placement")
+
+    drag_and_cancel(idea_handle("dark-mode"), idea_list)
+
+    assert_no_selector ".drop-indicator"
+    assert_equal %w[dark-mode fix-login add-tags], ideas_shown
+    assert_equal 0, watched_requests
+  end
+
+  test "a failed save puts the idea back and says so" do
+    ideas_and_one_at_work
+    watch_requests("/placement", fail: true)
+
+    drag_and_drop(idea_handle("add-tags"), idea_list, before: idea_item("dark-mode"))
+
+    assert_text "The move could not be saved, so the item is back where it was."
+    assert_equal %w[dark-mode fix-login add-tags], ideas_shown
+    assert_equal 1, watched_requests
+    assert_equal %w[dark-mode fix-login add-tags], @project.project_changes.ideas.pluck(:name)
+  end
+
+  # Keyboard moves of ideas (design.md, decision 7)
+
+  def focus_name(name)
+    find(".change__name", text: name) { |link| link.text == name }.tap { |link| execute_script("arguments[0].focus()", link) }
+  end
+
+  def focused_text = evaluate_script("document.activeElement.textContent.trim()")
+
+  def announcement = find("[aria-live=polite][aria-atomic=true]", visible: :all).text(:all)
+
+  test "Alt+Up moves an idea one place up: saved, focus kept, and the move announced" do
+    ideas_and_one_at_work
+
+    focus_name("add-tags").send_keys([ :alt, :arrow_up ])
+
+    assert_selector "[data-drag-item=change]:nth-child(2) .change__name", text: "add-tags"
+    assert_equal %w[dark-mode add-tags fix-login], ideas_shown
+    assert_equal "add-tags", focused_text
+    assert_equal "add-tags moved to place 2 in Idea", announcement
+    assert_equal %w[dark-mode add-tags fix-login], @project.project_changes.ideas.pluck(:name)
+
+    focus_name("dark-mode").send_keys([ :alt, :arrow_down ])
+    assert_selector "[data-drag-item=change]:nth-child(2) .change__name", text: "dark-mode"
+    assert_equal %w[add-tags dark-mode fix-login], ideas_shown
+  end
+
+  test "Alt+Up at the top of the Idea group, or on a change at work, moves nothing and sends nothing" do
+    ideas_and_one_at_work
+    watch_requests("/placement")
+
+    focus_name("dark-mode").send_keys([ :alt, :arrow_up ])
+    focus_name("add-tags").send_keys([ :alt, :arrow_down ])
+    focus_name("export-csv").send_keys([ :alt, :arrow_up ])
+
+    assert_equal %w[dark-mode fix-login add-tags], ideas_shown
+    assert_equal 0, watched_requests
+  end
+
+  test "an idea's name is described by the keyboard hint; a change at work's is not" do
+    ideas_and_one_at_work
+
+    assert_equal "idea-hint", find(".change__name", text: "fix-login")["aria-describedby"]
+    assert_nil find(".change__name", text: "export-csv")["aria-describedby"]
+    assert_equal "Alt and the up and down arrows move this idea.", find("#idea-hint", visible: :all).text(:all)
   end
 end
