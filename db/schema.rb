@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_15_090000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_18_090000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -199,12 +199,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_090000) do
     t.datetime "agent_blocked_at"
     t.string "base_branch", default: "main", null: false
     t.uuid "agent_session_id"
+    t.integer "position"
     t.index ["agent_id"], name: "index_changes_on_agent_id"
     t.index ["agent_id"], name: "index_changes_on_agent_id_on", unique: true, where: "((agent_taken_at IS NOT NULL) AND (archived_at IS NULL))"
     t.index ["imported_by_id"], name: "index_changes_on_imported_by_id"
     t.index ["project_id", "name"], name: "index_changes_on_project_id_and_name_open", unique: true, where: "(archived_at IS NULL)"
+    t.index ["project_id", "position"], name: "index_changes_on_project_id_and_position"
     t.index ["project_id"], name: "index_changes_on_project_id"
     t.check_constraint "(agent_taken_at IS NULL OR agent_id IS NOT NULL) AND (agent_blocked_at IS NULL OR agent_taken_at IS NOT NULL)", name: "changes_agent"
+    t.check_constraint "\"position\" IS NULL OR phase::text = 'idea'::text AND archived_at IS NULL", name: "changes_position"
     t.check_constraint "agent_session_id IS NULL OR agent_taken_at IS NOT NULL", name: "changes_agent_session"
     t.check_constraint "phase::text = ANY (ARRAY['idea'::character varying::text, 'exploring'::character varying::text, 'proposed'::character varying::text, 'implementing'::character varying::text])", name: "changes_phase"
   end

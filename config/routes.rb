@@ -111,6 +111,8 @@ Rails.application.routes.draw do
         resources :changes, only: %i[index show create update] do
           scope module: :changes do
             resource :archival, only: :create
+            # Session only, and not in the API document: the order of ideas.
+            resource :placement, only: :update
             resources :tasks, only: :index
             resource :file, only: :show
             resources :comments, only: %i[index create]

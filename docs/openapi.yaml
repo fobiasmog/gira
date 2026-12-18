@@ -2021,7 +2021,7 @@ components:
 
     ChangeFields:
       type: object
-      required: [id, name, archived_at, phase, base_branch, waiting_for_people, task_counts, request, agent, workspace, merge]
+      required: [id, name, archived_at, phase, position, base_branch, waiting_for_people, task_counts, request, agent, workspace, merge]
       properties:
         id: { type: integer }
         name:
@@ -2033,6 +2033,13 @@ components:
           description: When the change was archived; `null` while it is open.
         phase:
           $ref: "#/components/schemas/ChangePhase"
+        position:
+          type: [integer, "null"]
+          minimum: 0
+          description: |
+            The change's place in the order of the project's ideas, which
+            people set on the changes screen, from 0; `null` for a change that
+            is not an open idea. Lists of open changes stay newest first.
         base_branch:
           $ref: "#/components/schemas/BaseBranch"
         waiting_for_people:

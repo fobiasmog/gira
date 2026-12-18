@@ -47,7 +47,7 @@ class ChangeRequestTest < ActiveSupport::TestCase
 
   test "the database refuses one agent on two open changes, and an archived change does not count" do
     archived = put_on(create_change("fix-login"), @fish)
-    archived.update_column(:archived_at, Time.current)
+    archived.update_columns(archived_at: Time.current, position: nil)
     put_on(create_change("export-csv"), @fish)
 
     tags = create_change("add-tags")
@@ -320,6 +320,19 @@ class ChangeRequestTest < ActiveSupport::TestCase
     assert_equal [ [ "phase", "implementing", @fish ] ], change.events.map { |event| [ event.kind, event.phase, event.actor ] }
   end
 
+  # Spec changes, "Order of ideas".
+  test "taking the explore request of an idea takes it out of the order of ideas, and the rest close up" do
+    create_change("fix-login")
+    export = create_change("export-csv")
+    create_change("add-labels")
+    ask(export, "explore")
+
+    take(@fish)
+
+    assert_equal({ "fix-login" => 1, "export-csv" => nil, "add-labels" => 0 }, @project.project_changes.pluck(:name, :position).to_h)
+    assert_equal "exploring", export.reload.phase
+  end
+
   test "explore moves only a change in Idea; other kinds leave the phase" do
     exploring = put_on(create_change("export-csv", phase: "proposed"), @fish)
     ask(exploring, "explore")
@@ -335,7 +348,7 @@ class ChangeRequestTest < ActiveSupport::TestCase
 
   test "requests of archived changes and of other projects are never taken" do
     ask(create_change("export-csv"), "explore")
-    @project.project_changes.find_by!(name: "export-csv").update_column(:archived_at, Time.current)
+    @project.project_changes.find_by!(name: "export-csv").update_columns(archived_at: Time.current, position: nil)
     projects(:side).memberships.create!(user: @fish)
     ask(projects(:side).project_changes.create!(name: "theirs"), "explore", by: users(:two))
 

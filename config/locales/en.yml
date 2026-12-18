@@ -234,6 +234,8 @@ en:
           attributes:
             base:
               archived: Archived changes cannot be changed
+              not_an_idea: Only open ideas have a place in the order of ideas
+              before_or_after: Name either the idea to go before or the one to go after
             idea:
               fixed: is fixed once exploring starts; write in the thread instead
               restart_alone: restarts exploring in Exploring, so it cannot change together with the phase or the agent
@@ -242,6 +244,10 @@ en:
             agent:
               not_an_agent: must be an agent of the project that is not deleted
               on_the_change: is on the change; release it first
+            before:
+              not_an_idea: must be another open idea of the project
+            after:
+              not_an_idea: must be another open idea of the project
         change_merge:
           attributes:
             base:

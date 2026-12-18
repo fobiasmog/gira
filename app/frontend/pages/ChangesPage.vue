@@ -10,6 +10,8 @@ import WaitingMarker from "../components/changes/WaitingMarker.vue"
 import WorkingMarker from "../components/changes/WorkingMarker.vue"
 import type { Change, ChangePhase, Id, TaskCard } from "../api/types.ts"
 import { agentAtWork, phaseGroups, refresher } from "../composables/changes.ts"
+import { useBoardMove } from "../composables/useBoardMove.ts"
+import { useDragSort, type DragMove } from "../composables/useDragSort.ts"
 import { changeLocation } from "../router/routes.ts"
 import { OTHER_TAB, useBoardStore } from "../stores/board.ts"
 import { useChangesStore } from "../stores/changes.ts"
@@ -25,7 +27,8 @@ import { formatDate } from "../i18n/format.ts"
 // at work on the changes screen"). Open changes are grouped by phase under a
 // heading with their count ("Changes grouped by phase"). While it is shown,
 // the screen follows what happens to the changes elsewhere ("Changes screen
-// kept up to date").
+// kept up to date"). Ideas, and only ideas, can be dragged into the order
+// people set ("Drag ideas on the changes screen").
 const props = defineProps<{ projectId: number }>()
 const store = useChangesStore()
 const { open, archived } = storeToRefs(store)
@@ -113,6 +116,35 @@ async function moveTask(task: TaskCard, target: Change) {
   }
 }
 
+// Dragging ideas (sorting-ideas-on-changes-page design.md, decision 6): the
+// Idea group is the only container, and its changes the only ones with a
+// handle. A failed save puts the idea back and says so (useBoardMove).
+const runMove = useBoardMove()
+const ideaDrag = useDragSort({
+  group: "change",
+  axis: "y",
+  onMove: (move: DragMove) => runMove(() => store.moveChange(props.projectId, move.id, move.toIndex)),
+})
+const ideaIds = computed(() => groups.value.find((group) => group.phase === "idea")?.changes.map((change) => change.id) ?? [])
+const ideaIndicator = computed(() => ideaDrag.indicatorIn("idea", ideaIds.value))
+const isIdea = (change: Change) => change.phase === "idea"
+
+// Alt+Up and Alt+Down on an idea's name move it one place in the Idea group,
+// saved like a drag ("Keyboard moves of ideas"; design.md, decision 7). At
+// either end, and on any other change, they do nothing. Focus stays on the
+// name, and the move is announced.
+function onIdeaKey(event: KeyboardEvent, change: Change, index: number) {
+  const move = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+  if (!move || !isIdea(change) || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
+  const toIndex = index + (event.key === "ArrowUp" ? -1 : 1)
+  if (toIndex < 0 || toIndex >= ideaIds.value.length) return
+  event.preventDefault()
+  void runMove(() => store.moveChange(props.projectId, change.id, toIndex), () => {
+    document.querySelector<HTMLElement>(`[data-drag-id="${change.id}"] .change__name`)?.focus()
+    void ui.announce(t("changes.ideaMovedTo", { name: change.name, position: toIndex + 1 }))
+  })
+}
+
 const creating = ref(false)
 const createChange = (name: string, idea: string, agent: Id | null) => store.create(props.projectId, name, idea, agent)
 </script>
@@ -124,6 +156,7 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
       <button type="button" class="button" @click="creating = true"><AppIcon name="add" />{{ t("changes.new") }}</button>
     </header>
     <p class="muted">{{ t("changes.info") }}</p>
+    <span id="idea-hint" class="visually-hidden">{{ t("changes.keyboardHint") }}</span>
 
     <ul v-if="open.length" role="list" class="phase-groups">
       <li v-for="group in groups" :key="group.phase" class="phase-group">
@@ -142,67 +175,95 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
             </span>
           </button>
         </h2>
-        <ul v-show="isGroupOpen(group.phase)" :id="`phase-${group.phase}`" role="list" class="changes">
-          <li v-for="change in group.changes" :key="change.id" class="change panel">
-            <header class="change__header row row--wrap">
-              <h3 class="change__title">
-                <RouterLink :to="changeLocation(projectId, change)" class="change__name">{{ change.name }}</RouterLink>
-              </h3>
-              <WorkingMarker v-if="workAtHand.has(change.id)" :work="workAtHand.get(change.id)!" />
-              <WaitingMarker v-if="change.waiting_for_people" />
-              <span class="small muted">{{ tc("changes.total", change.task_counts.total) }}</span>
-              <button
-                v-if="hasTasks(change)"
-                type="button"
-                class="button button--text change__toggle"
-                :aria-expanded="isShown(change)"
-                :aria-controls="`change-${change.id}-tasks`"
-                :aria-label="t(isShown(change) ? 'changes.hideTasksOf' : 'changes.showTasksOf', { name: change.name })"
-                @click="toggle(change)"
-              >
-                {{ t(isShown(change) ? "changes.hideTasks" : "changes.showTasks") }}
-              </button>
-            </header>
+        <ul
+          v-show="isGroupOpen(group.phase)"
+          :id="`phase-${group.phase}`"
+          role="list"
+          class="changes"
+          v-bind="group.phase === 'idea' ? ideaDrag.container('idea') : {}"
+        >
+          <template v-for="(change, index) in group.changes" :key="change.id">
+            <li v-if="group.phase === 'idea' && ideaIndicator?.beforeId === change.id" class="drop-indicator" aria-hidden="true" />
+            <li
+              class="change panel"
+              :class="{ 'is-dragging': ideaDrag.draggingId.value === change.id }"
+              v-bind="isIdea(change) ? { 'data-drag-item': 'change', 'data-drag-id': change.id, style: { viewTransitionName: `change-${change.id}` } } : {}"
+            >
+              <header class="change__header row row--wrap">
+                <span
+                  v-if="isIdea(change)"
+                  class="drag-handle change__handle"
+                  v-bind="ideaDrag.handle(change.id, 'idea', index)"
+                  :title="t('changes.moveHandle', { name: change.name })"
+                  aria-hidden="true"
+                >
+                  <AppIcon name="drag_indicator" :size="18" />
+                </span>
+                <h3 class="change__title">
+                  <RouterLink
+                    :to="changeLocation(projectId, change)"
+                    class="change__name"
+                    :aria-describedby="isIdea(change) ? 'idea-hint' : undefined"
+                    @keydown="onIdeaKey($event, change, index)"
+                  >{{ change.name }}</RouterLink>
+                </h3>
+                <WorkingMarker v-if="workAtHand.has(change.id)" :work="workAtHand.get(change.id)!" />
+                <WaitingMarker v-if="change.waiting_for_people" />
+                <span class="small muted">{{ tc("changes.total", change.task_counts.total) }}</span>
+                <button
+                  v-if="hasTasks(change)"
+                  type="button"
+                  class="button button--text change__toggle"
+                  :aria-expanded="isShown(change)"
+                  :aria-controls="`change-${change.id}-tasks`"
+                  :aria-label="t(isShown(change) ? 'changes.hideTasksOf' : 'changes.showTasksOf', { name: change.name })"
+                  @click="toggle(change)"
+                >
+                  {{ t(isShown(change) ? "changes.hideTasks" : "changes.showTasks") }}
+                </button>
+              </header>
 
-            <div v-show="isShown(change)" :id="`change-${change.id}-tasks`" class="change__body">
-              <template v-if="store.tasks.get(change.id)">
-                <ol v-if="store.tasks.get(change.id)!.length" role="list" class="row-list">
-                  <li v-for="task in store.tasks.get(change.id)" :key="task.id" :class="{ 'change-task--done': isDone(task) }">
-                    <TaskRow v-bind="rowProps(task)">
-                      <template #actions>
-                        <span v-if="isDone(task)" class="chip">{{ t("changes.done") }}</span>
-                        <!-- tasks.md keeps its cards in their change (spec changes, "Tasks in a change"). -->
-                        <span v-if="task.in_tasks_md" class="chip" :title="t('task.changeFixed')">tasks.md</span>
-                        <AppMenu v-else-if="otherChanges(change).length" :label="t('changes.moveTask', { key: task.key })" align="end">
-                          <template #trigger="{ id, expanded }">
-                            <button
-                              type="button"
-                              class="button button--secondary move-button"
-                              :popovertarget="id"
-                              :aria-expanded="expanded"
-                              :aria-label="t('changes.moveTask', { key: task.key })"
-                            >
-                              {{ t("changes.move") }}<AppIcon name="expand_more" :size="18" />
-                            </button>
-                          </template>
-                          <template #default="{ close }">
-                            <p :id="`move-${task.id}-changes`" class="menu__heading">{{ t("changes.toChange") }}</p>
-                            <div role="group" :aria-labelledby="`move-${task.id}-changes`">
-                              <button v-for="target in otherChanges(change)" :key="target.id" type="button" class="menu__item" @click="close(); moveTask(task, target)">
-                                <AppIcon name="flag" />{{ target.name }}
+              <div v-show="isShown(change)" :id="`change-${change.id}-tasks`" class="change__body">
+                <template v-if="store.tasks.get(change.id)">
+                  <ol v-if="store.tasks.get(change.id)!.length" role="list" class="row-list">
+                    <li v-for="task in store.tasks.get(change.id)" :key="task.id" :class="{ 'change-task--done': isDone(task) }">
+                      <TaskRow v-bind="rowProps(task)">
+                        <template #actions>
+                          <span v-if="isDone(task)" class="chip">{{ t("changes.done") }}</span>
+                          <!-- tasks.md keeps its cards in their change (spec changes, "Tasks in a change"). -->
+                          <span v-if="task.in_tasks_md" class="chip" :title="t('task.changeFixed')">tasks.md</span>
+                          <AppMenu v-else-if="otherChanges(change).length" :label="t('changes.moveTask', { key: task.key })" align="end">
+                            <template #trigger="{ id, expanded }">
+                              <button
+                                type="button"
+                                class="button button--secondary move-button"
+                                :popovertarget="id"
+                                :aria-expanded="expanded"
+                                :aria-label="t('changes.moveTask', { key: task.key })"
+                              >
+                                {{ t("changes.move") }}<AppIcon name="expand_more" :size="18" />
                               </button>
-                            </div>
-                          </template>
-                        </AppMenu>
-                      </template>
-                    </TaskRow>
-                  </li>
-                </ol>
-                <p v-else class="small muted">{{ t("changes.noTasks") }}</p>
-              </template>
-              <p v-else class="small muted">{{ t("common.loading") }}</p>
-            </div>
-          </li>
+                            </template>
+                            <template #default="{ close }">
+                              <p :id="`move-${task.id}-changes`" class="menu__heading">{{ t("changes.toChange") }}</p>
+                              <div role="group" :aria-labelledby="`move-${task.id}-changes`">
+                                <button v-for="target in otherChanges(change)" :key="target.id" type="button" class="menu__item" @click="close(); moveTask(task, target)">
+                                  <AppIcon name="flag" />{{ target.name }}
+                                </button>
+                              </div>
+                            </template>
+                          </AppMenu>
+                        </template>
+                      </TaskRow>
+                    </li>
+                  </ol>
+                  <p v-else class="small muted">{{ t("changes.noTasks") }}</p>
+                </template>
+                <p v-else class="small muted">{{ t("common.loading") }}</p>
+              </div>
+            </li>
+          </template>
+          <li v-if="group.phase === 'idea' && ideaIndicator?.beforeId === null" class="drop-indicator" aria-hidden="true" />
         </ul>
       </li>
     </ul>
@@ -292,6 +353,9 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
 
 /* As high as "Show tasks", which a change without tasks does not have. */
 .change__header { min-block-size: 32px; }
+/* An idea's drag handle, at the start of its header (as in the board list). */
+.change__handle { margin-inline-start: calc(-1 * var(--space-2)); }
+.change.is-dragging { opacity: 0.4; }
 .change__title { min-inline-size: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
 
 /* "Show tasks", at the end of the line. */

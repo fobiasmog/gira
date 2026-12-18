@@ -24,6 +24,9 @@ export interface MergeFields {
   comment?: string
 }
 
+// The idea a moved idea goes just before, or just after.
+export type IdeaNeighbour = { before: Id } | { after: Id }
+
 export const changesApi = {
   // Open changes newest first; archived ones most recently archived first.
   list: (projectId: Id, view: "open" | "archived" = "open") => api.get<Change[]>(base(projectId), { view }),
@@ -34,6 +37,9 @@ export const changesApi = {
   // The idea, while the change is in Idea, and the phase.
   update: (projectId: Id, ref: Id | string, fields: ChangeFields) => api.patch<ChangeDetail>(one(projectId, ref), fields),
   archive: (projectId: Id, ref: Id | string) => api.post<Change>(`${one(projectId, ref)}/archival`),
+  // Moves an open idea just before or just after another open idea, by id
+  // (spec changes, "Move an idea in the order").
+  place: (projectId: Id, ref: Id | string, neighbour: IdeaNeighbour) => api.put<Change>(`${one(projectId, ref)}/placement`, neighbour),
   // Asks for a step, with the comment field's text, if any, as its comment.
   askStep: (projectId: Id, ref: Id | string, kind: AskableKind, comment = "") =>
     api.post<ChangeRequest>(`${one(projectId, ref)}/requests`, comment.trim() ? { kind, comment } : { kind }),

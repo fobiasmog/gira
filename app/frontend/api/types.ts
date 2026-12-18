@@ -136,6 +136,9 @@ export type ChosenPhase = Exclude<ChangePhase, "done">
 export interface Change extends ChangeReference {
   archived_at: Timestamp | null
   phase: ChangePhase
+  // Its place in the order of the project's ideas, from 0 (spec changes,
+  // "Order of ideas"); null for a change that is not an open idea.
+  position: number | null
   // Its agent's context is full, or it has no open request and the newest
   // comment of its thread was written by an agent.
   waiting_for_people: boolean

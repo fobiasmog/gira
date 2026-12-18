@@ -28,6 +28,10 @@
 #
 # People can have the branch of its workspace merged, when they archive the
 # change or later (ChangeMerge); at most one of its merges is open.
+#
+# A project's open ideas have one order that people set (spec changes,
+# "Order of ideas"; sorting-ideas-on-changes-page design.md, decision 1): a
+# position from 0, and nil for every other change (#keep_order_of_ideas).
 class Change < ApplicationRecord
   NAME_FORMAT = /\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
   NAME_LIMIT = 100
@@ -57,9 +61,15 @@ class Change < ApplicationRecord
   # The agent's user, picked or on the change.
   belongs_to :agent, class_name: "User", optional: true
 
+  # Contiguous positions from 0 among the project's open ideas. No change
+  # goes into the list by itself: #keep_order_of_ideas puts it there.
+  acts_as_list scope: :project, top_of_list: 0, add_new_at: nil
+
   scope :kept, -> { where(archived_at: nil) }
   scope :archived, -> { where.not(archived_at: nil) }
   scope :newest_first, -> { order(created_at: :desc, id: :desc) }
+  # The project's open ideas, in the order people set.
+  scope :ideas, -> { kept.where(phase: "idea").order(:position, :id) }
   # The changes an agent is on, open or archived.
   scope :on_by, ->(agent) { where(agent_id: agent.id).where.not(agent_taken_at: nil) }
 
@@ -76,6 +86,10 @@ class Change < ApplicationRecord
 
   # No idea is an empty idea.
   normalizes :idea, with: ->(idea) { idea.presence }
+
+  # Before acts_as_list's create and update callbacks, which shift the other
+  # ideas down when this one takes position 0.
+  before_save :keep_order_of_ideas
 
   # The files of its requests' tool results go with the change, once its
   # rows are gone for good (add-tool-results-to-run-log design.md, decision
@@ -143,6 +157,48 @@ class Change < ApplicationRecord
 
   def archived?
     archived_at.present?
+  end
+
+  # Whether it is in the order of ideas: open, and in the phase Idea.
+  def open_idea?
+    phase == "idea" && !archived?
+  end
+
+  # Under the project's lock, moves this open idea to just before, or just
+  # after, another open idea of the project, given by id in exactly one of
+  # before and after (spec changes, "Move an idea in the order";
+  # sorting-ideas-on-changes-page design.md, decision 2). A refusal raises
+  # RecordInvalid with the error on base, before or after, and changes
+  # nothing.
+  def place!(before: nil, after: nil)
+    project.with_lock do
+      reload
+      errors.clear
+      @before, @after = before, after
+      errors.add(:base, :not_an_idea) unless open_idea?
+      errors.add(:base, :before_or_after) if before.nil? == after.nil?
+      raise ActiveRecord::RecordInvalid, self if errors.any?
+
+      side, neighbour = before.nil? ? [ :after, after ] : [ :before, before ]
+      others = project.project_changes.ideas.where.not(id:).ids
+      index = others.index(self.class.id_from(neighbour))
+      if index.nil?
+        errors.add(side, :not_an_idea)
+        raise ActiveRecord::RecordInvalid, self
+      end
+
+      insert_at!(side == :after ? index + 1 : index)
+    end
+  end
+
+  # What #place! was given, which its errors on before and after read.
+  attr_reader :before, :after
+
+  # An id given as an integer or as digits, or nil for anything else.
+  def self.id_from(value)
+    return value if value.is_a?(Integer)
+
+    value.to_i if value.is_a?(String) && ID_FORMAT.match?(value)
   end
 
   def phase_reported(task_counts: self.task_counts, done_status_id: project.done_status&.id)
@@ -290,6 +346,20 @@ class Change < ApplicationRecord
   private
     def remove_tool_results
       ToolResultFile.remove(id)
+    end
+
+    # A change that becomes an open idea, created as one or moved back to
+    # Idea, goes first, and acts_as_list moves the other ideas down. One that
+    # stops being an open idea, by a phase move or by archiving, leaves the
+    # order in the same update, and the ideas below it move up. Every path
+    # that does either holds the project's lock.
+    def keep_order_of_ideas
+      if open_idea?
+        self.position = acts_as_list_top if position.nil?
+      elsif (place = position_in_database)
+        Change.where(project_id:).where("position > ?", place).update_all("position = position - 1")
+        self.position = nil
+      end
     end
 
     # Later corrections go into the thread, where an agent sees them as new

@@ -6,7 +6,7 @@ import { dropIndex, edgeScrollDelta, isNoop } from "./dragMath.ts"
 // container(key); drags start only from elements bound with handle(...).
 // The DOM is never moved: Vue renders the result of onMove.
 
-export type DragGroup = "column" | "card" | "row"
+export type DragGroup = "column" | "card" | "row" | "change"
 export type ContainerKey = string | number
 
 export interface DragMove {

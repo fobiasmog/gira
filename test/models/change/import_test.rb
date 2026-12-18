@@ -516,6 +516,28 @@ class Change::ImportTest < ActiveSupport::TestCase
     assert_equal %w[import phase], export.events.map(&:kind)
   end
 
+  # Spec changes, "Order of ideas".
+  test "a change an import creates has no place, and every idea keeps its place" do
+    @project.project_changes.create!(name: "fix-login")
+    @project.project_changes.create!(name: "add-tags")
+
+    change = import(LABELS).change
+
+    assert_nil change.reload.position
+    assert_equal({ "fix-login" => 1, "add-tags" => 0, "add-labels" => nil }, @project.project_changes.pluck(:name, :position).to_h)
+  end
+
+  test "an import that moves an idea to Proposed takes it out of the order of ideas" do
+    @project.project_changes.create!(name: "fix-login")
+    export = @project.project_changes.create!(name: "export-csv")
+    @project.project_changes.create!(name: "add-tags")
+
+    import(LABELS, name: "export-csv")
+
+    assert_equal({ "fix-login" => 1, "export-csv" => nil, "add-tags" => 0 }, @project.project_changes.pluck(:name, :position).to_h)
+    assert_equal "proposed", export.reload.phase
+  end
+
   test "import during implementation: the phase stays, and the new item becomes a subtask" do
     change = import(LABELS).change
     change.move_to!("implementing", by: users(:one))

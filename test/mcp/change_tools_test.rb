@@ -54,6 +54,19 @@ class McpChangeToolsTest < McpIntegrationTest
     assert_match(/create\s+it first \(`createChange`\) or let the first import create it/, tools.fetch("importOpenspecChange")["description"])
   end
 
+  # Spec changes, "Moving an idea needs a session" and "Order of ideas".
+  test "no tool moves an idea in the order, and the change tools list each change with its place" do
+    project = projects(:goal)
+    project.project_changes.create!(name: "fix-login")
+    project.project_changes.create!(name: "export-csv").move_to!("proposed", by: users(:one))
+    project.project_changes.create!(name: "add-labels")
+
+    assert_empty listed_tools.values.select { |tool| tool["description"].include?("/placement") && tool["description"].include?("/changes/") }
+    listed = body(call_tool("listChanges", { project_id: project.id })).map { it.values_at("name", "position") }
+    assert_equal [ [ "add-labels", 0 ], [ "export-csv", nil ], [ "fix-login", 1 ] ], listed
+    assert_equal 1, body(call_tool("showChange", { project_id: project.id, id: "fix-login" }))["position"]
+  end
+
   test "a read-only connection sees only the reading tools" do
     names = listed_tools(token: read_only_connection).keys
 
