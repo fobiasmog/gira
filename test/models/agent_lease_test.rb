@@ -1,9 +1,9 @@
 require "test_helper"
 
-# Spec agent-runners, "Lease an agent", "One lease per agent", "Run tokens"
-# and "Renewing and ending a lease"; spec agents, "Issue agent tokens" and
-# "List and revoke agent tokens"; add-runners-and-workspaces design.md,
-# decision 2.
+# Spec agent-runners, "Lease an agent", "One lease per agent", "Run tokens",
+# "Renewing and ending a lease" and "Clones of a lease"; spec agents, "Issue
+# agent tokens" and "List and revoke agent tokens";
+# add-runners-and-workspaces design.md, decision 2.
 class AgentLeaseTest < ActiveSupport::TestCase
   setup do
     @bob = users(:one)
@@ -83,6 +83,38 @@ class AgentLeaseTest < ActiveSupport::TestCase
     assert_equal session, change.reload.agent_session_id
   end
 
+  test "an agent on two changes without a session gets one for each, each its own" do
+    export = put_on(@project.project_changes.create!(name: "export-csv"))
+    tags = put_on(@project.project_changes.create!(name: "add-tags"))
+
+    lease
+
+    sessions = [ export.reload.agent_session_id, tags.reload.agent_session_id ]
+    assert(sessions.all? { it.match?(/\A\h{8}-\h{4}-4\h{3}-[89ab]\h{3}-\h{12}\z/) })
+    assert_equal 2, sessions.uniq.size
+  end
+
+  # Clones of a lease (agents-can-switch-between-changes design.md, decision
+  # 10). Api::Runners::LeasesController picks the ids among the projects the
+  # run token reaches; leases_controller_test.rb covers "Project out of
+  # reach".
+
+  test "clones named: the lease keeps the projects it has clones of, and the next lease its own" do
+    ops = Project.create!(title: "Ops", short_name: "OPS", owner: @bob).tap { it.memberships.create!(user: @fish.user) }
+
+    first = AgentLease.lease!(agent: @fish, runner: @laptop, cloned_project_ids: [ @project.id ])
+    assert_equal [ @project.id ], first.reload.cloned_project_ids
+
+    second = AgentLease.lease!(agent: @fish, runner: @laptop, cloned_project_ids: [ @project.id, ops.id ])
+    assert_equal [ @project.id, ops.id ], second.reload.cloned_project_ids
+    assert_equal [ @project.id ], first.reload.cloned_project_ids
+  end
+
+  test "clones not named: the lease's clones are unknown, and naming none is not the same" do
+    assert_nil lease.reload.cloned_project_ids
+    assert_equal [], AgentLease.lease!(agent: @fish, runner: @laptop, cloned_project_ids: []).reload.cloned_project_ids
+  end
+
   # One lease per agent
 
   test "leased to another runner: refused with agent_leased, naming that runner and since when, and Fish keeps its lease" do
@@ -128,6 +160,16 @@ class AgentLeaseTest < ActiveSupport::TestCase
     assert_equal "laptop", error.details[:runner]
     assert_equal 0, AgentLease.count
     assert lease(@laptop).live?
+  end
+
+  test "one of its changes elsewhere: Fish on a change without a workspace and on one whose workspace is on laptop is refused to desktop" do
+    put_on(@project.project_changes.create!(name: "add-tags"))
+    workspace(put_on(@project.project_changes.create!(name: "export-csv")), runner: @laptop)
+
+    error = assert_raises(AgentLease::Refused) { lease(@desktop) }
+
+    assert_equal [ :workspace_elsewhere, "laptop" ], [ error.code, error.details[:runner] ]
+    assert_equal 0, AgentLease.count
   end
 
   # Renewing and ending a lease

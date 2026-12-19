@@ -5,10 +5,12 @@
 # design.md, decision 13). Claude Code runs it just before it would compact
 # a run's session automatically. It tells Goalner
 # that the agent's context is full, in every project the agent's token
-# reaches; the agent is on at most one open change, so at most one project
-# blocks it. When Goalner answers that the agent is blocked, the hook exits
-# with 2, which stops the compaction; otherwise it exits with 0 and the
-# compaction runs.
+# reaches. Goalner blocks the change of the agent's request in progress, of
+# which the agent has at most one, so at most one project blocks a change;
+# the agent's other changes go on (agents-can-switch-between-changes
+# design.md, decision 4). When Goalner answers that the agent is blocked,
+# the hook exits with 2, which stops the compaction; otherwise it exits with
+# 0 and the compaction runs.
 #
 # It reads the agent's token from GOALNER_TOKEN, which must work at the API
 # (the run token the worker sets, or an agent token issued for "API and

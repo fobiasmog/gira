@@ -223,7 +223,9 @@ class McpChangeToolsTest < McpIntegrationTest
     assert_equal [ "done", "Fish" ], [ finished["state"], finished.dig("finished_by", "name") ]
     assert_equal [ [ "Archived tasks too?", fish.user ] ], change.comments.map { [ it.body, it.author ] }
 
-    assert_equal({ "blocked" => true }, body(call_tool("reportContextFull", { project_id: project.id }, token:)))
+    # Its request finished, Fish has no request in progress, so nothing is blocked
+    # (agents-can-switch-between-changes design.md, decision 4).
+    assert_equal({ "blocked" => false }, body(call_tool("reportContextFull", { project_id: project.id }, token:)))
     released = body(call_tool("releaseChangeAgent", { project_id: project.id, change_id: "export-csv" }))
     assert_nil released["agent"]
     waiting = body(call_tool("createRequest", { project_id: project.id, change_id: "export-csv", kind: "propose" }))

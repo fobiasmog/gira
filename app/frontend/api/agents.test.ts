@@ -19,9 +19,11 @@ const bob: UserCard = { id: 2, name: "Bob", email_address: "bob@example.com", av
 const agent = (id: number, name: string, extra: Partial<ProjectAgent> = {}): ProjectAgent => ({
   id, name, email_address: `calm-owl-000${id}@agents.goalner.com`, avatar_url: null, agent: true, deleted: false,
   created_by: bob, created_at: "2026-11-01T10:00:00Z", deleted_at: null, model: null, instructions: null, token_count: 1, removable: false,
-  checked_in_at: null, online: false, working_on: null, lease: null, ...extra,
+  checked_in_at: null, online: false, working_on: null, changes: [], lease: null, ...extra,
 })
-const fish = agent(7, "Fish")
+const fish = agent(7, "Fish", {
+  online: true, working_on: { id: 4, name: "add-tags", project_id: 1 }, changes: [{ id: 4, name: "add-tags" }, { id: 3, name: "export-csv" }],
+})
 const owl = agent(8, "Owl", { deleted: true, deleted_at: "2026-11-10T10:00:00Z", token_count: 0 })
 
 const body = (call: Call) => JSON.parse(String(call.init.body)) as unknown

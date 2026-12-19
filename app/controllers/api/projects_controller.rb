@@ -7,7 +7,7 @@ class Api::ProjectsController < Api::BaseController
 
   def index
     projects = Current.projects.order(:title)
-    render json: projects.map { |project| ProjectSerializer.new(project, viewer: Current.user) }
+    render json: ProjectSerializer.list(projects, viewer: Current.user)
   end
 
   def show

@@ -178,10 +178,12 @@ class ApiTokenAccessTest < ActionDispatch::IntegrationTest
     post claim_api_project_requests_path(@goal), headers: agent, as: :json
     assert_equal [ 200, "taken" ], [ response.status, response.parsed_body.dig("request", "state") ]
     request_id = response.parsed_body.dig("request", "id")
-    post finish_api_project_request_path(@goal, request_id), params: { outcome: "done", comment: "Questions" }, headers: agent, as: :json
-    assert_response :success
+    # While the request is in progress, so that a full context blocks its change
+    # (agents-can-switch-between-changes design.md, decision 4).
     post context_full_api_project_requests_path(@goal), headers: agent, as: :json
     assert_equal [ 200, true ], [ response.status, response.parsed_body["blocked"] ]
+    post finish_api_project_request_path(@goal, request_id), params: { outcome: "done", comment: "Questions" }, headers: agent, as: :json
+    assert_response :success
     post api_project_change_agent_release_path(@goal, "export-csv"), headers: write, as: :json
     assert_response :success
     post api_project_change_requests_path(@goal, "export-csv"), params: { kind: "propose" }, headers: write, as: :json

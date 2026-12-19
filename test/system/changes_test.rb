@@ -351,24 +351,38 @@ class ChangesTest < ApplicationSystemTestCase
     fish = create_agent(@project, name: "Fish").user
     heron = create_agent(@project, name: "Heron").user
     owl = create_agent(@project, name: "Owl").user
-    @project.project_changes.create!(name: "export-csv", phase: "exploring").update!(agent: fish, agent_taken_at: Time.current)
-    [ fish, heron ].each { |agent| @project.memberships.find_by!(user: agent).update!(checked_in_at: 1.minute.ago) }
+    export = @project.project_changes.create!(name: "export-csv", phase: "proposed")
+    ChangeRequest.ask!(change: export, kind: "implement", by: @user)
+    ChangeRequest.take!(project: @project, agent: fish)
+    @project.memberships.find_by!(user: heron).update!(checked_in_at: 1.minute.ago)
     @project.memberships.find_by!(user: owl).update!(checked_in_at: 2.hours.ago)
     visit_board
 
     click_button "New change"
     within("dialog[open]") do
       fill_in "Name", with: "add-tags"
-      assert_equal [ "Any free agent", "Fish — on export-csv", "Heron — free", "Owl — offline" ], all("select option").map(&:text)
-      select "Fish — on export-csv", from: "Agent"
+      assert_equal [ "Any free agent", "Fish — working on export-csv", "Heron — free", "Owl — offline" ], all("select option").map(&:text)
+      select "Fish — working on export-csv", from: "Agent"
       click_button "Create change"
     end
 
     assert_no_selector "dialog[open]"
     assert_equal fish, @project.project_changes.find_by!(name: "add-tags").agent
     visit "/app/projects/#{@project.id}/changes/add-tags"
-    assert_select "Agent", selected: "Fish — on export-csv"
+    assert_select "Agent", selected: "Fish — working on export-csv"
     assert_text "will take it"
+  end
+
+  test "agent waiting for people: Fish, online and on export-csv with no request in progress, is listed as free" do
+    fish = create_agent(@project, name: "Fish").user
+    @project.project_changes.create!(name: "export-csv", phase: "exploring").update!(agent: fish, agent_taken_at: Time.current)
+    @project.memberships.find_by!(user: fish).update!(checked_in_at: 1.minute.ago)
+    visit_board
+
+    click_button "New change"
+    within("dialog[open]") do
+      assert_equal [ "Any free agent", "Fish — free" ], all("select option").map(&:text)
+    end
   end
 
   test "from the board: the dialog closes and the board shows the new change's tab" do
@@ -1175,5 +1189,68 @@ class ChangesTest < ApplicationSystemTestCase
     assert_equal "idea-hint", find(".change__name", text: "fix-login")["aria-describedby"]
     assert_nil find(".change__name", text: "export-csv")["aria-describedby"]
     assert_equal "Alt and the up and down arrows move this idea.", find("#idea-hint", visible: :all).text(:all)
+  end
+
+  # Missing clone on the changes screen (agents-can-switch-between-changes
+  # design.md, decision 10)
+
+  # OPS, whose change sync-docs has Fish on it, while Fish runs on laptop,
+  # whose lease named a clone of GOAL but none of OPS; with Fish and laptop.
+  def stuck_change
+    ops = Project.create!(title: "Ops", short_name: "OPS", owner: @user)
+    agent = create_agent(ops, name: "Fish")
+    laptop = Runner.issue(user: @user, name: "laptop").tap(&:save!)
+    ops.project_changes.create!(name: "sync-docs").update!(agent: agent.user, agent_taken_at: Time.current)
+    AgentLease.lease!(agent:, runner: laptop, cloned_project_ids: [ @project.id ])
+    [ ops, agent, laptop ]
+  end
+
+  # The notice, which the screen starts with, right after its header.
+  def missing_clone_notice = find(".changes-page > .page__header + section", text: "Changes that cannot run")
+
+  test "stuck change: the screen starts with a notice naming sync-docs, Fish and laptop, with the command that registers a clone of OPS" do
+    ops, = stuck_change
+    visit "/app/projects/#{ops.id}/changes"
+
+    within(missing_clone_notice) do
+      assert_selector "h2", text: "Changes that cannot run"
+      assert_text "sync-docs: Fish runs on laptop, which has no clone of OPS."
+      assert_link "sync-docs", href: "/app/projects/#{ops.id}/changes/sync-docs"
+      assert_field "Register a clone of OPS", with: "bin/goalner-worker register --clone OPS=<path to the clone>"
+      assert_text "Then start the agent's worker again, so that it names the new clone. Or release the agent, or pick another one, on the change's page."
+      execute_script("navigator.clipboard.writeText = async (text) => { window.__copied = text }")
+      click_button "Copy command"
+    end
+    assert_equal "bin/goalner-worker register --clone OPS=<path to the clone>", evaluate_script("window.__copied")
+  end
+
+  test "fixed meanwhile: once Fish's worker is started again on laptop with a clone of OPS, the notice goes away without reloading the page" do
+    ops, agent, laptop = stuck_change
+    visit "/app/projects/#{ops.id}/changes"
+    assert missing_clone_notice
+    mark_page
+
+    AgentLease.lease!(agent:, runner: laptop, cloned_project_ids: [ @project.id, ops.id ])
+
+    after_refresh { assert_no_text "Changes that cannot run" }
+    assert_no_field "Register a clone of OPS"
+    assert change_section("sync-docs")
+    assert_same_page
+  end
+
+  test "nothing missing: no notice on GOAL's screen, with its agents on leases that named its clone or none, and a change of OPS missing one" do
+    _, _, laptop = stuck_change
+    heron = create_agent(@project, name: "Heron")
+    create_change("export-csv").update!(agent: heron.user, agent_taken_at: Time.current)
+    AgentLease.lease!(agent: heron, runner: laptop, cloned_project_ids: [ @project.id ])
+    owl = create_agent(@project, name: "Owl")
+    create_change("fix-login").update!(agent: owl.user)
+    AgentLease.lease!(agent: owl, runner: laptop)
+    visit changes_path
+
+    assert change_section("export-csv")
+    assert change_section("fix-login")
+    assert_no_text "Changes that cannot run"
+    assert_no_field "Register a clone of GOAL"
   end
 end

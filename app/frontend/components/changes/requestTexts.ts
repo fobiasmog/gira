@@ -8,7 +8,7 @@ import { personName } from "../../i18n/people.ts"
 // change page", "New change dialog", "Agent at work on the changes screen"
 // and "State of a merge on the change page"), in the viewer's language.
 
-// An agent as the pickers offer it: free, on which change, or offline.
+// An agent as the pickers offer it: free, working on which change, or offline.
 export function agentOption(agent: Pick<ProjectAgent, "name" | "online" | "working_on">): string {
   const state = agentState(agent)
   const name = agent.name
@@ -24,8 +24,18 @@ export function statusText(line: StatusLine): string {
     case "blocked": return t("changePage.blocked", { name })
     case "working": return t("changePage.working", { name, time: formatDateTime(language.value, line.since) })
     case "onChange": return t("changePage.onChange", { name })
-    case "queued": return t(line.offline ? "changePage.queuedOffline" : "changePage.queued", { name })
+    case "queued": return queuedText(name, line)
   }
+}
+
+// Queued for an offline agent, which works on nothing; for one working on
+// another change, named or in a project the viewer does not share; or for
+// one working on nothing else (agents-can-switch-between-changes design.md,
+// decision 7).
+function queuedText(name: string, { offline, elsewhere }: { offline: boolean; elsewhere: string | null }): string {
+  if (offline) return t("changePage.queuedOffline", { name })
+  if (elsewhere === null) return t("changePage.queued", { name })
+  return elsewhere ? t("changePage.queuedWorking", { name, change: elsewhere }) : t("changePage.queuedBusy", { name })
 }
 
 // Who is working on a change and on which step, as its spinner says it.

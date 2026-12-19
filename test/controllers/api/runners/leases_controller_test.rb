@@ -2,7 +2,8 @@ require "test_helper"
 require "support/route_table"
 
 # Spec agent-runners, "Runner authentication", "Lease an agent", "One lease
-# per agent" and "Renewing and ending a lease"; spec security-baseline,
+# per agent", "Renewing and ending a lease" and "Clones of a lease"; spec
+# security-baseline,
 # "Cross-site request forgery protection" and "Deny by default";
 # add-runners-and-workspaces design.md, decisions 1, 2 and 4. goal: one
 # (owner, "Bob") and two. side: two (owner) and stranger.
@@ -16,9 +17,12 @@ class Api::Runners::LeasesControllerTest < ActionDispatch::IntegrationTest
 
   def runner_headers(runner = @laptop) = bearer(runner.secret)
 
-  def lease_request(agent = @fish, runner: @laptop)
-    post api_runner_agent_lease_path(agent.user_id), headers: runner_headers(runner), as: :json
+  # body: the optional JSON body, such as { clones: ["GOAL"] }.
+  def lease_request(agent = @fish, runner: @laptop, body: nil)
+    post api_runner_agent_lease_path(agent.user_id), params: body, headers: runner_headers(runner), as: :json
   end
+
+  def leased = AgentLease.find(response.parsed_body.dig("lease", "id"))
 
   def error = response.parsed_body["error"]
 
@@ -167,6 +171,44 @@ class Api::Runners::LeasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, AgentLease.count
   end
 
+  test "several changes and a step in progress: the change of the taken request, and not the one waiting for people" do
+    export = @goal.project_changes.create!(name: "export-csv")
+    export.update!(agent: @fish.user, agent_taken_at: Time.current)
+    tags = @goal.project_changes.create!(name: "add-tags", phase: "proposed")
+    implement = ChangeRequest.ask!(change: tags, kind: "implement", by: @bob)
+    ChangeRequest.take!(project: @goal, agent: @fish.user)
+
+    lease_request
+
+    assert_response :created
+    body = response.parsed_body["change"]
+    assert_equal [ tags.id, "add-tags", tags.reload.agent_session_id ], body.values_at("id", "name", "session_id")
+    assert_equal [ implement.id, "implement", "taken" ], body["request"].values_at("id", "kind", "state")
+  end
+
+  test "changes waiting for people: no change named" do
+    %w[export-csv add-tags].each do |name|
+      @goal.project_changes.create!(name:).update!(agent: @fish.user, agent_taken_at: Time.current)
+    end
+
+    lease_request
+
+    assert_response :created
+    assert_nil response.parsed_body["change"]
+  end
+
+  test "blocked step: no change named" do
+    export = @goal.project_changes.create!(name: "export-csv", phase: "proposed")
+    ChangeRequest.ask!(change: export, kind: "implement", by: @bob)
+    ChangeRequest.take!(project: @goal, agent: @fish.user)
+    assert Change.block_for_full_context!(project: @goal, agent: @fish.user)
+
+    lease_request
+
+    assert_response :created
+    assert_nil response.parsed_body["change"]
+  end
+
   test "an agent on a change of a project the owner does not share: leased, with no change named" do
     projects(:side).memberships.create!(user: @fish.user)
     theirs = projects(:side).project_changes.create!(name: "theirs")
@@ -177,6 +219,63 @@ class Api::Runners::LeasesControllerTest < ActionDispatch::IntegrationTest
     assert_response :created
     assert_nil response.parsed_body["change"]
     assert_equal [ "GOAL" ], response.parsed_body["projects"].map { |project| project["short_name"] }
+  end
+
+  # Clones of a lease (agents-can-switch-between-changes design.md, decision
+  # 10)
+
+  test "clones named: Fish, whose run token reaches GOAL and OPS, leased naming GOAL, has a clone of GOAL and none of OPS, and the rest is as without" do
+    ops = Project.create!(title: "Ops", short_name: "OPS", owner: @bob).tap { it.memberships.create!(user: @fish.user) }
+
+    lease_request(body: { clones: [ "GOAL" ] })
+
+    assert_response :created
+    assert_equal [ @goal.id ], leased.cloned_project_ids
+    assert_equal [ "GOAL", "OPS" ], response.parsed_body["projects"].map { |project| project["short_name"] }
+    assert_nil response.parsed_body["change"]
+    assert_not_includes leased.cloned_project_ids, ops.id
+  end
+
+  test "clones named: two projects of one short name both count" do
+    other = Project.create!(title: "Other goal", short_name: "GOAL", owner: @bob).tap { it.memberships.create!(user: @fish.user) }
+
+    lease_request(body: { clones: [ "GOAL" ] })
+
+    assert_response :created
+    assert_equal [ @goal.id, other.id ].sort, leased.cloned_project_ids.sort
+  end
+
+  test "clones not named: the lease's clones are unknown, and an empty list names none" do
+    lease_request
+
+    assert_response :created
+    assert_nil leased.cloned_project_ids
+
+    lease_request(body: { clones: [] })
+
+    assert_response :created
+    assert_equal [], leased.cloned_project_ids
+  end
+
+  test "project out of reach: Fish, whose run token reaches GOAL only, leased naming GOAL, SIDE and SCH, has a clone of GOAL only" do
+    projects(:side).memberships.create!(user: @fish.user)
+
+    lease_request(body: { clones: [ "GOAL", "SIDE", "SCH" ] })
+
+    assert_response :created
+    assert_equal [ @goal.id ], leased.cloned_project_ids
+  end
+
+  test "clones registered: a new lease of the same runner keeps the clones it names" do
+    ops = Project.create!(title: "Ops", short_name: "OPS", owner: @bob).tap { it.memberships.create!(user: @fish.user) }
+    lease_request(body: { clones: [ "GOAL" ] })
+    first = leased
+
+    lease_request(body: { clones: [ "GOAL", "OPS" ] })
+
+    assert_response :created
+    assert first.reload.ended?
+    assert_equal [ @goal.id, ops.id ], leased.cloned_project_ids
   end
 
   # One lease per agent

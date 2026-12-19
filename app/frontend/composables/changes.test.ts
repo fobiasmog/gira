@@ -141,10 +141,10 @@ const request = (fields: Partial<ChangeRequest>): ChangeRequest => ({
   id: 5, kind: "explore", state: "waiting", change: { id: 3, name: "export-csv", phase: "idea" }, requested_by: member,
   taken_by: null, finished_by: null, created_at: "2026-11-18T14:00:00Z", taken_at: null, finished_at: null, ...fields,
 })
-const agentOf = (fields: Partial<ChangeAgent> = {}): ChangeAgent => ({ user: fish, on: false, since: null, blocked_at: null, ...fields })
+const agentOf = (fields: Partial<ChangeAgent> = {}): ChangeAgent => ({ user: fish, on: false, since: null, blocked_at: null, missing_clone: null, ...fields })
 const listed = (fields: Partial<ProjectAgent>): ProjectAgent => ({
   ...fish, created_by: member, created_at: "2026-11-01T00:00:00Z", deleted_at: null, token_count: 1, removable: false,
-  checked_in_at: null, online: false, working_on: null, ...fields,
+  checked_in_at: null, online: false, working_on: null, changes: [], lease: null, ...fields,
 })
 
 test("asking for a step: with no open request, or over a waiting reply request, and never on an archived change", () => {
@@ -155,27 +155,49 @@ test("asking for a step: with no open request, or over a waiting reply request, 
   assert.equal(canAskStep({ archived_at: "2026-11-18T00:00:00Z", request: null }), false)
 })
 
-test("agent states: offline first, then on a change, then free", () => {
+test("agent states: offline first, then working on a change, then free", () => {
+  const onChanges = [{ id: 1, name: "export-csv" }, { id: 2, name: "add-tags" }]
   assert.deepEqual(agentState(listed({ online: false, working_on: { id: 1, name: "export-csv", project_id: 1 } })), { kind: "offline" })
-  assert.deepEqual(agentState(listed({ online: true, working_on: { id: 1, name: "export-csv", project_id: 1 } })), { kind: "busy", change: "export-csv" })
+  assert.deepEqual(agentState(listed({ online: true, working_on: { id: 2, name: "add-tags", project_id: 1 }, changes: onChanges })), { kind: "busy", change: "add-tags" })
   assert.deepEqual(agentState(listed({ online: true, working_on: { id: null, name: null, project_id: null } })), { kind: "busy", change: null })
   assert.deepEqual(agentState(listed({ online: true })), { kind: "free" })
+})
+
+test("agent states: an online agent whose changes all wait for people works on nothing, and is free", () => {
+  assert.deepEqual(agentState(listed({ online: true, working_on: null, changes: [{ id: 1, name: "export-csv" }] })), { kind: "free" })
+  assert.deepEqual(agentState(listed({ online: false, working_on: null, changes: [{ id: 1, name: "export-csv" }] })), { kind: "offline" })
 })
 
 test("the status line: blocked, working, queued, or on the change while an agent is on it, and nothing otherwise", () => {
   const agents = new Map([[fish.id, listed({ online: true, working_on: { id: 3, name: "export-csv", project_id: 1 } })]])
   const taken = request({ state: "taken", taken_by: fish, taken_at: "2026-11-18T14:05:00Z" })
 
-  assert.deepEqual(statusLine({ request: taken, agent: agentOf({ on: true, blocked_at: "2026-11-18T15:00:00Z" }) }, agents), { key: "blocked", agent: fish })
-  assert.deepEqual(statusLine({ request: taken, agent: agentOf({ on: true }) }, agents), { key: "working", agent: fish, since: "2026-11-18T14:05:00Z" })
-  assert.deepEqual(statusLine({ request: request({ kind: "reply" }), agent: agentOf({ on: true }) }, agents), { key: "queued", agent: fish, offline: false })
-  assert.deepEqual(statusLine({ request: request({ kind: "reply" }), agent: agentOf({ on: true }) }, new Map([[fish.id, listed({ online: false })]])),
-    { key: "queued", agent: fish, offline: true })
-  assert.deepEqual(statusLine({ request: null, agent: agentOf({ on: true }) }, agents), { key: "onChange", agent: fish })
+  assert.deepEqual(statusLine({ id: 3, request: taken, agent: agentOf({ on: true, blocked_at: "2026-11-18T15:00:00Z" }) }, agents), { key: "blocked", agent: fish })
+  assert.deepEqual(statusLine({ id: 3, request: taken, agent: agentOf({ on: true }) }, agents), { key: "working", agent: fish, since: "2026-11-18T14:05:00Z" })
+  assert.deepEqual(statusLine({ id: 3, request: request({ kind: "reply" }), agent: agentOf({ on: true }) }, agents), { key: "queued", agent: fish, offline: false, elsewhere: null })
+  assert.deepEqual(statusLine({ id: 3, request: request({ kind: "reply" }), agent: agentOf({ on: true }) }, new Map([[fish.id, listed({ online: false })]])),
+    { key: "queued", agent: fish, offline: true, elsewhere: null })
+  assert.deepEqual(statusLine({ id: 3, request: null, agent: agentOf({ on: true }) }, agents), { key: "onChange", agent: fish })
 
-  assert.equal(statusLine({ request: request({}), agent: null }, agents), null, "the agent menu: any free agent will take it")
-  assert.equal(statusLine({ request: request({}), agent: agentOf() }, agents), null, "the agent menu: the picked agent will take it")
-  assert.equal(statusLine({ request: null, agent: null }, agents), null)
+  assert.equal(statusLine({ id: 3, request: request({}), agent: null }, agents), null, "the agent menu: any free agent will take it")
+  assert.equal(statusLine({ id: 3, request: request({}), agent: agentOf() }, agents), null, "the agent menu: the picked agent will take it")
+  assert.equal(statusLine({ id: 3, request: null, agent: null }, agents), null)
+})
+
+test("the queued line: the other change the agent works on, named, unnamed in an unshared project, or none", () => {
+  const reply = request({ kind: "reply" })
+  const on = agentOf({ on: true })
+  const queued = (fields: Partial<ProjectAgent>) => statusLine({ id: 3, request: reply, agent: on }, new Map([[fish.id, listed(fields)]]))
+  const tags = { id: 4, name: "add-tags", project_id: 1 }
+
+  assert.deepEqual(queued({ online: true, working_on: tags }), { key: "queued", agent: fish, offline: false, elsewhere: "add-tags" }, "working on another change")
+  assert.deepEqual(queued({ online: true, working_on: { id: null, name: null, project_id: null } }), { key: "queued", agent: fish, offline: false, elsewhere: "" },
+    "on a change of a project the viewer does not share")
+  assert.deepEqual(queued({ online: true, working_on: { id: 3, name: "export-csv", project_id: 1 } }), { key: "queued", agent: fish, offline: false, elsewhere: null },
+    "on this change")
+  assert.deepEqual(queued({ online: false }), { key: "queued", agent: fish, offline: true, elsewhere: null }, "offline")
+  assert.deepEqual(queued({ online: true, changes: [{ id: 3, name: "export-csv" }, { id: 4, name: "add-tags" }] }),
+    { key: "queued", agent: fish, offline: false, elsewhere: null }, "working on nothing, its changes waiting for people")
 })
 
 test("an agent at work: on a request of any kind it took, while it is online", () => {
@@ -183,7 +205,7 @@ test("an agent at work: on a request of any kind it took, while it is online", (
 
   for (const kind of ["explore", "propose", "implement", "archive", "reply"] as const) {
     const taken = request({ kind, state: "taken", taken_by: fish, taken_at: "2026-11-18T14:05:00Z" })
-    assert.deepEqual(agentAtWork({ request: taken, agent: agentOf({ on: true }) }, agents), { agent: fish, step: kind })
+    assert.deepEqual(agentAtWork({ id: 3, request: taken, agent: agentOf({ on: true }) }, agents), { agent: fish, step: kind })
   }
 })
 
@@ -192,12 +214,12 @@ test("no agent at work: offline, not listed, blocked, or with no request it took
   const taken = request({ kind: "implement", state: "taken", taken_by: fish, taken_at: "2026-11-18T14:05:00Z" })
   const on = agentOf({ on: true })
 
-  assert.equal(agentAtWork({ request: taken, agent: on }, new Map([[fish.id, listed({ online: false })]])), null, "offline")
-  assert.equal(agentAtWork({ request: taken, agent: on }, new Map()), null, "not listed")
-  assert.equal(agentAtWork({ request: taken, agent: agentOf({ on: true, blocked_at: "2026-11-18T15:00:00Z" }) }, online), null, "blocked")
-  assert.equal(agentAtWork({ request: request({}), agent: on }, online), null, "its request is waiting")
-  assert.equal(agentAtWork({ request: request({}), agent: null }, online), null, "waiting for any free agent")
-  assert.equal(agentAtWork({ request: null, agent: on }, online), null, "on the change with no request")
+  assert.equal(agentAtWork({ id: 3, request: taken, agent: on }, new Map([[fish.id, listed({ online: false })]])), null, "offline")
+  assert.equal(agentAtWork({ id: 3, request: taken, agent: on }, new Map()), null, "not listed")
+  assert.equal(agentAtWork({ id: 3, request: taken, agent: agentOf({ on: true, blocked_at: "2026-11-18T15:00:00Z" }) }, online), null, "blocked")
+  assert.equal(agentAtWork({ id: 3, request: request({}), agent: on }, online), null, "its request is waiting")
+  assert.equal(agentAtWork({ id: 3, request: request({}), agent: null }, online), null, "waiting for any free agent")
+  assert.equal(agentAtWork({ id: 3, request: null, agent: on }, online), null, "on the change with no request")
 })
 
 test("a comment asks for a reply on an open change past Idea with no open request", () => {

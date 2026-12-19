@@ -9,8 +9,10 @@
 # the API and the UI it is a request.
 #
 # Asking, taking, finishing and cancelling run under the project's lock, as
-# every change to a change's request or agent does (decision 5). Refusals
-# raise ActiveRecord::RecordInvalid with the errors on the request.
+# every change to a change's request or agent does (decision 5); a take locks
+# its agent's agents row first (agents-can-switch-between-changes design.md,
+# decision 2). Refusals raise ActiveRecord::RecordInvalid with the errors on
+# the request.
 class ChangeRequest < ApplicationRecord
   KINDS = %w[explore propose implement archive reply].freeze
   # Kinds people ask for; reply requests come from comments only.
@@ -49,6 +51,11 @@ class ChangeRequest < ApplicationRecord
   scope :taken, -> { where(state: "taken") }
   scope :oldest_first, -> { order(:created_at, :id) }
   scope :in_project, ->(project) { joins(:change).where(changes: { project_id: project.id }) }
+  # The agent's request in progress, in any project (spec change-requests,
+  # "Request in progress"; agents-can-switch-between-changes design.md,
+  # decision 1): taken by it and not finished, on an open change that is not
+  # blocked. take! keeps it to at most one.
+  scope :in_progress_for, ->(agent) { taken.where(taken_by: agent).joins(:change).where(changes: { archived_at: nil, agent_blocked_at: nil }) }
 
   # The outcome finish! was given, which its errors name.
   attr_reader :outcome
@@ -82,37 +89,61 @@ class ChangeRequest < ApplicationRecord
     end
 
     # The request an agent takes in project, or nil (spec change-requests,
-    # "Take a request"; decision 3), the first of:
-    # 1. its own taken request that is not finished, unless its change is
-    #    blocked;
-    # 2. the waiting request of the change it is on;
-    # 3. when it is on no open change: the oldest waiting request of a
-    #    change that has it picked;
-    # 4. when it is on no open change: the oldest waiting request of a
-    #    change with no agent.
+    # "Take a request", "Request in progress" and "Own changes first";
+    # agents-can-switch-between-changes design.md, decision 3). An agent may
+    # be on any number of open changes and has at most one request in
+    # progress (in_progress_for). The first of:
+    # 1. its request in progress, when it is of project; otherwise nil, so
+    #    that it works on one request at a time, across projects;
+    # 2. its own waiting requests: those of open changes it is on that are
+    #    not blocked, in the projects of reach and of clones, oldest first.
+    #    The oldest of project is taken; one of another project, while
+    #    project has none, gives nil, so that a picked or pool request never
+    #    comes first;
+    # 3. the oldest waiting request of a change of project that has it
+    #    picked, then of one with no agent.
     # Every take is the agent's check-in in project, whatever it returns.
     #
-    # runner is that of the run token's lease the take is made with, or nil
-    # for any other token: no step returns a request of a change whose
-    # workspace is active on another runner, or on any runner for nil
-    # (add-runners-and-workspaces design.md, decision 3). The returned
-    # request's change has a session for the agent's stint.
-    def take!(project:, agent:, runner: nil)
-      project.with_lock do
-        project.memberships.where(user_id: agent.id).update_all(checked_in_at: Time.current)
-        elsewhere = Workspace.held_elsewhere(runner).select(:change_id)
+    # reach is the projects the take's token reaches, the agent's
+    # non-archived projects by default: a waiting request of another project
+    # holds the agent back only there. runner is that of the run token's
+    # lease the take is made with, or nil for any other token: no step
+    # returns a request of a change whose workspace is active on another
+    # runner, or on any runner for nil (add-runners-and-workspaces design.md,
+    # decision 3), and step 2 skips such changes. clones is the ids of the
+    # projects the run token's lease named clones of, or nil when they are
+    # unknown, for any other token or a lease that named none: a change
+    # missing a clone never holds the agent back (spec change-requests,
+    # "Agent without a clone"; design decision 10). The returned request's
+    # change has a session for the agent's stint.
+    #
+    # Takes of one agent run one after another, under its agents row lock,
+    # which is taken before the project's lock and never after one (design
+    # decision 2): a take in one project waits for the agent's take in
+    # another, then sees its request in progress.
+    def take!(project:, agent:, runner: nil, reach: agent.projects.kept, clones: nil)
+      transaction do
+        Agent.lock.find_by!(user_id: agent.id)
+        project.with_lock do
+          project.memberships.where(user_id: agent.id).update_all(checked_in_at: Time.current)
+          elsewhere = Workspace.held_elsewhere(runner).select(:change_id)
 
-        resumed = in_project(project).taken.where(taken_by: agent, changes: { agent_blocked_at: nil })
-          .where.not(change_id: elsewhere).order(:taken_at, :id).first
-        next resumed.tap { |request| request.change.give_session! } if resumed
+          if (current = in_progress_for(agent).order(:taken_at, :id).first)
+            next if current.change.project_id != project.id || elsewhere.exists?(change_id: current.change_id)
 
-        on = Change.kept.on_by(agent).first
-        request = if on
-          on.requests.waiting.where.not(change_id: elsewhere).first if on.project_id == project.id && !on.blocked?
-        else
-          queued(project, agent_id: agent.id, elsewhere:) || queued(project, agent_id: nil, elsewhere:)
+            next current.tap { |request| request.change.give_session! }
+          end
+
+          mine = Change.kept.on_by(agent).where(agent_blocked_at: nil, project_id: reach)
+          mine = mine.where(project_id: clones) unless clones.nil?
+          own = waiting.where(change_id: mine.select(:id)).where.not(change_id: elsewhere)
+          request = if own.exists?
+            own.in_project(project).oldest_first.first
+          else
+            queued(project, agent_id: agent.id, elsewhere:) || queued(project, agent_id: nil, elsewhere:)
+          end
+          request&.taken_by!(agent)
         end
-        request&.taken_by!(agent)
       end
     end
 

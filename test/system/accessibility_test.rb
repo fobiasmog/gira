@@ -127,6 +127,31 @@ class AccessibilityTest < ApplicationSystemTestCase
     page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
   end
 
+  # Spec web-client, "Missing clone on the changes screen" and "Project marked
+  # for a missing clone".
+  test "a change missing a clone: the notice and the marks name their controls, and each mark is a named “!” in an outlined badge" do
+    agent = Agent.joins(:user).find_by!(users: { name: "Accessible agent" })
+    AgentLease.lease!(agent:, runner: Runner.issue(user: @user, name: "laptop").tap(&:save!), cloned_project_ids: [])
+    sign_in @user.email_address, "correct horse battery"
+    visit "/app/projects/#{@project.id}/changes"
+
+    assert_text "fix-login: Accessible agent runs on laptop, which has no clone of GOAL."
+    problems = evaluate_script(PROBLEMS).map { |problem| "Changes screen with the notice: #{problem}" }
+    assert_empty unfocusable_indicators(20), "the changes screen with the notice has focusable elements without a visible focus indicator"
+    within(".side-nav") { click_button "Switch project: Goalner" }
+    assert_selector ".menu:popover-open"
+    problems += evaluate_script(PROBLEMS).map { |problem| "Project switcher with a mark: #{problem}" }
+    assert_empty problems
+
+    marks = all(%([role=img][aria-label="Changes of GOAL cannot run: its agent's runner has no clone of it"]), count: 2)
+    marks.each do |mark|
+      assert_equal "!", mark.text
+      border = mark.evaluate_script("(({ borderStyle, borderWidth }) => [borderStyle, parseFloat(borderWidth)])(getComputedStyle(this))")
+      assert_equal "solid", border.first
+      assert_operator border.last, :>=, 1
+    end
+  end
+
   test "close the new change dialog with Escape: focus returns to the new change button" do
     sign_in @user.email_address, "correct horse battery"
     visit "/app/projects/#{@project.id}/changes"
