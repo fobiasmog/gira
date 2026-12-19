@@ -3,9 +3,11 @@
 # 2, 4, 9 and 13).
 #
 # - changes.agent_id is the agent's user: picked while agent_taken_at is
-#   null, on the change once it is set. An agent is on at most one open
-#   change, in any project, which the partial unique index backs; an archived
-#   change keeps its agent as a record.
+#   null, on the change once it is set. An agent was on at most one open
+#   change, in any project, which the partial unique index backed; an
+#   archived change keeps its agent as a record. DropIndexChangesOnAgentIdOn
+#   dropped the index later, so that an agent may be on several open changes
+#   (agents-can-switch-between-changes design.md, decision 2).
 # - changes.agent_blocked_at is set while the agent's context is full.
 # - change_events gains release and block entries; a release names the
 #   released agent.

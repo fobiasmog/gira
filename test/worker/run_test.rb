@@ -2,15 +2,19 @@ require "test_helper"
 require "support/goalner_worker_harness"
 
 # Running requests (spec agent-worker, "Run a request", "One request per
-# run", "Heartbeat and stopping a run", "After a run" and "Full context
-# during a run"; add-runners-and-workspaces design.md, decision 5;
-# restart-exploring-on-idea-edit design.md, decision 5).
+# run", "Heartbeat and stopping a run", "After a run", "Requests of several
+# changes" and "Full context during a run"; add-runners-and-workspaces
+# design.md, decision 5; restart-exploring-on-idea-edit design.md, decision
+# 5; agents-can-switch-between-changes design.md, decision 8).
 class GoalnerWorkerRunTest < ActiveSupport::TestCase
   include GoalnerWorkerHarness
 
   INSTRUCTIONS = File.read(Rails.root.join("lib/goalner_worker/instructions.md"))
   SESSION = "11111111-2222-4333-8444-555555555555".freeze
   RESTARTED = "99999999-8888-4777-a666-555555555555".freeze
+  # The sessions of Fish's stints on two other changes.
+  ADD_TAGS = "22222222-3333-4444-9555-666666666666".freeze
+  RENAME_LABELS = "33333333-4444-4555-a666-777777777777".freeze
   RESTARTED_NOTE = /A person edited the change's idea, and exploring started over in this new conversation/
   CONTEXT_LOST_NOTE = /Your earlier conversation on this change was lost/
 
@@ -18,7 +22,9 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
     configure
   end
 
-  def workspace_path = File.join(workspaces_root, "TEST", "export-csv")
+  def workspace_path(change = "export-csv") = File.join(workspaces_root, "TEST", change)
+
+  def add_tags_request(id, kind: "explore") = StandInGoalner.request(id, kind:, change_id: 43, change: "add-tags")
 
   def run_one(*list, env: {})
     modes(*list)
@@ -315,6 +321,63 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
     assert_equal [ "done", "done" ], @api.finished.map { |finished| finished["outcome"] }
   end
 
+  # Requests of several changes: each request runs in its own change's
+  # workspace and session (spec agent-worker, "Requests of several changes";
+  # agents-can-switch-between-changes design.md, decision 8).
+
+  test "back to the first change: after a request of another change, the reply request resumes the first change's session in its workspace, without notes" do
+    @api.sessions[43] = ADD_TAGS
+    modes("finish", "finish", "finish")
+    give_request(12)
+    @api.synchronize { @api.waiting << add_tags_request(13) }
+    pid = start_worker(agent_id.to_s)
+    wait_until("the request of add-tags to be finished") { @api.finished.size == 2 }
+    @api.synchronize do
+      # The stint on export-csv took a request before: a missing transcript would read as a lost context.
+      @api.earlier_takes = 1
+      @api.waiting << StandInGoalner.request(14, kind: "reply")
+    end
+    wait_until("the reply request to be finished") { @api.finished.size == 3 }
+    assert_equal 0, stop_worker(pid)
+
+    first, other, back = fake_calls
+    assert_equal [ workspace_path, SESSION ], [ File.realpath(first["cwd"]), option(first, "--session-id") ]
+    assert_equal [ workspace_path("add-tags"), ADD_TAGS ], [ File.realpath(other["cwd"]), option(other, "--session-id") ]
+    assert_equal workspace_path, File.realpath(back["cwd"])
+    assert_equal [ SESSION, nil ], [ option(back, "--resume"), option(back, "--session-id") ]
+    prompt = prompt_of(back)
+    assert_equal [ 14, "reply", "export-csv", SESSION ], JSON.parse(prompt[/```json\n(.*?)\n```/m, 1]).then { |request|
+      [ request["id"], request["kind"], request.dig("change", "name"), request.dig("change", "session_id") ] }
+    assert_not_includes prompt, INSTRUCTIONS
+    assert_no_match(/Your previous run of this request was interrupted/, prompt)
+    assert_no_match CONTEXT_LOST_NOTE, prompt
+    assert_no_match(/## Notes/, prompt)
+    assert_equal [ 12, 13, 14 ], @api.finished.map { |finished| finished["id"] }
+  end
+
+  test "a new change between two others: the next take's explore request of a change with no workspace gets its workspace and a new session with --session-id" do
+    @api.sessions[44] = RENAME_LABELS
+    modes("finish", "finish")
+    give_request(12)
+    @api.synchronize { @api.waiting << StandInGoalner.request(13, change_id: 44, change: "rename-labels") }
+    pid = start_worker(agent_id.to_s)
+    wait_until("the request of rename-labels to be finished") { @api.finished.size == 2 }
+    assert_equal 0, stop_worker(pid)
+
+    first, fresh = fake_calls
+    assert_equal [ workspace_path, SESSION ], [ File.realpath(first["cwd"]), option(first, "--session-id") ]
+    assert_equal [ workspace_path("rename-labels"), "rename-labels" ], @api.workspaces[44].values_at("path", "branch")
+    assert_equal "rename-labels", git(workspace_path("rename-labels"), "rev-parse", "--abbrev-ref", "HEAD").strip
+    assert_equal workspace_path("rename-labels"), File.realpath(fresh["cwd"])
+    assert_equal [ RENAME_LABELS, nil ], [ option(fresh, "--session-id"), option(fresh, "--resume") ]
+    prompt = prompt_of(fresh)
+    assert prompt.start_with?(INSTRUCTIONS)
+    assert_equal [ 13, "rename-labels", RENAME_LABELS ], JSON.parse(prompt[/```json\n(.*?)\n```/m, 1]).then { |request|
+      [ request["id"], request.dig("change", "name"), request.dig("change", "session_id") ] }
+    assert_no_match(/## Notes/, prompt)
+    assert_match(/Created the workspace of rename-labels at #{Regexp.escape(workspace_path("rename-labels"))}/, output_of(pid))
+  end
+
   # Full context during a run
 
   test "context fills during a step: the change is blocked, the compaction does not run, the worker stops the run at once, and the request stays taken" do
@@ -332,5 +395,32 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
     assert_equal [ @api.leases.first["token"] ], @api.calls("POST", /context_full/).map { |call| call[:token] }
     assert_equal 12, @api.taken["id"]
     assert_empty @api.finished
+  end
+
+  test "another change waits: when the context fills, the worker stops the run and runs the other change's reply request in its own workspace and session, and the first change stays blocked" do
+    # The take after the block hands on add-tags's request (spec agent-worker, "Full context during a run";
+    # agents-can-switch-between-changes design.md, decision 8).
+    @api.sessions[43] = ADD_TAGS
+    modes("finish", "context_full", "finish")
+    @api.synchronize do
+      @api.waiting << add_tags_request(11)
+      @api.waiting << StandInGoalner.request(12, kind: "implement")
+      @api.waiting << add_tags_request(20, kind: "reply")
+    end
+    pid = start_worker(agent_id.to_s)
+    wait_until("the reply request of add-tags to be finished") { @api.finished.size == 2 }
+    assert_equal 0, stop_worker(pid)
+
+    explored, full, reply = fake_calls
+    assert_equal [ "context_full", 2 ], [ full["mode"], JSON.parse(File.read(File.join(@tmp, "fake", "hook.json")))["exit"] ]
+    assert_not alive?(full["pid"])
+    assert_equal [ workspace_path, SESSION ], [ File.realpath(full["cwd"]), option(full, "--session-id") ]
+    assert_equal [ workspace_path("add-tags"), ADD_TAGS ], [ File.realpath(explored["cwd"]), option(explored, "--session-id") ]
+    assert_equal workspace_path("add-tags"), File.realpath(reply["cwd"])
+    assert_equal [ ADD_TAGS, nil ], [ option(reply, "--resume"), option(reply, "--session-id") ]
+    assert_equal [ 20, "add-tags" ], JSON.parse(prompt_of(reply)[/```json\n(.*?)\n```/m, 1]).then { |request| [ request["id"], request.dig("change", "name") ] }
+    assert_match(/Goalner hands Fish request 20 instead. Stopping the run/, output_of(pid))
+    assert_equal [ 11, 20 ], @api.finished.map { |finished| finished["id"] }
+    assert_equal 12, @api.blocked["id"]
   end
 end

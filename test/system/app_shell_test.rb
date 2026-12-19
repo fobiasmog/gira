@@ -278,7 +278,90 @@ class AppShellTest < ApplicationSystemTestCase
     page.driver.browser.manage.window.resize_to(1400, 1000)
   end
 
+  # Spec web-client, "Project marked for a missing clone"
+  # (agents-can-switch-between-changes design.md, decision 10).
+
+  # Ops, whose change sync-docs has Fish on it, while Fish runs on laptop,
+  # whose lease named a clone of Goalner but none of Ops; with Fish and laptop.
+  def stuck_ops
+    ops = Project.create!(title: "Ops", short_name: "OPS", owner: users(:one))
+    fish = create_agent(ops, name: "Fish")
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    ops.project_changes.create!(name: "sync-docs").update!(agent: fish.user, agent_taken_at: Time.current)
+    AgentLease.lease!(agent: fish, runner: laptop, cloned_project_ids: [ projects(:goal).id ])
+    [ ops, fish, laptop ]
+  end
+
+  def cannot_run(project) = "Changes of #{project} cannot run: its agent's runner has no clone of it"
+
+  # The mark of a project whose changes cannot run.
+  def mark(project) = %([role=img][aria-label="#{cannot_run(project)}"])
+
+  test "open project: the switcher's icon carries the mark at its top-right corner, and the switcher's name says that changes of OPS cannot run" do
+    ops, = stuck_ops
+    sign_in users(:one).email_address, PASSWORD
+    visit "/app/projects/#{ops.id}/changes"
+
+    within(".side-nav .switcher") do
+      assert_selector mark("OPS"), text: "!", count: 1
+      assert_at_top_right find(".switcher__initial", text: "O"), find(mark("OPS"))
+    end
+    assert_includes find(".side-nav .switcher").native.accessible_name, cannot_run("OPS")
+  end
+
+  test "another project: with Goalner open, the switcher carries no mark, and its menu marks Ops and not Goalner" do
+    stuck_ops
+    sign_in users(:one).email_address, PASSWORD
+    visit "/app/projects/#{projects(:goal).id}/changes"
+
+    within(".side-nav") { click_button "Switch project: Goalner" }
+    assert_no_selector ".side-nav .switcher [role=img]"
+    within(".menu:popover-open") do
+      within(find_link("Ops")) { assert_selector mark("OPS"), text: "!" }
+      within(find_link("Goalner")) { assert_no_selector "[role=img]" }
+    end
+  end
+
+  test "collapsed sidebar: the initial of Ops in the rail carries the mark at its top-right corner" do
+    ops, = stuck_ops
+    sign_in users(:one).email_address, PASSWORD
+    visit "/app/projects/#{ops.id}/changes"
+
+    click_button "Collapse menu"
+    assert_sidebar_width 64
+    within(".side-nav .switcher[title=Ops]") do
+      assert_selector mark("OPS"), text: "!"
+      assert_at_top_right find(".switcher__initial", text: "O"), find(mark("OPS"))
+      assert_operator rect(find(mark("OPS")))["right"], :<=, 64, "the rail cuts the mark off"
+    end
+  end
+
+  test "mark goes away: within 60 seconds of Fish's worker naming a clone of OPS, without reloading the page" do
+    ops, fish, laptop = stuck_ops
+    sign_in users(:one).email_address, PASSWORD
+    visit "/app/projects/#{ops.id}/members"
+    assert_selector ".side-nav .switcher #{mark("OPS")}"
+    execute_script("window.samePage = true")
+
+    AgentLease.lease!(agent: fish, runner: laptop, cloned_project_ids: [ ops.id ])
+
+    using_wait_time(65) { assert_no_selector ".side-nav .switcher [role=img]" }
+    assert evaluate_script("window.samePage === true"), "the page was loaded again"
+  end
+
   private
+    # The element's box in the window.
+    def rect(element) = element.evaluate_script("this.getBoundingClientRect().toJSON()")
+
+    # mark overlaps the top-right corner of icon, sticking out of it.
+    def assert_at_top_right(icon, mark)
+      icon, mark = rect(icon), rect(mark)
+      assert_operator mark["left"], :<, icon["right"]
+      assert_operator mark["right"], :>, icon["right"]
+      assert_operator mark["top"], :<, icon["top"]
+      assert_operator mark["bottom"], :>, icon["top"]
+    end
+
     # Waits out the width transition.
     def assert_sidebar_width(width)
       assert_selector(".shell__sidebar") { |aside| aside.evaluate_script("this.getBoundingClientRect().width") == width }

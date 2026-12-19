@@ -9,6 +9,11 @@ require "socket"
 #
 # One agent, one runner secret and one project by default. The agent's
 # requests: #waiting are handed out by takes, #taken is the one it holds.
+# A request comes with the session of the agent's stint on its change:
+# #sessions names it by change id, #session_id for other changes. A full
+# context blocks the change of #taken, whose request #blocked then holds:
+# it stays taken, and takes hand out the agent's waiting requests of other
+# changes instead (agents-can-switch-between-changes design.md, decision 4).
 #
 # Output batches are recorded in #output_batches, their lines kept once per
 # stream and number with the call each shows (#output, #output_lines), and
@@ -20,7 +25,7 @@ class StandInGoalner
   SECRET = "glnr_runner_#{'s' * 40}".freeze
   PROJECT = { "id" => 1, "short_name" => "TEST" }.freeze
 
-  attr_reader :requests, :finished, :workspaces, :leases, :checkpoints, :output_batches
+  attr_reader :requests, :finished, :workspaces, :leases, :checkpoints, :output_batches, :sessions
   attr_accessor :agent, :projects, :waiting, :taken, :lease_refusal, :claim_status, :down, :blocked, :session_id, :earlier_takes
   attr_accessor :output_refusal, :output_unreachable, :output_hang
   # The runner's merges (spec change-merges): #merges are handed out in
@@ -50,6 +55,7 @@ class StandInGoalner
     @merges = []
     @merged = []
     @session_id = "11111111-2222-4333-8444-555555555555"
+    @sessions = {}
     @earlier_takes = 0
     @server = TCPServer.new("127.0.0.1", 0)
     @thread = Thread.new { loop { Thread.new(@server.accept) { |client| serve(client) } } }
@@ -143,7 +149,7 @@ class StandInGoalner
       in [ "GET", "/api/runner/workspaces" ] then [ 200, @workspaces.values.select { |workspace| workspace["to_remove"] && %w[active kept].include?(workspace["state"]) } ]
       in [ "POST", %r{\A/api/projects/(\d+)/requests/claim\z} ] then claim
       in [ "POST", %r{\A/api/projects/(\d+)/requests/(\d+)/finish\z} ] then finish(Integer($2), params)
-      in [ "POST", %r{\A/api/projects/(\d+)/requests/context_full\z} ] then (@blocked = true) && [ 200, { "blocked" => true } ]
+      in [ "POST", %r{\A/api/projects/(\d+)/requests/context_full\z} ] then block
       in [ "GET", "/api/projects" ] then [ 200, @projects ]
       in [ "GET", %r{\A/api/projects/(\d+)/changes/(\d+)\z} ] then change_detail
       in [ "POST", %r{\A/api/runner/requests/(\d+)/output\z} ] then add_output(Integer($1), params)
@@ -165,7 +171,7 @@ class StandInGoalner
       @leases.each { |lease| lease["ended"] = true }
       lease = { "id" => @leases.size + 1, "token" => "glnr_run_#{@leases.size + 1}_#{'t' * 30}" }
       @leases << lease
-      change = @taken && @taken["change"].merge("project" => PROJECT, "session_id" => @session_id, "workspace" => workspace_of(@taken),
+      change = @taken && @taken["change"].merge("project" => PROJECT, "session_id" => session_of(@taken), "workspace" => workspace_of(@taken),
         "request" => @taken.merge("state" => "taken"))
       [ 201, { "lease" => { "id" => lease["id"], "run_token" => lease["token"], "started_at" => "2026-11-27T14:05:00Z" }, "agent" => @agent,
         "projects" => @projects, "mcp_url" => "http://127.0.0.1:1/mcp", "change" => change } ]
@@ -184,11 +190,22 @@ class StandInGoalner
 
     def claim
       return [ @claim_status, { "error" => {} } ] if @claim_status
-      return [ 200, { "request" => nil } ] if @blocked
 
-      @taken ||= @waiting.shift
-      [ 200, { "request" => @taken && taken_json(@taken) } ]
+      if @taken.nil? || @taken.equal?(@blocked)
+        following = @waiting.find { |request| !blocked?(request) }
+        @taken = @waiting.delete(following) if following
+      end
+      in_progress = @taken unless @taken.equal?(@blocked)
+      [ 200, { "request" => in_progress && taken_json(in_progress) } ]
     end
+
+    # A full context blocks the change of the request in progress, if any.
+    def block
+      @blocked = @taken if @taken
+      [ 200, { "blocked" => !@blocked.nil? } ]
+    end
+
+    def blocked?(request) = !@blocked.nil? && request.dig("change", "id") == @blocked.dig("change", "id")
 
     def claim_merge
       @merging ||= @merges.find { |merge| merge["after"].nil? || @finished.any? { |request| request["id"] == merge["after"] } }
@@ -205,8 +222,10 @@ class StandInGoalner
     end
 
     def taken_json(request)
-      request.merge("state" => "taken", "change" => request["change"].merge("session_id" => @session_id, "workspace" => workspace_of(request)))
+      request.merge("state" => "taken", "change" => request["change"].merge("session_id" => session_of(request), "workspace" => workspace_of(request)))
     end
+
+    def session_of(request) = @sessions.fetch(request.dig("change", "id"), @session_id)
 
     def workspace_of(request)
       @workspaces[request.dig("change", "id")]&.reject { |key, _| key == "to_remove" }

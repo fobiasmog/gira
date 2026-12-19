@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue"
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { storeToRefs } from "pinia"
 import { useRoute, type RouteLocationRaw } from "vue-router"
 import SideNav from "./SideNav.vue"
@@ -10,6 +10,7 @@ import AppToast from "../ui/AppToast.vue"
 import NotFoundPage from "../../pages/NotFoundPage.vue"
 import AnnouncementsPanel from "./AnnouncementsPanel.vue"
 import { useMediaQuery } from "../../composables/useMediaQuery.ts"
+import { refresher } from "../../composables/changes.ts"
 import { useProjectsStore } from "../../stores/projects.ts"
 import { useUiStore } from "../../stores/ui.ts"
 import { parseId } from "../../router/routes.ts"
@@ -24,6 +25,15 @@ const wide = useMediaQuery("(min-width: 1024px)")
 const drawerOpen = ref(false)
 
 watch(() => route.params.pid, (pid) => { projects.currentId = parseId(pid) }, { immediate: true })
+
+// The projects' marks for changes missing a clone follow without reloading
+// the page. A failed refresh says nothing: the next one tries again (spec
+// web-client, "Project marked for a missing clone";
+// agents-can-switch-between-changes design.md, decision 10).
+const PROJECTS_REFRESH_MS = 60_000
+const projectsRefresh = refresher(() => projects.refresh().catch(() => {}), PROJECTS_REFRESH_MS)
+onMounted(() => projectsRefresh.set(true))
+onBeforeUnmount(() => projectsRefresh.set(false))
 
 // On project screens: project / section, and / task key on a task page.
 const crumbs = computed(() => {

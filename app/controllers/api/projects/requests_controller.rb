@@ -6,7 +6,12 @@
 #   {request: null} for none, so that no client mistakes it for a taken one.
 #   A taken request names its change's base branch, session and workspace.
 #   With a run token, the take keeps to its lease's runner and renews the
-#   lease (add-runners-and-workspaces design.md, decisions 2 and 3).
+#   lease (add-runners-and-workspaces design.md, decisions 2 and 3). The
+#   agent's own waiting requests come first only in the projects the token
+#   reaches, and, for a run token whose lease named clones, that the runner
+#   has clones of (spec change-requests, "Own changes first" and "Agent
+#   without a clone"; agents-can-switch-between-changes design.md,
+#   decisions 3 and 10).
 # - finish: the agent that took a request finishes it as done or failed.
 # - cancellation: members cancel an open request.
 # - context_full: an agent whose context is full blocks its change.
@@ -20,7 +25,7 @@ class Api::Projects::RequestsController < Api::BaseController
 
   def claim
     lease = Current.api_token&.agent_lease
-    taken = ChangeRequest.take!(project: @project, agent: Current.user, runner: lease&.runner)
+    taken = ChangeRequest.take!(project: @project, agent: Current.user, runner: lease&.runner, reach: Current.projects, clones: lease&.cloned_project_ids)
     lease&.renew!
     render json: { request: (serialize(taken).taken if taken) }
   end

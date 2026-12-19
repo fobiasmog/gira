@@ -145,7 +145,8 @@ token. The agent:
   never signs in and never receives email;
 - is handled by every member of its projects: they edit its name, model and
   instructions, issue and revoke its tokens, remove it from a project, delete
-  it and restore it. The Agents screen shows where each agent runs.
+  it and restore it. The Agents screen shows where each agent runs, the
+  change it is working on and the changes of the project it is on.
   Whoever created it has no more rights than any other member;
 - is marked as an agent wherever a person would be shown.
 
@@ -235,11 +236,11 @@ its last import, each shown formatted or as its source.
 ### Requests and the agent pool
 
 People ask for the steps of a change on its page, and the project's agents
-take them, one change per agent. The button for the next step follows the
-phase: **Start exploring** (Idea), **Write the proposal** (Exploring),
-**Implement** (Proposed), **Continue implementing** (Implementing) and
-**Archive and sync specs** (Done). Text in the comment field goes with the
-request as its comment.
+take them, one request at a time per agent. The button for the next step
+follows the phase: **Start exploring** (Idea), **Write the proposal**
+(Exploring), **Implement** (Proposed), **Continue implementing**
+(Implementing) and **Archive and sync specs** (Done). Text in the comment
+field goes with the request as its comment.
 
 - A change has at most one open **request**, waiting or taken. Members cancel
   it with **Cancel request**.
@@ -248,6 +249,11 @@ request as its comment.
   question gets its answer. Pick an agent in the **New change** dialog or on
   the page; otherwise the change goes to the first free agent. While an agent
   is on a change, every request of the change waits for that agent.
+- An agent may be on several changes, in one project or several, and works
+  on one request at a time across all of them. While a change waits for
+  people, its agent goes on to other changes, and comes back to it first:
+  once the change has a request again, such as the answer to its questions,
+  the agent takes it before any change picked for it or with no agent.
 - A person's comment on a change past Idea with no open request asks the
   change's agent to **reply**. A comment posted while the agent works is
   answered when it finishes. A request for another step replaces a reply
@@ -258,14 +264,17 @@ request as its comment.
 - Every take is the agent's **check-in**. An agent without one for 3 minutes
   is offline; set `AGENT_ONLINE_SECONDS` on the server to wait longer. The New change dialog,
   the Agents screen and the change page show which agents are free, which
-  change each is on, and which are offline.
+  change each is working on, and which are offline. An agent whose changes
+  all wait for people is free. The Agents screen also lists the changes each
+  agent is on.
 - **Release** an agent when its worker is gone for good: its taken request is
   cancelled, and the change goes back to any free agent. The change keeps its
   workspace, and the next agent continues there.
-- When an agent's context fills up, its change is **blocked**: the change
-  waits for people and its page says why. Release the agent and ask for the
-  step again; the next agent continues from the change's files, cards,
-  commits and thread.
+- When an agent's context fills up, the change it is working on is
+  **blocked**: that change waits for people and its page says why, while the
+  agent goes on with its other changes. Release the agent from the blocked
+  change and ask for the step again; the next agent continues from the
+  change's files, cards, commits and thread.
 
 While a change has an open request, its page reloads itself every 10 seconds.
 Requests, releases and blocks appear in the change's history.
@@ -530,6 +539,13 @@ that only it sees, which ends with the lease.
    bin/goalner-worker register --clone MNT=~/dev/mynewthing
    ```
 
+   A change whose agent runs on a machine with no clone of its project can
+   never get a step. The project's **Changes** screen then names the change,
+   its agent and the runner, with this command to copy, and the project's
+   icon in the sidebar carries a "!" mark. Register the clone and start the
+   agent's worker again, or release the agent or pick another one on the
+   change's page.
+
    `--workspaces <dir>` moves the workspaces, by default
    `~/goalner/workspaces`.
 
@@ -626,9 +642,10 @@ idea, and that files of the abandoned attempt may be left in the workspace.
 
 When a change is **blocked**, its agent's context filled up: the `PreCompact`
 hook (`bin/goalner-context-full`) told Goalner and stopped the compaction, and
-the worker stopped the run. Release the agent on the change's page and ask for
-the step again: the next agent continues in the same workspace, in a new
-session.
+the worker stopped the run. The block holds only that change: the worker goes
+on with the agent's next request, on another change. Release the agent on the
+blocked change's page and ask for the step again: the next agent continues in
+the same workspace, in a new session.
 
 After a change is archived, its worker removes its workspace: it runs the
 repository's `bin/goalner-detach` (Goalner's drops the change's test

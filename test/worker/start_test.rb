@@ -3,8 +3,9 @@ require "support/goalner_worker_harness"
 
 # Starting bin/goalner-worker by an agent's name or id, listing the agents,
 # and waiting for requests (spec agent-worker, "Start an agent", "Waiting
-# for a request" and "Configuration file safety"; add-runners-and-workspaces
-# design.md, decisions 5 and 6).
+# for a request", "Configuration file safety" and "Clones named in the
+# lease"; add-runners-and-workspaces design.md, decisions 5 and 6;
+# agents-can-switch-between-changes design.md, decision 10).
 class GoalnerWorkerStartTest < ActiveSupport::TestCase
   include GoalnerWorkerHarness
 
@@ -213,6 +214,46 @@ class GoalnerWorkerStartTest < ActiveSupport::TestCase
     assert_equal 1, @api.leases.size
     assert alive?(first)
     assert_equal 0, stop_worker(first)
+  end
+
+  # Clones named in the lease
+
+  def lease_clones = @api.calls("POST", /lease/).map { |call| call[:params]["clones"]&.sort }
+
+  test "lease at start: the lease request names the clones of TEST and MNT in runners.yml" do
+    configure(clones: { "TEST" => create_clone, "MNT" => create_clone("mnt") })
+
+    pid = start_worker(agent_id.to_s)
+    wait_until("a lease") { @api.live_lease }
+
+    assert_equal 0, stop_worker(pid)
+    assert_equal [ %w[MNT TEST] ], lease_clones
+  end
+
+  test "lease again: after the lease lapsed while the machine slept, the new lease request names the same clones" do
+    configure(clones: { "TEST" => create_clone, "MNT" => create_clone("mnt") })
+    pid = start_worker(agent_id.to_s)
+    wait_until("a take") { @api.claims.any? }
+
+    @api.synchronize { @api.leases.each { |lease| lease["ended"] = true } }
+    wait_until("a second lease") { @api.leases.size == 2 && @api.live_lease }
+
+    assert_equal 0, stop_worker(pid)
+    assert_equal [ %w[MNT TEST], %w[MNT TEST] ], lease_clones
+  end
+
+  test "lease again: a clone registered while the worker runs is named from its next lease on" do
+    test_clone = create_clone
+    configure(clones: { "TEST" => test_clone })
+    pid = start_worker(agent_id.to_s)
+    wait_until("a take") { @api.claims.any? }
+
+    configure(clones: { "TEST" => test_clone, "MNT" => create_clone("mnt") })
+    @api.synchronize { @api.leases.each { |lease| lease["ended"] = true } }
+    wait_until("a second lease") { @api.leases.size == 2 && @api.live_lease }
+
+    assert_equal 0, stop_worker(pid)
+    assert_equal [ %w[TEST], %w[MNT TEST] ], lease_clones
   end
 
   # Waiting for a request

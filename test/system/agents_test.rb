@@ -1,6 +1,7 @@
 require "application_system_test_case"
 
-# Spec web-client, "Agents screen", "Agent marker" and "Screens". goal: one
+# Spec web-client, "Agents screen", "Agent marker" and "Screens"
+# (agents-can-switch-between-changes design.md, decision 6). goal: one
 # (owner, signed in here as a plain member would be: two) and two.
 class AgentsTest < ApplicationSystemTestCase
   PASSWORD = "correct horse battery"
@@ -112,19 +113,40 @@ class AgentsTest < ApplicationSystemTestCase
     assert_equal [ "runner", "read_write", "mcp", @user ], agent.tokens.sole.values_at(:name, :access, :channels, :issuer)
   end
 
-  test "agent states: Fish online and on export-csv, Owl offline with its last check-in, and Newt never checked in" do
+  test "agent states: Fish online, working on add-tags and on export-csv and add-tags, Owl offline with its last check-in, and Newt never checked in" do
     fish = create_agent(@project, name: "Fish").user
     owl = create_agent(@project, name: "Owl").user
     create_agent(@project, name: "Newt")
     @project.project_changes.create!(name: "export-csv", phase: "exploring").update!(agent: fish, agent_taken_at: Time.current)
-    @project.memberships.find_by!(user: fish).update!(checked_in_at: 1.minute.ago)
+    tags = @project.project_changes.create!(name: "add-tags", phase: "proposed", agent: fish)
+    ChangeRequest.ask!(change: tags, kind: "implement", by: @user)
+    travel_to(1.minute.ago) { assert_equal tags, ChangeRequest.take!(project: @project, agent: fish).change }
     @project.memberships.find_by!(user: owl).update!(checked_in_at: 2.hours.ago)
 
     visit_agents
 
-    within(".agent", text: "Fish") { assert_selector ".agent__state--online", text: "Online · on export-csv" }
-    within(".agent", text: "Owl") { assert_selector ".agent__state", text: /\AOffline · last check-in .+\z/ }
+    within(".agent", text: "Fish") do
+      assert_selector ".agent__state--online", text: "Online · working on add-tags"
+      assert_selector ".agent__changes", text: "On changes: add-tags, export-csv"
+    end
+    within(".agent", text: "Owl") do
+      assert_selector ".agent__state", text: /\AOffline · last check-in .+\z/
+      assert_no_selector ".agent__changes"
+    end
     within(".agent", text: "Newt") { assert_selector ".agent__state", text: "Offline · never checked in" }
+  end
+
+  test "waiting for people: Fish is online and free, and on export-csv, which waits for people" do
+    fish = create_agent(@project, name: "Fish").user
+    @project.project_changes.create!(name: "export-csv", phase: "exploring").update!(agent: fish, agent_taken_at: Time.current)
+    @project.memberships.find_by!(user: fish).update!(checked_in_at: 1.minute.ago)
+
+    visit_agents
+
+    within(".agent", text: "Fish") do
+      assert_selector ".agent__state--online", text: "Online · free"
+      assert_selector ".agent__changes", text: "On changes: export-csv"
+    end
   end
 
   test "where an agent runs: Fish runs on laptop of User One since its lease started, and Owl is not running" do

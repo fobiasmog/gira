@@ -286,7 +286,7 @@ The changes screen SHALL show each open change, grouped by phase, as a section w
 - **THEN** it is listed under the heading "Proposed", its header shows the waiting marker, and its name links to its page
 
 ### Requirement: New change dialog
-The "New change" action, on the board and on the changes screen, SHALL open a dialog that asks for the change's name, optionally its idea in a Markdown text field, and its agent (spec `change-requests`, "Agent of a change"). The agent field SHALL offer "Any free agent", which is the default, and each of the project's agents with its state: free, on which change, or offline. As the member types the name, the dialog SHALL turn capital letters into lowercase and spaces into hyphens, and it SHALL show the allowed format. A validation error from the server SHALL be shown next to its field. After a change is created from the board, the board SHALL show that change.
+The "New change" action, on the board and on the changes screen, SHALL open a dialog that asks for the change's name, optionally its idea in a Markdown text field, and its agent (spec `change-requests`, "Agent of a change"). The agent field SHALL offer "Any free agent", which is the default, and each of the project's agents with its state: free, working on which change, or offline. As the member types the name, the dialog SHALL turn capital letters into lowercase and spaces into hyphens, and it SHALL show the allowed format. A validation error from the server SHALL be shown next to its field. After a change is created from the board, the board SHALL show that change.
 
 #### Scenario: Typing a name
 - **WHEN** a member types "Export CSV" into the name field
@@ -297,8 +297,8 @@ The "New change" action, on the board and on the changes screen, SHALL open a di
 - **THEN** the change's page shows that idea
 
 #### Scenario: Pick an agent
-- **WHEN** a member opens the dialog while Fish is on `export-csv`, Heron is free and Owl is offline, and creates `add-tags` with Fish
-- **THEN** the agent field listed Fish as on `export-csv`, Heron as free and Owl as offline, and the page of `add-tags` says that Fish will take it
+- **WHEN** a member opens the dialog while Fish is working on `export-csv`, Heron is free and Owl is offline, and creates `add-tags` with Fish
+- **THEN** the agent field listed Fish as working on `export-csv`, Heron as free and Owl as offline, and the page of `add-tags` says that Fish will take it
 
 #### Scenario: Name taken
 - **WHEN** a member submits the name `add-labels` while an open change has that name
@@ -307,6 +307,10 @@ The "New change" action, on the board and on the changes screen, SHALL open a di
 #### Scenario: From the board
 - **WHEN** a member creates the change `fix-login` from the board's "New change" action
 - **THEN** the dialog closes and the board shows the tab `fix-login`
+
+#### Scenario: Agent waiting for people
+- **WHEN** a member opens the dialog while Fish is online and on `export-csv`, which waits for people, and has no request in progress
+- **THEN** the agent field lists Fish as free
 
 ### Requirement: API tokens screen
 The settings SHALL include an API tokens screen that lists the user's tokens and creates one from a name, one of the user's projects, read-only or read-write access, an expiry of 7, 30, 90 or 365 days, and the current password. A new token's value SHALL be shown once, with a copy control and a warning that it will not be shown again. Revoking SHALL ask for confirmation. The screen SHALL link to the API documentation.
@@ -351,7 +355,7 @@ The settings SHALL include a Connected apps screen that lists the user's MCP con
 - **THEN** the screen explains how to connect an MCP client instead of showing an empty list
 
 ### Requirement: Agents screen
-Each project SHALL have an Agents screen. It SHALL list the project's agents with their name, address, creator, number of live tokens, whether they are online or offline with their last check-in, and the change each one is on (spec `change-requests`, "Check-ins"), and where each one runs: the runner, its owner and since when, or that it is not running (spec `agent-runners`, "Leases in the agent list"), and its deleted agents in a collapsed group. From it, a member SHALL be able to:
+Each project SHALL have an Agents screen. It SHALL list the project's agents with their name, address, creator, number of live tokens, whether they are online or offline with their last check-in, the change each one is working on now and the changes of the project it is on (spec `change-requests`, "Check-ins"), and where each one runs: the runner, its owner and since when, or that it is not running (spec `agent-runners`, "Leases in the agent list"), and its deleted agents in a collapsed group. From it, a member SHALL be able to:
 - create an agent from a name and, optionally, a model and instructions (spec `agents`, "Agent settings"), without a token or a password;
 - add an agent they can see from another of their projects;
 - edit an agent's name, model and instructions;
@@ -373,8 +377,12 @@ A new token's value SHALL be shown once, with a copy control and a warning that 
 - **THEN** creating showed no token, and issuing shows the token's value once with a copy control, a warning and an MCP client configuration containing it
 
 #### Scenario: Agent states
-- **WHEN** Fish checked in a minute ago and is on `export-csv`, and Owl last checked in two hours ago
-- **THEN** the list shows Fish as online and on `export-csv`, and Owl as offline with its last check-in
+- **WHEN** Fish checked in a minute ago, is on `export-csv` and `add-tags`, and is working on `add-tags`, and Owl last checked in two hours ago
+- **THEN** the list shows Fish as online and working on `add-tags`, with `export-csv` and `add-tags` as the changes it is on, and Owl as offline with its last check-in
+
+#### Scenario: Waiting for people
+- **WHEN** Fish checked in a minute ago, and is on `export-csv`, which waits for people, with no request in progress
+- **THEN** the list shows Fish as online and free, with `export-csv` as the change it is on
 
 #### Scenario: Start command
 - **WHEN** a member chooses the start command of agent "Code Reviewer"
@@ -523,7 +531,7 @@ Once a member has archived a change from its page, the page SHALL show it as the
 ### Requirement: Requests on the change page
 On the page of an open change (requirement "Change page"), the client SHALL show:
 - when the change has no open request (spec `change-requests`), a button beside the line of the request and agent, at the top of the page, that asks for the step that fits its phase: "Start exploring" in Idea, "Write the proposal" in Exploring, "Implement" in Proposed, "Continue implementing" in Implementing, and "Archive and sync specs" in Done. Text in the comment field SHALL go with the request as its comment, which the button SHALL say while the field holds text, and the field SHALL then be emptied;
-- the change's request and agent in one line, at the start of that block. While no agent is on the change, the line SHALL be the agent menu followed by "will take it": the menu offers "Any free agent" and the project's agents with their states (free, on which change, or offline), and shows the picked agent, or "Any free agent" when none is picked. While an agent is on the change, the line SHALL say who is working on its taken request and since when; that the agent's context is full and the change is blocked, for a blocked change (spec `change-requests`, "Full context"); that its waiting request is queued for the agent, saying when the agent is offline; or, with no open request, that the agent is on the change;
+- the change's request and agent in one line, at the start of that block. While no agent is on the change, the line SHALL be the agent menu followed by "will take it": the menu offers "Any free agent" and the project's agents with their states (free, working on which change, or offline), and shows the picked agent, or "Any free agent" when none is picked. While an agent is on the change, the line SHALL say who is working on its taken request and since when; that the agent's context is full and the change is blocked, for a blocked change (spec `change-requests`, "Full context"); that its waiting request is queued for the agent, saying when the agent is offline, or which other change the agent is working on; or, with no open request, that the agent is on the change;
 - a "Cancel request" action while there is an open request. When that request is a reply request that is waiting, the button for the phase's step SHALL be shown as well;
 - a "Release" action, naming the agent, while an agent is on the change;
 - beside the comment field, while a comment would create a reply request, a note that posting asks the change's agent, or an agent, to reply.
@@ -543,8 +551,12 @@ While the change has an open request and the page is visible, the client SHALL r
 - **THEN** the comment is shown in the thread, the field is empty, and the page shows the implement request as open
 
 #### Scenario: Queued for a busy agent
-- **WHEN** a member chooses "Start exploring" on `add-tags`, which has agent Fish picked while Fish is on `export-csv`
-- **THEN** the page says that Fish, on `export-csv`, will take it, and offers "Cancel request"
+- **WHEN** a member chooses "Start exploring" on `add-tags`, which has agent Fish picked while Fish is working on `export-csv`
+- **THEN** the page says that Fish, working on `export-csv`, will take it, and offers "Cancel request"
+
+#### Scenario: Queued while the agent works elsewhere
+- **WHEN** Fish is on `export-csv` and on `add-tags`, is working on the implement request of `add-tags`, and a member's comment on `export-csv` created a reply request
+- **THEN** the page of `export-csv` says that the reply request is queued for Fish, who is working on `add-tags`
 
 #### Scenario: Taken request
 - **WHEN** agent Fish took the implement request of `export-csv` at 14:05
@@ -1119,3 +1131,37 @@ The client SHALL offer no list of archived tasks and no page for one. The addres
 #### Scenario: Former archive address
 - **WHEN** a member opens `/app/projects/7/archive`
 - **THEN** the not-found screen is shown
+
+### Requirement: Missing clone on the changes screen
+While open changes of the project are missing a clone (spec `change-requests`, "Agent without a clone"), the changes screen SHALL show a notice at its top. It SHALL name each such change, its agent and the runner, and show `bin/goalner-worker register --clone <short name>=<path>` with a copy control. It SHALL say to start the agent's worker again after registering, or to release or pick another agent. The notice SHALL follow the screen's reloads.
+
+#### Scenario: Stuck change
+- **WHEN** `sync-docs` of OPS has Fish on it, Fish runs on "laptop", whose lease named no clone of OPS, and a member opens the changes screen of OPS
+- **THEN** the screen starts with a notice naming `sync-docs`, Fish and "laptop", with `bin/goalner-worker register --clone OPS=<path>` and a copy control
+
+#### Scenario: Fixed meanwhile
+- **WHEN** a member has the changes screen of OPS open with that notice, and Fish's worker is started again on "laptop" after a clone of OPS was registered
+- **THEN** without reloading the page, the notice goes away
+
+#### Scenario: Nothing missing
+- **WHEN** no open change of TEST is missing a clone, and a member opens the changes screen of TEST
+- **THEN** no notice is shown
+
+### Requirement: Project marked for a missing clone
+While the open project has changes missing a clone, the project switcher SHALL carry a "!" mark at the top-right corner of its icon, in the full sidebar and in the rail. Its menu SHALL carry the mark beside each project that has such changes. The mark SHALL have an accessible name saying that changes cannot run, and SHALL NOT rely on colour alone. While the page is visible, the client SHALL reload the user's projects at least every 60 seconds.
+
+#### Scenario: Open project
+- **WHEN** a member has OPS open, and `sync-docs` of OPS is missing a clone
+- **THEN** the project switcher carries the "!" mark, and its accessible name says that changes of OPS cannot run
+
+#### Scenario: Another project
+- **WHEN** a member has TEST open, `sync-docs` of OPS is missing a clone, and the member opens the project switcher
+- **THEN** the switcher itself carries no mark, and its menu marks OPS and not TEST
+
+#### Scenario: Collapsed sidebar
+- **WHEN** the sidebar is collapsed while OPS is open with a change missing a clone
+- **THEN** the project's initial in the rail carries the "!" mark
+
+#### Scenario: Mark goes away
+- **WHEN** the change stops missing a clone while a member has OPS open
+- **THEN** within 60 seconds, without reloading the page, the mark goes away

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_15_090000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_19_090000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -49,6 +49,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_090000) do
     t.datetime "ended_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "cloned_project_ids", array: true
     t.index ["agent_id"], name: "index_agent_leases_live", unique: true, where: "(ended_at IS NULL)"
     t.index ["agent_id"], name: "index_agent_leases_on_agent_id"
     t.index ["runner_id"], name: "index_agent_leases_on_runner_id"
@@ -200,7 +201,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_090000) do
     t.string "base_branch", default: "main", null: false
     t.uuid "agent_session_id"
     t.index ["agent_id"], name: "index_changes_on_agent_id"
-    t.index ["agent_id"], name: "index_changes_on_agent_id_on", unique: true, where: "((agent_taken_at IS NOT NULL) AND (archived_at IS NULL))"
     t.index ["imported_by_id"], name: "index_changes_on_imported_by_id"
     t.index ["project_id", "name"], name: "index_changes_on_project_id_and_name_open", unique: true, where: "(archived_at IS NULL)"
     t.index ["project_id"], name: "index_changes_on_project_id"

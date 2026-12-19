@@ -43,6 +43,11 @@ const pairs: [description: string, foreground: string, background: string, minim
   ["done marker on a surface", "--color-success", "--color-surface", MARKER],
   ["importance marker on a surface", "--color-important", "--color-surface", MARKER],
   ["progress fill on its track", "--color-primary", "--color-border", MARKER],
+  // The mark of changes missing a clone: a "!" in --color-danger on a white
+  // badge outlined in --color-danger, on the switcher or its menu.
+  ["missing-clone mark on the project switcher", "--color-surface", "--color-nav-raised", MARKER],
+  ["missing-clone mark on the hovered project switcher", "--color-surface", "--color-nav-active", MARKER],
+  ...tones.map((n): [string, string, string, number] => [`missing-clone mark's outline on project initial tone ${n}`, "--color-danger", `--tone-${n}-bg`, MARKER]),
 ]
 
 for (const [description, foreground, background, minimum] of pairs) {

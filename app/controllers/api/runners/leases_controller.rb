@@ -4,7 +4,9 @@
 #
 # - create: leases an agent the runner's owner can see, by the id of its
 #   account; 404 for any other, deleted or not. 409 agent_leased or
-#   workspace_elsewhere when another runner holds it or its change.
+#   workspace_elsewhere when another runner holds it or its change. An
+#   optional body { "clones": ["TEST", "OPS"] } names the short names of the
+#   projects the runner has clones of.
 # - destroy: releases a lease of the runner; one that has ended already is
 #   released again, changing nothing.
 class Api::Runners::LeasesController < Api::Runners::BaseController
@@ -19,12 +21,26 @@ class Api::Runners::LeasesController < Api::Runners::BaseController
 
   def create
     agent = Agent.kept.visible_to(Current.runner.user).includes(:user).find_by!(user_id: params[:agent_id])
-    lease = AgentLease.lease!(agent:, runner: Current.runner)
-    render json: AgentLeaseSerializer.new(lease, agent:, projects: reachable_projects(agent.user).order(:id).to_a), status: :created
+    projects = reachable_projects(agent.user).order(:id).to_a
+    lease = AgentLease.lease!(agent:, runner: Current.runner, cloned_project_ids: cloned_project_ids(projects))
+    render json: AgentLeaseSerializer.new(lease, agent:, projects:), status: :created
   end
 
   def destroy
     Current.runner.leases.find(params[:id]).end!
     head :no_content
   end
+
+  private
+    # The ids of projects, those the run token reaches, whose short name the
+    # body names in clones, or nil when it names none (spec agent-runners,
+    # "Clones of a lease"; agents-can-switch-between-changes design.md,
+    # decision 10). Two projects of one short name both count, as the worker
+    # takes in both.
+    def cloned_project_ids(projects)
+      return if params[:clones].nil?
+
+      names = Array(params[:clones]).grep(String)
+      projects.select { |project| names.include?(project.short_name) }.map(&:id)
+    end
 end

@@ -4,7 +4,8 @@ require "test_helper"
 # statistics", "Open a change", "Archive a change", "Change task list", "Idea
 # of a change", "Phase of a change", "Change history", "Waiting for people"
 # and "Base branch of a change"; spec openspec-changes, "Read a change"; spec
-# agent-workspaces, "Workspace in change responses".
+# agent-workspaces, "Workspace in change responses"; spec change-requests,
+# "Agent without a clone".
 class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
   TEXT = "## 1. Model\n\n- [ ] 1.1 Add the table\n- [ ] 1.2 Add the model\n\n## 2. API\n\n- [ ] 2.1 Add the routes\n"
 
@@ -627,6 +628,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
       change.update!(agent:)
       ChangeRequest.take!(project: @project, agent:)
       Workspace.create!(change:, runner: laptop, path: "/w/#{name}", branch: name, base_branch: "main")
+      AgentLease.lease!(agent: agent.agent, runner: laptop, cloned_project_ids: [])
       2.times { change.merges.create!(strategy: "squash", target_branch: "main", requested_by: users(:two), state: "cancelled") }
     end
 
@@ -637,6 +639,49 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
 
     assert_equal one, five
     assert_equal 5, response.parsed_body["changes"].count { |change| change["request"] && change["agent"] && change["workspace"] && change["merge"] }
+    assert_equal 5, response.parsed_body["changes"].count { |change| change.dig("agent", "missing_clone", "runner") == "laptop" }
+  end
+
+  # Agent without a clone (spec change-requests;
+  # agents-can-switch-between-changes design.md, decision 10)
+
+  test "on a change without a clone: opening sync-docs and the list name laptop, and every other change null" do
+    ops = Project.create!(title: "Ops", short_name: "OPS", owner: users(:one))
+    fish = create_agent(@project, name: "Fish").tap { |agent| ops.memberships.create!(user: agent.user) }
+    heron = create_agent(@project, name: "Heron")
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    sync = create_change("sync-docs").tap { |change| change.update!(agent: fish.user, agent_taken_at: Time.current) }
+    create_change("add-docs").update!(agent: heron.user)
+    create_change("fix-login")
+    AgentLease.lease!(agent: fish, runner: laptop, cloned_project_ids: [ ops.id ])
+    AgentLease.lease!(agent: heron, runner: laptop)
+
+    get api_project_change_path(@project, sync)
+
+    assert_response :success
+    assert_equal({ "runner" => "laptop" }, response.parsed_body.dig("agent", "missing_clone"))
+    get api_project_changes_path(@project)
+    assert_equal({ "sync-docs" => { "runner" => "laptop" }, "add-docs" => nil, "fix-login" => nil },
+      response.parsed_body.to_h { |change| [ change["name"], change["agent"]&.fetch("missing_clone") ] })
+  end
+
+  test "picked agent: add-docs misses a clone on laptop, until laptop names a clone of GOAL, and not once Fish's lease ended" do
+    fish = create_agent(@project, name: "Fish")
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    create_change("add-docs").update!(agent: fish.user)
+    AgentLease.lease!(agent: fish, runner: laptop, cloned_project_ids: [])
+
+    get api_project_change_path(@project, "add-docs")
+    assert_equal [ false, { "runner" => "laptop" } ], response.parsed_body["agent"].values_at("on", "missing_clone")
+
+    lease = AgentLease.lease!(agent: fish, runner: laptop, cloned_project_ids: [ @project.id ])
+    get api_project_changes_path(@project)
+    assert_nil response.parsed_body.sole.dig("agent", "missing_clone")
+
+    lease.end!
+    AgentLease.create!(agent: fish.user, runner: laptop, cloned_project_ids: [], renewed_at: 6.minutes.ago)
+    get api_project_change_path(@project, "add-docs")
+    assert_nil response.parsed_body.dig("agent", "missing_clone")
   end
 
   # Base branch of a change, and its workspace

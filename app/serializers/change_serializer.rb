@@ -4,12 +4,13 @@
 # import when it is opened (spec change-requests, "Open request and agent of
 # a change"; add-change-requests design.md, decisions 4 and 6). Lists and
 # the detail name its base branch, its workspace (spec agent-workspaces,
-# "Workspace in change responses") and its latest merge (spec change-merges,
-# "Merge in change responses").
+# "Workspace in change responses"), its latest merge (spec change-merges,
+# "Merge in change responses") and the runner it is missing a clone on (spec
+# change-requests, "Agent without a clone").
 class ChangeSerializer
-  # Task counts, done columns, waiting, open requests, latest merges and the
-  # users these and the agents name, for all of them in a fixed number of
-  # queries.
+  # Task counts, done columns, waiting, open requests, latest merges, missing
+  # clones and the users these and the agents name, for all of them in a
+  # fixed number of queries.
   def self.list(changes)
     changes = changes.to_a
     counts = Change.task_counts_for(changes)
@@ -19,17 +20,21 @@ class ChangeSerializer
     merges = ChangeMergeSerializer.latest_for(changes)
     users = ChangeRequestSerializer.users_for(requests.values, extra_ids: changes.map(&:agent_id) + merges.values.map(&:requested_by_id))
     workspaces = WorkspaceSerializer.for_changes(changes)
+    missing_clones = Change.missing_clone_runners(changes)
     changes.map do |change|
       new(change, task_counts: counts.fetch(change.id), done_status_id: done_columns[change.project_id], waiting: waiting.include?(change.id),
-        request: requests[change.id], users:, workspace: workspaces[change.id], merge: merges[change.id]).as_json
+        request: requests[change.id], users:, workspace: workspaces[change.id], merge: merges[change.id],
+        missing_clone: missing_clones[change.id]).as_json
     end
   end
 
   # request: the open request, or nil for none, where the caller loaded it;
   # users: the users it, the agent and the merge name, by id; workspace and
   # merge: the change's workspace and latest merge, or nil for none, where
-  # the caller loaded them.
-  def initialize(change, task_counts: nil, done_status_id: nil, waiting: nil, request: :load, users: nil, workspace: :load, merge: :load)
+  # the caller loaded them; missing_clone: the name of the runner the change
+  # is missing a clone on, or nil for none, where the caller loaded it.
+  def initialize(change, task_counts: nil, done_status_id: nil, waiting: nil, request: :load, users: nil, workspace: :load, merge: :load,
+    missing_clone: :load)
     @change = change
     @task_counts = task_counts || change.task_counts
     @done_status_id = done_status_id || change.project.done_status&.id
@@ -38,6 +43,7 @@ class ChangeSerializer
     @merge = merge == :load ? change.latest_merge : merge
     @users = users || ChangeRequestSerializer.users_for([ @request ].compact, extra_ids: [ change.agent_id, @merge&.requested_by_id ])
     @workspace = workspace == :load ? change.workspace : workspace
+    @missing_clone = missing_clone == :load ? Change.missing_clone_runners([ change ])[change.id] : missing_clone
   end
 
   # phase is the reported one, Done included (add-change-conversation
@@ -70,12 +76,15 @@ class ChangeSerializer
 
   private
     # The user it names, picked or on the change, since when it is on it,
-    # and since when it is blocked.
+    # since when it is blocked, and the runner of its live lease when the
+    # change is missing a clone there (Change.missing_clone;
+    # agents-can-switch-between-changes design.md, decision 10).
     def agent
       return unless @change.agent_id
 
       { user: UserSerializer.new(@users.fetch(@change.agent_id)).card, on: @change.agent_on?,
-        since: @change.agent_taken_at, blocked_at: @change.agent_blocked_at }
+        since: @change.agent_taken_at, blocked_at: @change.agent_blocked_at,
+        missing_clone: ({ runner: @missing_clone } if @missing_clone) }
     end
 
     # Phase moves, imports, releases and blocks, merged by time with up to

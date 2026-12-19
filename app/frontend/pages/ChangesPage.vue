@@ -4,6 +4,7 @@ import { storeToRefs } from "pinia"
 import AppIcon from "../components/ui/AppIcon.vue"
 import AppMenu from "../components/ui/AppMenu.vue"
 import TaskRow from "../components/board/TaskRow.vue"
+import MissingCloneNotice from "../components/changes/MissingCloneNotice.vue"
 import NewChangeDialog from "../components/changes/NewChangeDialog.vue"
 import PhasePill, { phaseName } from "../components/changes/PhasePill.vue"
 import WaitingMarker from "../components/changes/WaitingMarker.vue"
@@ -25,7 +26,8 @@ import { formatDate } from "../i18n/format.ts"
 // at work on the changes screen"). Open changes are grouped by phase under a
 // heading with their count ("Changes grouped by phase"). While it is shown,
 // the screen follows what happens to the changes elsewhere ("Changes screen
-// kept up to date").
+// kept up to date"). It starts with the changes missing a clone, if any
+// ("Missing clone on the changes screen").
 const props = defineProps<{ projectId: number }>()
 const store = useChangesStore()
 const { open, archived } = storeToRefs(store)
@@ -123,6 +125,7 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
       <h1 class="grow">{{ t("changes.title") }}</h1>
       <button type="button" class="button" @click="creating = true"><AppIcon name="add" />{{ t("changes.new") }}</button>
     </header>
+    <MissingCloneNotice :project-id="projectId" />
     <p class="muted">{{ t("changes.info") }}</p>
 
     <ul v-if="open.length" role="list" class="phase-groups">

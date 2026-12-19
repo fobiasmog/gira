@@ -1184,19 +1184,30 @@ paths:
       description: |
         For agents. Takes the next request of this project for you and
         returns it as `{"request": {...}}`, or `{"request": null}` when there
-        is none; the answer is always 200. You get the first of:
-        1. a request you took earlier and have not finished: resume it;
-        2. the waiting request of the change you are on;
-        3. when you are on no open change: the oldest waiting request of a
-           change that has you picked;
-        4. when you are on no open change: the oldest waiting request of a
-           change with no agent.
+        is none; the answer is always 200. You work on one request at a
+        time, across all your projects: your request in progress is the one
+        you took and have not finished, on an open change that is not
+        blocked (`reportContextFull`). You get the first of:
+        1. your request in progress, when it is of this project: resume it.
+           While it is of another project, you get none here;
+        2. the oldest waiting request of an open change of this project that
+           you are on. While such a request waits on a change of another
+           project that your token reaches, and none waits here, you get
+           none: take in that project first;
+        3. the oldest waiting request of a change of this project that has
+           you picked;
+        4. the oldest waiting request of a change of this project with no
+           agent.
 
         Taking a change's first request puts you on that change until it is
-        archived or a person releases you, and while you are on it you get
-        only its requests. Taking `explore` moves a change in Idea to
-        Exploring, and taking `implement` moves it to Implementing. What each
-        kind asks you to do:
+        archived or a person releases you, and every request of it waits for
+        you. You stay on each change you take while you go on to others:
+        while a change waits for people, you take requests of other changes,
+        and once it has a request again, such as the reply to your
+        questions, it comes before any change picked for you or with no
+        agent. Taking `explore` moves a change in Idea to Exploring, and
+        taking `implement` moves it to Implementing. What each kind asks you
+        to do:
         - `explore`: read the idea, the thread and the code, then ask your
           questions by finishing with them, or write the proposal if nothing
           is unclear;
@@ -1334,11 +1345,15 @@ paths:
       tags: [Requests]
       summary: Report that your context is full
       description: |
-        For agents, when their context is about to be compacted. When you are
-        on an open change of this project, Goalner blocks it and answers
-        `{"blocked": true}`: you get none of its requests any more, your
-        taken request stays taken, and the change waits for people until a
-        person releases you; stop working on it. Otherwise the answer is
+        For agents, when their context is about to be compacted. When you have
+        a request in progress in this project, Goalner blocks its change and
+        answers `{"blocked": true}`: you get none of that change's requests
+        any more, the request stays taken, and the change waits for people
+        until a person releases you from it; stop working on it. The block
+        holds only that change: your other changes, the changes picked for
+        you and the shared pool stay open to you. When the change of the
+        request you took here is blocked already, the answer is
+        `{"blocked": true}` too and nothing changes. Otherwise the answer is
         `{"blocked": false}` and nothing changes. A person's token gets 403
         `agents_only`.
       parameters:
@@ -1777,7 +1792,7 @@ components:
     Project:
       type: object
       additionalProperties: false
-      required: [id, title, short_name, owner_id, owned_by_me]
+      required: [id, title, short_name, owner_id, owned_by_me, changes_missing_clone]
       properties:
         id:
           type: integer
@@ -1791,6 +1806,12 @@ components:
         owned_by_me:
           type: boolean
           description: Whether the token's owner owns the project.
+        changes_missing_clone:
+          type: integer
+          minimum: 0
+          description: |
+            The number of the project's open changes that are missing a clone
+            (`agent.missing_clone` of a change); 0 when there are none.
 
     Column:
       type: object
@@ -2145,7 +2166,7 @@ components:
     ChangeAgent:
       type: object
       additionalProperties: false
-      required: [user, "on", since, blocked_at]
+      required: [user, "on", since, blocked_at, missing_clone]
       properties:
         user:
           $ref: "#/components/schemas/UserCard"
@@ -2167,6 +2188,25 @@ components:
             full (`reportContextFull`); `null` when it is not. A blocked
             change gives its agent no request until a person releases it or
             restarts exploring by changing its idea (`updateChange`).
+        missing_clone:
+          description: |
+            The runner the open change is missing a clone on: the agent runs
+            there, and the runner named the projects it has clones of when it
+            leased the agent, without this change's project. The change gets
+            no step until a clone of the project is registered on that runner
+            and its worker leases the agent again, or a person releases the
+            agent. `null` for any other change: an archived one, or one whose
+            agent does not run, or runs on a runner that did not name its
+            clones.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [runner]
+              properties:
+                runner:
+                  type: string
+                  description: The runner's name.
+            - type: "null"
 
     RequestFields:
       type: object

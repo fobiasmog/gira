@@ -132,8 +132,14 @@ module GoalnerWorker
 
       # Leases the agent (spec agent-runners, "Lease an agent"), and keeps
       # what the lease names. Every refusal ends the worker with its reason.
+      # Each lease, at start and again after one ended, names the projects
+      # the runner has clones of, read again from the configuration so that a
+      # clone registered meanwhile is named (spec agent-worker, "Clones named
+      # in the lease"; agents-can-switch-between-changes design.md, decision
+      # 10).
       def lease!
-        response = @api.post("/api/runner/agents/#{@agent_id}/lease", token: @runner.secret)
+        refresh_clones
+        response = @api.post("/api/runner/agents/#{@agent_id}/lease", token: @runner.secret, body: { clones: @runner.clones.keys })
         refuse_lease(response) unless response.status == 201
 
         @lease = response.json
@@ -151,6 +157,15 @@ module GoalnerWorker
         @lease
       rescue Api::Unreachable => error
         raise Error, "Goalner at #{@runner.url} cannot be reached (#{error.message})."
+      end
+
+      # The runner's clones as the configuration holds them now; the ones it
+      # had when the configuration cannot be read.
+      def refresh_clones
+        runner = Config.load(Config.default_path(@env)).find(@runner.url)
+        @runner.clones = runner.clones if runner
+      rescue StandardError => error
+        @console.event("Could not read the runner's clones again (#{error.message}); keeping the ones it had")
       end
 
       def refuse_lease(response)

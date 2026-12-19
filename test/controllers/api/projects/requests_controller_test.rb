@@ -1,8 +1,10 @@
 require "test_helper"
 
-# Spec change-requests, "Take a request", "Finish a request", "Cancel a
-# request" and "Full context"; add-change-requests design.md, decisions 3, 6,
-# 7 and 13. Agents act through their tokens, members through their session.
+# Spec change-requests, "Take a request", "Own changes first", "Agent
+# without a clone", "Finish a request", "Cancel a request" and "Full
+# context"; add-change-requests design.md, decisions 3, 6, 7 and 13;
+# agents-can-switch-between-changes design.md, decisions 3 and 10. Agents
+# act through their tokens, members through their session.
 class Api::Projects::RequestsControllerTest < ActionDispatch::IntegrationTest
   setup do
     @project = projects(:goal)
@@ -85,13 +87,13 @@ class Api::Projects::RequestsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "busy agent, own queue first and picked for another agent" do
-    busy = create_change("export-csv", phase: "exploring")
-    busy.update!(agent: @fish.user, agent_taken_at: Time.current)
+    ask(create_change("export-csv", phase: "proposed"), "implement")
+    implement = claim(fish)
     travel_to(1.day.ago) { ask(create_change("rename-labels"), "explore") }
     tags = create_change("add-tags", agent: @heron.user)
     ask(tags, "explore")
 
-    assert_nil claim(fish), "busy"
+    assert_equal implement["id"], claim(fish)["id"], "busy"
     assert_equal "add-tags", claim(heron).dig("change", "name"), "own queue first"
     owl = create_agent(@project, name: "Owl")
     assert_equal "rename-labels", claim(token_of(owl)).dig("change", "name")
@@ -101,6 +103,34 @@ class Api::Projects::RequestsControllerTest < ActionDispatch::IntegrationTest
     ask(create_change("add-tags", agent: @fish.user), "explore")
 
     assert_nil claim(heron)
+  end
+
+  test "project out of reach: a token whose issuer is not in OPS gets the request here while Fish's reply request waits in OPS" do
+    ops = projects(:side)
+    ops.memberships.create!(user: @fish.user)
+    sync = ops.project_changes.create!(name: "sync-docs", phase: "exploring", agent: @fish.user, agent_taken_at: Time.current)
+    reply = sync.requests.create!(kind: "reply", requested_by: users(:two))
+    pool = ask(create_change("rename-labels"), "explore")
+
+    assert_nil claim(bearer(issue_agent_token(@fish, issuer: users(:two), name: "both projects"))), "a token that reaches OPS"
+    assert_equal pool.id, claim(fish)["id"]
+    assert_equal "waiting", reply.reload.state
+  end
+
+  test "project without a clone: a run token of a lease that named a clone of GOAL only gets the request here, and one of a lease that named none is held back by OPS" do
+    ops = projects(:side)
+    ops.memberships.create!(user: @fish.user)
+    sync = ops.project_changes.create!(name: "sync-docs", phase: "exploring", agent: @fish.user, agent_taken_at: Time.current)
+    reply = sync.requests.create!(kind: "reply", requested_by: users(:two))
+    pool = ask(create_change("rename-labels"), "explore")
+    laptop = Runner.issue(user: users(:two), name: "laptop").tap(&:save!)
+
+    unknown = AgentLease.lease!(agent: @fish, runner: laptop)
+    assert_nil claim(bearer(unknown.run_token_value))
+    cloned = AgentLease.lease!(agent: @fish, runner: laptop, cloned_project_ids: [ @project.id ])
+
+    assert_equal pool.id, claim(bearer(cloned.run_token_value))["id"]
+    assert_equal "waiting", reply.reload.state
   end
 
   test "implement moves the phase, and the history lists Fish's move" do

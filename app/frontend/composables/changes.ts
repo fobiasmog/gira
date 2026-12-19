@@ -152,7 +152,11 @@ export function mergeStatus({ archived_at, merge }: Pick<Change, "archived_at" |
 }
 
 // An agent as the pickers and the page describe it: offline, or online and
-// on a change (named, unless in a project the viewer does not share), or free.
+// working on a change (named, unless in a project the viewer does not
+// share), or free. Working on a change is having a request in progress, the
+// list's working_on: an online agent whose changes all wait for people is
+// free, since it takes new work (spec web-client, "New change dialog" and
+// "Agents screen"; agents-can-switch-between-changes design.md, decision 6).
 export type AgentState = { kind: "offline" } | { kind: "free" } | { kind: "busy"; change: string | null }
 
 export function agentState(agent: Pick<ProjectAgent, "online" | "working_on">): AgentState {
@@ -164,18 +168,26 @@ export function agentState(agent: Pick<ProjectAgent, "online" | "working_on">): 
 // the change, as a message key and the values it names. Null while no agent
 // is on it: the page then shows the agent menu, "[agent] will take it".
 // agents: the project's agents with their states, by id.
+// A queued request's elsewhere is the other change the agent is working on:
+// its name, "" when it is in a project the viewer does not share, or null
+// while the agent works on no other change (spec web-client, "Requests on
+// the change page"; agents-can-switch-between-changes design.md, decision 7).
 export type StatusLine =
   | { key: "blocked"; agent: UserCard }
   | { key: "working"; agent: UserCard; since: string }
-  | { key: "queued"; agent: UserCard; offline: boolean }
+  | { key: "queued"; agent: UserCard; offline: boolean; elsewhere: string | null }
   | { key: "onChange"; agent: UserCard }
 
-export function statusLine(change: Pick<Change, "request" | "agent">, agents: Map<Id, ProjectAgent>): StatusLine | null {
+export function statusLine(change: Pick<Change, "id" | "request" | "agent">, agents: Map<Id, ProjectAgent>): StatusLine | null {
   const { request, agent } = change
   if (!agent?.on) return null
   if (agent.blocked_at) return { key: "blocked", agent: agent.user }
   if (request?.state === "taken" && request.taken_by && request.taken_at) return { key: "working", agent: request.taken_by, since: request.taken_at }
-  if (request?.state === "waiting") return { key: "queued", agent: agent.user, offline: agents.get(agent.user.id)?.online === false }
+  if (request?.state === "waiting") {
+    const listed = agents.get(agent.user.id)
+    const other = listed?.working_on && listed.working_on.id !== change.id ? listed.working_on : null
+    return { key: "queued", agent: agent.user, offline: listed?.online === false, elsewhere: other ? (other.name ?? "") : null }
+  }
   return { key: "onChange", agent: agent.user }
 }
 
@@ -191,7 +203,7 @@ export interface WorkAtHand {
 // taken when its worker stops, so being online is what tells work from a
 // request left behind (spinner-on-changes-page-for-active-specs design.md,
 // decision 1). agents: the project's agents with their states, by id.
-export function agentAtWork(change: Pick<Change, "request" | "agent">, agents: Map<Id, ProjectAgent>): WorkAtHand | null {
+export function agentAtWork(change: Pick<Change, "id" | "request" | "agent">, agents: Map<Id, ProjectAgent>): WorkAtHand | null {
   const line = statusLine(change, agents)
   if (line?.key !== "working" || !change.request || !agents.get(line.agent.id)?.online) return null
   return { agent: line.agent, step: change.request.kind }

@@ -34,6 +34,9 @@ export interface Project {
   short_name: string
   owner_id: Id
   owned_by_me: boolean
+  // Its open changes whose agent runs on a runner without a clone of it
+  // (spec projects, "Changes missing a clone"); 0 when there are none.
+  changes_missing_clone: number
 }
 
 export interface Column {
@@ -248,12 +251,16 @@ export interface OutputPage {
 }
 
 // The agent of a change: on it once it took the change's first request,
-// picked before. blocked_at: since when its context is full.
+// picked before. blocked_at: since when its context is full. missing_clone:
+// the runner it runs on, when that runner has no clone of the change's
+// project, so the change can never get a step (spec change-requests, "Agent
+// without a clone"); null otherwise.
 export interface ChangeAgent {
   user: UserCard
   on: boolean
   since: Timestamp | null
   blocked_at: Timestamp | null
+  missing_clone: { runner: string } | null
 }
 
 // One line of a change's history: a phase move, an import with the files it
@@ -371,14 +378,18 @@ export interface AgentLease {
 // An agent in a project's list. removable: it belongs to another project
 // too, so it can be removed from this one.
 // checked_in_at: its last take of a request in the project; online while it
-// is younger than the server's online window (3 minutes unless configured). working_on: the open change it is on, unnamed
-// when it is in a project the viewer does not share.
+// is younger than the server's online window (3 minutes unless configured).
+// working_on: the change of its request in progress, in any project, unnamed
+// when it is in a project the viewer does not share; null while it works on
+// nothing. changes: the open changes of this project it is on, by name
+// (agents-can-switch-between-changes design.md, decision 6).
 export interface ProjectAgent extends Agent {
   token_count: number
   removable: boolean
   checked_in_at: Timestamp | null
   online: boolean
   working_on: { id: Id | null; name: string | null; project_id: Id | null } | null
+  changes: { id: Id; name: string }[]
   // null while it runs nowhere.
   lease: AgentLease | null
 }

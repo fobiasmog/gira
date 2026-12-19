@@ -7,6 +7,7 @@ import AppMenu from "../ui/AppMenu.vue"
 import { useProjectsStore } from "../../stores/projects.ts"
 import { projectSections, sectionOf, type ProjectSection } from "../../router/sections.ts"
 import { toneOf } from "../../styles/tones.ts"
+import type { Project } from "../../api/types.ts"
 import { t } from "../../i18n/index.ts"
 
 // Collapsed: a rail of icons. Labels stay as accessible names and tooltips.
@@ -17,6 +18,11 @@ const { list, current } = storeToRefs(useProjectsStore())
 
 const sections = computed(() => projectSections.filter((section) => !section.ownerOnly || current.value?.owned_by_me))
 const isActive = (section: ProjectSection) => sectionOf(route.name) === section
+
+// A project with changes missing a clone is marked on the switcher's icon and
+// in its menu (spec web-client, "Project marked for a missing clone";
+// agents-can-switch-between-changes design.md, decision 10).
+const cannotRun = (project: Project) => t("navigation.cannotRun", { project: project.short_name })
 </script>
 
 <template>
@@ -41,7 +47,16 @@ const isActive = (section: ProjectSection) => sectionOf(route.name) === section
           :title="collapsed ? current?.title ?? t('navigation.chooseProject') : undefined"
         >
           <template v-if="current">
-            <span class="switcher__initial" :data-tone="toneOf(current.id)" aria-hidden="true">{{ current.title.charAt(0).toUpperCase() }}</span>
+            <span class="switcher__icon">
+              <span class="switcher__initial" :data-tone="toneOf(current.id)" aria-hidden="true">{{ current.title.charAt(0).toUpperCase() }}</span>
+              <span
+                v-if="current.changes_missing_clone"
+                class="clone-mark switcher__mark"
+                role="img"
+                :aria-label="cannotRun(current)"
+                :title="cannotRun(current)"
+              >!</span>
+            </span>
             <span class="switcher__text" :class="{ 'visually-hidden': collapsed }">
               <span class="visually-hidden">{{ t("navigation.switchProject") }}: </span>
               <span class="switcher__title ellipsis">{{ current.title }}</span>
@@ -66,6 +81,7 @@ const isActive = (section: ProjectSection) => sectionOf(route.name) === section
         >
           <span class="marker" :data-tone="toneOf(project.id)" />
           <span class="ellipsis">{{ project.title }}</span>
+          <span v-if="project.changes_missing_clone" class="clone-mark" role="img" :aria-label="cannotRun(project)" :title="cannotRun(project)">!</span>
         </RouterLink>
         <hr v-if="list.length" class="menu__separator">
         <RouterLink :to="{ name: 'project-new' }" class="menu__item" @click="close">
@@ -171,10 +187,11 @@ const isActive = (section: ProjectSection) => sectionOf(route.name) === section
 /* AppMenu wraps the trigger in an inline anchor; let it fill the sidebar. */
 .side-nav > :deep(.menu-anchor) { display: flex; }
 
+.switcher__icon { position: relative; display: inline-grid; flex: none; }
+
 .switcher__initial {
   display: inline-grid;
   place-items: center;
-  flex: none;
   inline-size: 32px;
   block-size: 32px;
   border-radius: var(--radius);
@@ -182,6 +199,26 @@ const isActive = (section: ProjectSection) => sectionOf(route.name) === section
   color: var(--tone-text);
   font-weight: 700;
 }
+
+/* A "!" in a white badge with a danger outline: the outline sets it off from
+   a pale initial or menu, the white from the dark sidebar, and the "!"
+   carries its meaning without colour. */
+.clone-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  border: 1.5px solid var(--color-danger);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.switcher__mark { position: absolute; inset-block-start: -6px; inset-inline-end: -6px; }
 
 .switcher__text { display: grid; flex-grow: 1; min-inline-size: 0; line-height: 1.3; }
 .switcher__title { color: var(--color-nav-strong); font-weight: 500; }

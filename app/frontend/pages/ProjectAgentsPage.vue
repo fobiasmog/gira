@@ -19,8 +19,8 @@ import { formatDate, formatDateTime } from "../i18n/format.ts"
 import { agentState } from "../composables/changes.ts"
 
 // Spec web-client, "Agents screen": the project's agents, for every member,
-// each online or offline with its last check-in and the change it is on, and
-// where it runs. Agents are created here without a token, added from other
+// each online or offline with its last check-in, the change it is working
+// on, the changes of the project it is on, and where it runs. Agents are created here without a token, added from other
 // projects, given a name, model and instructions, given tokens, removed,
 // deleted and restored.
 const props = defineProps<{ projectId: number }>()
@@ -98,12 +98,18 @@ async function destroy() {
   }
 }
 
-// Online and free or on a change, or offline with its last check-in.
+// Online and free or working on a change, or offline with its last check-in.
 function stateText(agent: ProjectAgent): string {
   const state = agentState(agent)
   if (state.kind === "free") return t("agents.stateFree")
   if (state.kind === "busy") return state.change ? t("agents.stateOn", { change: state.change }) : t("agents.stateOnElsewhere")
   return agent.checked_in_at ? t("agents.stateOffline", { date: formatDateTime(language.value, agent.checked_in_at) }) : t("agents.stateNever")
+}
+
+// The open changes of the project it is on, by name, whether they wait for
+// people or not (agents-can-switch-between-changes design.md, decision 6).
+function changesText(agent: ProjectAgent): string {
+  return t("agents.onChanges", { changes: agent.changes.map((change) => change.name).join(", ") })
 }
 
 // The runner it is leased to, its owner and since when, or that it runs nowhere.
@@ -140,6 +146,7 @@ async function restore(agent: ProjectAgent) {
         <div class="grow">
           <p class="agent__name break-word">{{ agent.name }}</p>
           <p class="small break-word agent__state" :class="{ 'agent__state--online': agent.online }">{{ stateText(agent) }}</p>
+          <p v-if="agent.changes.length" class="small muted break-word agent__changes">{{ changesText(agent) }}</p>
           <p class="small break-word agent__runs" :class="{ 'agent__runs--running': agent.lease }">{{ runsText(agent) }}</p>
           <p v-if="agent.model" class="small muted break-word">{{ t("agents.modelLine", { model: agent.model }) }}</p>
           <p class="small muted break-word">{{ agent.email_address }}</p>

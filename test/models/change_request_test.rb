@@ -2,10 +2,12 @@ require "test_helper"
 
 # Spec change-requests: "Requests for the steps of a change", "Ask for a
 # step", "Agent of a change", "Release an agent", "Full context", "Reply
-# requests", "Take a request", "Finish a request", "Cancel a request" and
+# requests", "Take a request", "Request in progress", "Own changes first",
+# "Agent without a clone", "Finish a request", "Cancel a request" and
 # "Check-ins"; spec changes, "Archive a change", "Change history" and
-# "Waiting for people"; add-change-requests design.md, decisions 1 to 5, 7 to
-# 10 and 13.
+# "Waiting for people"; add-change-requests design.md, decisions 1 to 5, 7
+# to 10 and 13; agents-can-switch-between-changes design.md, decisions 1 to 3
+# and 10.
 class ChangeRequestTest < ActiveSupport::TestCase
   setup do
     @project = projects(:goal)
@@ -24,6 +26,26 @@ class ChangeRequestTest < ActiveSupport::TestCase
   def put_on(change, agent)
     change.update!(agent:, agent_taken_at: Time.current)
     change
+  end
+
+  # The implement request of change, asked for and taken by Fish.
+  def implement_taken_by_fish(change)
+    ask(change, "implement")
+    take(@fish).tap { |request| assert_equal change, request.change }
+  end
+
+  # sync-docs of the side project, OPS in the scenarios: another project of
+  # Fish's.
+  def sync_docs(**attributes)
+    projects(:side).memberships.create!(user: @fish)
+    projects(:side).project_changes.create!(name: "sync-docs", **attributes)
+  end
+
+  # Leases agent to Bob's runner "laptop", naming the clones of projects, or
+  # none when projects is nil.
+  def lease(agent = @fish, projects: [ @project ])
+    @laptop ||= Runner.issue(user: @member, name: "laptop").tap(&:save!)
+    AgentLease.lease!(agent: agent.agent, runner: @laptop, cloned_project_ids: projects&.map(&:id))
   end
 
   # A failing statement inside it leaves the test's transaction usable.
@@ -45,16 +67,15 @@ class ChangeRequestTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::StatementInvalid) { savepoint { change.requests.new(kind: "deploy", requested_by: @member).save!(validate: false) } }
   end
 
-  test "the database refuses one agent on two open changes, and an archived change does not count" do
-    archived = put_on(create_change("fix-login"), @fish)
-    archived.update_column(:archived_at, Time.current)
+  test "the database accepts one agent on two open changes, in one project or two, and refuses a change taken without an agent" do
     put_on(create_change("export-csv"), @fish)
 
-    tags = create_change("add-tags")
-    theirs = projects(:side).project_changes.create!(name: "theirs")
-    assert_raises(ActiveRecord::RecordNotUnique) { savepoint { tags.update_columns(agent_id: @fish.id, agent_taken_at: Time.current) } }
-    assert_raises(ActiveRecord::RecordNotUnique) { savepoint { theirs.update_columns(agent_id: @fish.id, agent_taken_at: Time.current) } }
-    assert_raises(ActiveRecord::StatementInvalid) { savepoint { tags.update_columns(agent_id: nil, agent_taken_at: Time.current) } }
+    create_change("add-tags").update_columns(agent_id: @fish.id, agent_taken_at: Time.current)
+    projects(:side).project_changes.create!(name: "theirs").update_columns(agent_id: @fish.id, agent_taken_at: Time.current)
+
+    assert_equal [ "add-tags", "export-csv", "theirs" ], Change.kept.on_by(@fish).order(:name).pluck(:name)
+    login = create_change("fix-login")
+    assert_raises(ActiveRecord::StatementInvalid) { savepoint { login.update_columns(agent_id: nil, agent_taken_at: Time.current) } }
   end
 
   # Requests for the steps of a change
@@ -182,6 +203,24 @@ class ChangeRequestTest < ActiveSupport::TestCase
     assert_equal [ @fish, true ], [ change.reload.agent, change.agent_on? ]
   end
 
+  test "on two changes: Fish takes a request of a change with no agent while its change waits for people, and the next request on either goes to Fish" do
+    export = create_change("export-csv")
+    ask(export, "explore")
+    take(@fish).finish!(by: @fish, outcome: "done", comment: "Questions.")
+    tags = create_change("add-tags")
+    explore = ask(tags, "explore")
+
+    assert_equal explore, take(@fish)
+    assert_equal [ "add-tags", "export-csv" ], Change.kept.on_by(@fish).order(:name).pluck(:name)
+    explore.finish!(by: @fish, outcome: "done", comment: "Questions too.")
+    [ export, tags ].each do |change|
+      request = ask(change, "propose")
+      assert_nil take(@heron)
+      assert_equal request, take(@fish)
+      request.finish!(by: @fish, outcome: "done", comment: "Proposed.")
+    end
+  end
+
   test "not an agent, a deleted agent, or an agent of another project: refused on the agent" do
     change = create_change("add-tags")
     owl = create_agent(@project, name: "Owl").tap(&:delete!).user
@@ -278,20 +317,60 @@ class ChangeRequestTest < ActiveSupport::TestCase
     assert_equal reply, take(@fish)
   end
 
-  test "busy agent: Fish gets nothing while on its change, and the other request stays waiting" do
-    put_on(create_change("export-csv", phase: "exploring"), @fish)
+  test "busy agent: Fish gets its unfinished implement request, and the other request stays waiting" do
+    implement = implement_taken_by_fish(create_change("export-csv", phase: "proposed"))
+    other = ask(create_change("rename-labels"), "explore")
+
+    assert_equal implement, take(@fish)
+    assert_equal "waiting", other.reload.state
+  end
+
+  test "one request at a time: Fish gets its unfinished implement request, and the reply request of its other change stays waiting" do
+    implement = implement_taken_by_fish(create_change("export-csv", phase: "proposed"))
+    tags = put_on(create_change("add-tags", phase: "exploring"), @fish)
+    reply = tags.requests.create!(kind: "reply", requested_by: @member)
+
+    assert_equal implement, take(@fish)
+    assert_equal "waiting", reply.reload.state
+  end
+
+  test "step in progress in another project: Fish gets nothing here, and the request here stays waiting" do
+    sync = sync_docs(phase: "proposed")
+    ChangeRequest.ask!(change: sync, kind: "implement", by: users(:two))
+    implement = ChangeRequest.take!(project: sync.project, agent: @fish)
     other = ask(create_change("rename-labels"), "explore")
 
     assert_nil take(@fish)
     assert_equal "waiting", other.reload.state
+    assert_equal [ implement ], ChangeRequest.in_progress_for(@fish).to_a
   end
 
-  test "busy in another project: Fish gets nothing here" do
-    projects(:side).memberships.create!(user: @fish)
-    put_on(projects(:side).project_changes.create!(name: "theirs"), @fish)
-    ask(create_change("rename-labels"), "explore")
+  test "free while waiting for people: Fish gets the explore request of a change with no agent, and is on both changes" do
+    put_on(create_change("export-csv", phase: "exploring"), @fish)
+    explore = ask(create_change("rename-labels"), "explore")
 
-    assert_nil take(@fish)
+    assert_equal explore, take(@fish)
+    assert_equal [ "export-csv", "rename-labels" ], Change.kept.on_by(@fish).order(:name).pluck(:name)
+  end
+
+  test "back to the first change: Fish gets the reply request of its change before an older request of the shared pool" do
+    export = put_on(create_change("export-csv", phase: "exploring"), @fish)
+    put_on(create_change("add-tags", phase: "implementing"), @fish)
+    rename = travel_to(1.day.ago) { ask(create_change("rename-labels"), "explore") }
+    reply = export.ask_reply_after(export.comments.create!(author: @member, body: "No archived tasks."))
+
+    assert_equal reply, take(@fish)
+    assert_equal "waiting", rename.reload.state
+  end
+
+  test "oldest of its own first: Fish gets the implement request asked for at 14:05 before the reply request asked for at 14:10" do
+    export = put_on(create_change("export-csv", phase: "exploring"), @fish)
+    tags = put_on(create_change("add-tags", phase: "proposed"), @fish)
+    reply = travel_to(Time.zone.parse("2026-12-18 14:10")) { export.requests.create!(kind: "reply", requested_by: @member) }
+    implement = travel_to(Time.zone.parse("2026-12-18 14:05")) { ask(tags, "implement") }
+
+    assert_equal implement, take(@fish)
+    assert_equal "waiting", reply.reload.state
   end
 
   test "own queue first: Fish takes the change it is picked for before the older one in the shared pool" do
@@ -304,10 +383,145 @@ class ChangeRequestTest < ActiveSupport::TestCase
     assert tags.reload.agent_on?
   end
 
+  test "picked while on another change: Fish gets the request of the change that has it picked, and is on both changes" do
+    put_on(create_change("export-csv", phase: "exploring"), @fish)
+    explore = ask(create_change("add-tags", agent: @fish), "explore")
+
+    assert_equal explore, take(@fish)
+    assert_equal [ "add-tags", "export-csv" ], Change.kept.on_by(@fish).order(:name).pluck(:name)
+  end
+
   test "picked for another agent: Heron gets nothing" do
     ask(create_change("add-tags", agent: @fish), "explore")
 
     assert_nil take(@heron)
+  end
+
+  # Own changes first
+
+  test "waiting request in another project: Fish's take here returns nothing, and its take there returns the reply request" do
+    sync = put_on(sync_docs(phase: "exploring"), @fish)
+    reply = sync.requests.create!(kind: "reply", requested_by: users(:two))
+    pool = ask(create_change("rename-labels"), "explore")
+
+    assert_nil take(@fish)
+    assert_equal "waiting", pool.reload.state
+    assert_equal reply, ChangeRequest.take!(project: sync.project, agent: @fish)
+  end
+
+  test "project out of reach: a take whose reach leaves the other project out returns the request here" do
+    sync = put_on(sync_docs(phase: "exploring"), @fish)
+    reply = sync.requests.create!(kind: "reply", requested_by: users(:two))
+    pool = ask(create_change("rename-labels"), "explore")
+
+    assert_equal pool, ChangeRequest.take!(project: @project, agent: @fish, reach: Project.where(id: @project.id))
+    assert_equal "waiting", reply.reload.state
+  end
+
+  test "project without a clone: with a run token of laptop, which named a clone of GOAL and none of OPS, Fish's take here returns the request here, and sync-docs is missing a clone" do
+    sync = put_on(sync_docs(phase: "exploring"), @fish)
+    reply = sync.requests.create!(kind: "reply", requested_by: users(:two))
+    pool = ask(create_change("rename-labels"), "explore")
+    leased = lease
+
+    assert_equal pool, ChangeRequest.take!(project: @project, agent: @fish, runner: leased.runner, clones: leased.cloned_project_ids)
+    assert_equal "waiting", reply.reload.state
+    assert_equal [ sync ], Change.missing_clone.to_a
+  end
+
+  test "project without a clone: a lease that named no clones keeps Fish's own request first" do
+    sync = put_on(sync_docs(phase: "exploring"), @fish)
+    sync.requests.create!(kind: "reply", requested_by: users(:two))
+    pool = ask(create_change("rename-labels"), "explore")
+    leased = lease(projects: nil)
+
+    assert_nil ChangeRequest.take!(project: @project, agent: @fish, runner: leased.runner, clones: leased.cloned_project_ids)
+    assert_equal "waiting", pool.reload.state
+  end
+
+  test "project without a clone: Fish's own request in a project with a clone still comes first" do
+    sync = put_on(sync_docs(phase: "exploring"), @fish)
+    reply = sync.requests.create!(kind: "reply", requested_by: users(:two))
+    export = put_on(create_change("export-csv", phase: "exploring"), @fish)
+    own = export.requests.create!(kind: "reply", requested_by: @member)
+    ask(create_change("rename-labels"), "explore")
+    leased = lease
+
+    assert_equal own, ChangeRequest.take!(project: @project, agent: @fish, runner: leased.runner, clones: leased.cloned_project_ids)
+    assert_equal "waiting", reply.reload.state
+  end
+
+  # Agent without a clone
+
+  test "on a change without a clone: Fish on sync-docs of OPS, leased to laptop naming GOAL only, misses a clone of it on laptop" do
+    sync = put_on(sync_docs, @fish)
+    export = put_on(create_change("export-csv"), @fish)
+    lease
+
+    assert_equal [ sync ], Change.missing_clone.to_a
+    assert_equal({ sync.id => "laptop" }, Change.missing_clone_runners([ sync, export ]))
+  end
+
+  test "picked agent: add-docs of OPS with Fish picked misses a clone on laptop" do
+    projects(:side).memberships.create!(user: @fish)
+    docs = projects(:side).project_changes.create!(name: "add-docs", agent: @fish)
+    lease
+
+    assert_equal({ docs.id => "laptop" }, Change.missing_clone_runners([ docs ]))
+  end
+
+  test "clone registered: once laptop leases Fish again naming GOAL and OPS, sync-docs is no longer missing a clone" do
+    sync = put_on(sync_docs, @fish)
+    lease
+    assert_equal [ sync ], Change.missing_clone.to_a
+
+    lease(projects: [ @project, projects(:side) ])
+
+    assert_empty Change.missing_clone
+    assert_empty Change.missing_clone_runners([ sync ])
+  end
+
+  test "clones not named: a lease made without naming clones misses none" do
+    sync = put_on(sync_docs, @fish)
+    lease(projects: nil)
+
+    assert_empty Change.missing_clone
+    assert_empty Change.missing_clone_runners([ sync ])
+  end
+
+  test "agent not running: without a live lease, nothing is missing a clone, nor once a lease lapsed or ended" do
+    sync = put_on(sync_docs, @fish)
+    assert_empty Change.missing_clone
+
+    leased = lease
+    travel(6.minutes) { assert_empty Change.missing_clone_runners([ sync ]) }
+
+    leased.end!
+    assert_empty Change.missing_clone
+  end
+
+  test "an archived change misses no clone, nor a change of another agent" do
+    sync = put_on(sync_docs, @fish)
+    heron_docs = projects(:side).tap { it.memberships.create!(user: @heron) }.project_changes.create!(name: "heron-docs", agent: @heron)
+    lease
+    sync.update_columns(archived_at: Time.current)
+
+    assert_empty Change.missing_clone
+    assert_empty Change.missing_clone_runners([ sync, heron_docs ])
+  end
+
+  # Request in progress
+
+  test "blocked step: Fish gets the explore request of a change with no agent, is on both changes, and the blocked implement request stays taken" do
+    export = create_change("export-csv", phase: "proposed")
+    implement = implement_taken_by_fish(export)
+    Change.block_for_full_context!(project: @project, agent: @fish)
+    explore = ask(create_change("rename-labels"), "explore")
+
+    assert_equal explore, take(@fish)
+    assert_equal [ "export-csv", "rename-labels" ], Change.kept.on_by(@fish).order(:name).pluck(:name)
+    assert_equal [ "taken", @fish, true ], [ implement.reload.state, implement.taken_by, export.reload.blocked? ]
+    assert_equal [ explore ], ChangeRequest.in_progress_for(@fish).to_a
   end
 
   test "implement moves the phase to Implementing, recorded as Fish's move" do
@@ -584,12 +798,42 @@ class ChangeRequestTest < ActiveSupport::TestCase
   end
 
   test "full twice: blocked, with the block recorded once" do
-    put_on(create_change("export-csv"), @fish)
+    implement_taken_by_fish(create_change("export-csv", phase: "proposed"))
 
     assert Change.block_for_full_context!(project: @project, agent: @fish)
     assert Change.block_for_full_context!(project: @project, agent: @fish)
 
     assert_equal 1, ChangeEvent.where(kind: "block").count
+  end
+
+  test "full with no step in progress: Fish is on a change with no open request, and is not blocked" do
+    change = put_on(create_change("export-csv"), @fish)
+
+    assert_no_difference(-> { ChangeEvent.count }) do
+      assert_not Change.block_for_full_context!(project: @project, agent: @fish)
+    end
+    assert_not change.reload.blocked?
+  end
+
+  test "only the change of the step: the change of the implement request is blocked, and Fish's other change is not" do
+    tags = put_on(create_change("add-tags"), @fish)
+    export = create_change("export-csv", phase: "proposed")
+    implement_taken_by_fish(export)
+
+    assert Change.block_for_full_context!(project: @project, agent: @fish)
+
+    assert_equal [ true, false ], [ export.reload.blocked?, tags.reload.blocked? ]
+  end
+
+  test "other changes go on: after a block, Fish gets the reply request of its other change, and the blocked one keeps its request" do
+    export = create_change("export-csv", phase: "proposed")
+    implement = implement_taken_by_fish(export)
+    Change.block_for_full_context!(project: @project, agent: @fish)
+    tags = put_on(create_change("add-tags", phase: "exploring"), @fish)
+    reply = tags.ask_reply_after(tags.comments.create!(author: @member, body: "Go on."))
+
+    assert_equal reply, take(@fish)
+    assert_equal [ true, "taken", @fish ], [ export.reload.blocked?, implement.reload.state, implement.taken_by ]
   end
 
   test "full while free, or while on a change of another project: not blocked, and nothing changes" do
@@ -606,19 +850,17 @@ class ChangeRequestTest < ActiveSupport::TestCase
   end
 
   test "blocked change: Fish gets no request, and the implement request stays taken" do
-    change = create_change("export-csv", phase: "proposed")
-    ask(change, "implement")
-    request = take(@fish)
+    request = implement_taken_by_fish(create_change("export-csv", phase: "proposed"))
     Change.block_for_full_context!(project: @project, agent: @fish)
-    ask(create_change("fix-login"), "explore")
 
     assert_nil take(@fish)
     assert_equal "taken", request.reload.state
+    assert_empty ChangeRequest.in_progress_for(@fish)
   end
 
   test "blocked with no open request: a waiting request of the change is not given to Fish" do
     change = put_on(create_change("export-csv", phase: "exploring"), @fish)
-    Change.block_for_full_context!(project: @project, agent: @fish)
+    change.update!(agent_blocked_at: Time.current) # as after a block whose request a member cancelled
     change.ask_reply_after(change.comments.create!(author: @member, body: "Go on."))
 
     assert_nil take(@fish)

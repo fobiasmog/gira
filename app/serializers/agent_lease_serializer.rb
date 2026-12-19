@@ -23,15 +23,20 @@ class AgentLeaseSerializer
   end
 
   private
+    # The change of the agent's request in progress, in a project the run
+    # token reaches, with that request, or nil: the worker resumes it (spec
+    # agent-runners, "Lease an agent"; agents-can-switch-between-changes
+    # design.md, decision 5). A request on a blocked change is not in
+    # progress, so it is not resumed.
     def change
-      change = Change.kept.on_by(@agent.user).where(project_id: @projects.map(&:id)).includes(:project, workspace: :runner).first
-      return unless change
+      request = ChangeRequest.in_progress_for(@agent.user).where(changes: { project_id: @projects.map(&:id) }).order(:taken_at, :id).first
+      return unless request
 
+      change = Change.includes(:project, workspace: :runner).find(request.change_id)
       phase = change.phase_reported
-      request = change.requests.taken.find_by(taken_by_id: @agent.user_id)
       { project: { id: change.project.id, short_name: change.project.short_name }, id: change.id, name: change.name, phase:,
         base_branch: change.base_branch, session_id: change.agent_session_id,
         workspace: (WorkspaceSerializer.new(change.workspace) if change.workspace),
-        request: (ChangeRequestSerializer.new(request, change:, phase:).as_json if request) }
+        request: ChangeRequestSerializer.new(request, change:, phase:).as_json }
     end
 end

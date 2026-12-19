@@ -1,8 +1,9 @@
 require "test_helper"
 
 # Spec agents, "Create an agent in a project", "Agent settings" and "Delete
-# an agent" (the project's list); spec agent-runners, "Leases in the agent
-# list". goal: one (owner) and two.
+# an agent" (the project's list); spec change-requests, "Check-ins"
+# (agents-can-switch-between-changes design.md, decision 6); spec
+# agent-runners, "Leases in the agent list". goal: one (owner) and two.
 # side: two (owner) and stranger.
 class Api::Projects::AgentsControllerTest < ActionDispatch::IntegrationTest
   setup do
@@ -160,26 +161,72 @@ class Api::Projects::AgentsControllerTest < ActionDispatch::IntegrationTest
 
     agents = response.parsed_body.index_by { |agent| agent["name"] }
     assert_equal [ true, { "id" => change.id, "name" => "export-csv", "project_id" => @project.id } ], agents["Fish"].values_at("online", "working_on")
+    assert_equal [ { "id" => change.id, "name" => "export-csv" } ], agents["Fish"]["changes"]
     assert agents["Fish"]["checked_in_at"].present?
-    assert_equal [ false, nil ], agents["Owl"].values_at("online", "working_on")
+    assert_equal [ false, nil, [] ], agents["Owl"].values_at("online", "working_on", "changes")
     assert_equal @project.memberships.find_by!(user: owl).checked_in_at.as_json, agents["Owl"]["checked_in_at"]
-    assert_equal [ false, nil, nil ], agents["Newt"].values_at("online", "checked_in_at", "working_on")
+    assert_equal [ false, nil, nil, [] ], agents["Newt"].values_at("online", "checked_in_at", "working_on", "changes")
   end
 
-  test "an agent on a change of a project the member does not share: busy, with the change unnamed" do
-    fish = create_agent(@project, name: "Fish", created_by: users(:one)).user
+  test "on a change that waits for people: listed with that change, and working on nothing" do
+    fish = create_agent(@project, name: "Fish").user
+    change = @project.project_changes.create!(name: "export-csv")
+    change.update!(agent: fish, agent_taken_at: Time.current)
+
+    get api_project_agents_path(@project)
+
+    assert_equal [ nil, [ { "id" => change.id, "name" => "export-csv" } ] ], response.parsed_body.sole.values_at("working_on", "changes")
+  end
+
+  test "on changes: listed with every change of the project it is on, by name, and working on the one of its request in progress" do
+    fish = create_agent(@project, name: "Fish").user
+    export = @project.project_changes.create!(name: "export-csv")
+    tags = @project.project_changes.create!(name: "add-tags", phase: "proposed")
+    export.update!(agent: fish, agent_taken_at: Time.current)
+    ChangeRequest.ask!(change: tags, kind: "implement", by: @user)
+    tags.update!(agent: fish)
+    ChangeRequest.take!(project: @project, agent: fish)
     projects(:side).memberships.create!(user: fish)
-    theirs = projects(:side).project_changes.create!(name: "theirs")
-    theirs.update!(agent: fish, agent_taken_at: Time.current)
+    projects(:side).project_changes.create!(name: "theirs").update!(agent: fish, agent_taken_at: Time.current)
+    @project.project_changes.create!(name: "old").tap { |old| old.update!(agent: fish, agent_taken_at: Time.current) }.archive!(by: @user)
+
+    get api_project_agents_path(@project)
+
+    fish_listed = response.parsed_body.sole
+    assert_equal [ { "id" => tags.id, "name" => "add-tags" }, { "id" => export.id, "name" => "export-csv" } ], fish_listed["changes"]
+    assert_equal({ "id" => tags.id, "name" => "add-tags", "project_id" => @project.id }, fish_listed["working_on"])
+  end
+
+  test "working in a project the member does not share: listed with its change here, and its request in progress on a change not named" do
+    fish = create_agent(@project, name: "Fish", created_by: users(:one)).user
+    export = @project.project_changes.create!(name: "export-csv")
+    export.update!(agent: fish, agent_taken_at: Time.current)
+    projects(:side).memberships.create!(user: fish)
+    sync = projects(:side).project_changes.create!(name: "sync-docs")
+    ChangeRequest.ask!(change: sync, kind: "explore", by: users(:two))
+    assert_equal sync, ChangeRequest.take!(project: projects(:side), agent: fish).change
 
     sign_in_as users(:one)
     get api_project_agents_path(@project)
 
-    assert_equal({ "id" => nil, "name" => nil, "project_id" => nil }, response.parsed_body.sole["working_on"])
+    assert_equal [ { "id" => nil, "name" => nil, "project_id" => nil }, [ { "id" => export.id, "name" => "export-csv" } ] ],
+      response.parsed_body.sole.values_at("working_on", "changes")
 
     sign_in_as users(:two)
     get api_project_agents_path(@project)
-    assert_equal "theirs", response.parsed_body.sole.dig("working_on", "name")
+    assert_equal [ "sync-docs", [ "export-csv" ] ], [ response.parsed_body.sole.dig("working_on", "name"), response.parsed_body.sole["changes"].pluck("name") ]
+  end
+
+  test "a blocked change's request is not in progress: on the change, and working on nothing" do
+    fish = create_agent(@project, name: "Fish").user
+    change = @project.project_changes.create!(name: "export-csv")
+    ChangeRequest.ask!(change:, kind: "explore", by: @user)
+    ChangeRequest.take!(project: @project, agent: fish)
+    change.reload.update!(agent_blocked_at: Time.current)
+
+    get api_project_agents_path(@project)
+
+    assert_equal [ nil, [ "export-csv" ] ], [ response.parsed_body.sole["working_on"], response.parsed_body.sole["changes"].pluck("name") ]
   end
 
   test "the list is for members only, and not for tokens" do

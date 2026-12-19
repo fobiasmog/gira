@@ -45,6 +45,7 @@ export const ru: Messages = {
     breadcrumb: "Навигационная цепочка",
     collapse: "Свернуть меню",
     expand: "Развернуть меню",
+    cannotRun: "Изменения проекта {project} не могут выполняться: на раннере их агента нет клона проекта",
   },
   app: {
     loadFailed: "Не удалось загрузить Goalner. Проверьте подключение и попробуйте ещё раз.",
@@ -241,6 +242,7 @@ export const ru: Messages = {
     stateOnElsewhere: "В сети · занят в другом проекте",
     stateOffline: "Не в сети · последний раз {date}",
     stateNever: "Не в сети · ни разу не подключался",
+    onChanges: "Ведёт изменения: {changes}",
   },
   changes: {
     title: "Изменения",
@@ -293,6 +295,12 @@ export const ru: Messages = {
     agentBusy: "{name} — работает над {change}",
     agentBusyElsewhere: "{name} — занят в другом проекте",
     agentOffline: "{name} — не в сети",
+    missingClone: {
+      title: "Изменения, которые не могут выполняться",
+      change: "{agent} работает на раннере {runner}, где нет клона {project}.",
+      register: "Склонируйте репозиторий проекта на каждой из этих машин, затем зарегистрируйте клон из своей копии Goalner:",
+      after: "Потом снова запустите воркер агента, чтобы он сообщил о новом клоне. Или на странице изменения освободите агента либо выберите другого.",
+    },
   },
   changePage: {
     phases: "Фазы",
@@ -334,6 +342,8 @@ export const ru: Messages = {
     willTakeIt: "возьмётся за работу",
     queued: "В очереди у агента {name}",
     queuedOffline: "В очереди у агента {name}, он не в сети",
+    queuedWorking: "В очереди у агента {name}, он работает над {change}",
+    queuedBusy: "В очереди у агента {name}, он занят в другом проекте",
     working: "{name} работает над запросом с {time}",
     blocked: "Контекст агента {name} заполнен. Изменение заблокировано, пока вы не освободите агента.",
     onChange: "{name} работает над этим изменением",

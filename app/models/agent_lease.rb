@@ -11,6 +11,11 @@
 # job is needed. An agent has at most one lease that has not ended, which
 # the partial unique index backs.
 #
+# cloned_project_ids are the run token's projects that the runner named
+# clones of, or nil when it named none, as an older worker does: its clones
+# are unknown (spec agent-runners, "Clones of a lease";
+# agents-can-switch-between-changes design.md, decision 10).
+#
 # agent_id is the agent's account, the user that changes and requests name.
 class AgentLease < ApplicationRecord
   # A lease refused, with the error code and the details its response names.
@@ -39,28 +44,28 @@ class AgentLease < ApplicationRecord
   end
 
   # Leases agent, an Agent its owner can see, to runner, and issues its run
-  # token. A live lease of another runner, or the agent's change having its
-  # workspace active on another runner, refuses it and changes nothing. The
-  # same runner's lease, or a lapsed one, is ended and replaced. An agent on
-  # a change without a session gets one (spec agent-workspaces, "Session of
-  # a stint").
-  def self.lease!(agent:, runner:)
+  # token. A live lease of another runner, or any open change the agent is on
+  # having its workspace active on another runner, refuses it and changes
+  # nothing (agents-can-switch-between-changes design.md, decision 5). The
+  # same runner's lease, or a lapsed one, is ended and replaced. Each change
+  # the agent is on without a session gets one (spec agent-workspaces,
+  # "Session of a stint"). The lease keeps cloned_project_ids, nil when the
+  # runner named no clones.
+  def self.lease!(agent:, runner:, cloned_project_ids: nil)
     transaction do
       Agent.lock.find(agent.id) # One lease of an agent at a time.
       current = unended.find_by(agent_id: agent.user_id)
       if current&.live? && current.runner_id != runner.id
         raise Refused.new(:agent_leased, runner: current.runner.name, leased_at: current.created_at)
       end
-      change = Change.kept.on_by(agent.user).first
-      elsewhere = change&.workspace
-      if elsewhere&.active? && elsewhere.runner_id != runner.id
-        raise Refused.new(:workspace_elsewhere, runner: elsewhere.runner.name)
-      end
+      changes = Change.kept.on_by(agent.user).order(:id).to_a
+      elsewhere = Workspace.where(change: changes).active.where.not(runner:).includes(:runner).order(:change_id).first
+      raise Refused.new(:workspace_elsewhere, runner: elsewhere.runner.name) if elsewhere
 
       current&.end!
-      create!(agent_id: agent.user_id, runner:, renewed_at: Time.current).tap do |lease|
+      create!(agent_id: agent.user_id, runner:, cloned_project_ids:, renewed_at: Time.current).tap do |lease|
         lease.issue_run_token!
-        change&.give_session!
+        changes.each(&:give_session!)
       end
     end
   end

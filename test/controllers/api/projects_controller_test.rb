@@ -1,5 +1,7 @@
 require "test_helper"
 
+# Spec projects, including "Changes missing a clone"
+# (agents-can-switch-between-changes design.md, decision 10).
 class Api::ProjectsControllerTest < ActionDispatch::IntegrationTest
   setup { sign_in_as users(:one) }
 
@@ -100,5 +102,61 @@ class Api::ProjectsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :forbidden
     assert projects(:goal).member?(users(:one))
+  end
+
+  # Changes missing a clone
+
+  test "project with a stuck change: OPS is listed with 1 change missing a clone, every other project with 0, and opening it says 1 too" do
+    ops = Project.create!(title: "Ops", short_name: "OPS", owner: users(:one))
+    fish = create_agent(ops, name: "Fish")
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    ops.project_changes.create!(name: "sync-docs").update!(agent: fish.user, agent_taken_at: Time.current)
+    ops.project_changes.create!(name: "old-docs").tap { |change| change.update!(agent: fish.user, agent_taken_at: Time.current) }.archive!(by: users(:one))
+    AgentLease.lease!(agent: fish, runner: laptop, cloned_project_ids: [ projects(:goal).id ])
+
+    get api_projects_path
+
+    assert_response :success
+    assert_equal({ "GOAL" => 0, "OPS" => 1 }, response.parsed_body.to_h { |project| project.values_at("short_name", "changes_missing_clone") })
+    get api_project_path(ops)
+    assert_equal 1, response.parsed_body["changes_missing_clone"]
+    get api_project_path(projects(:goal))
+    assert_equal 0, response.parsed_body["changes_missing_clone"]
+  end
+
+  test "clone registered: once the runner leases the agent again naming a clone of OPS, OPS is listed with 0" do
+    ops = Project.create!(title: "Ops", short_name: "OPS", owner: users(:one))
+    fish = create_agent(ops, name: "Fish")
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    ops.project_changes.create!(name: "sync-docs").update!(agent: fish.user, agent_taken_at: Time.current)
+    AgentLease.lease!(agent: fish, runner: laptop, cloned_project_ids: [])
+
+    AgentLease.lease!(agent: fish, runner: laptop, cloned_project_ids: [ ops.id ])
+    get api_projects_path
+
+    assert_equal({ "GOAL" => 0, "OPS" => 0 }, response.parsed_body.to_h { |project| project.values_at("short_name", "changes_missing_clone") })
+  end
+
+  test "the projects list counts changes missing a clone in a fixed number of queries" do
+    count_queries = lambda do
+      queries = 0
+      callback = ->(*, payload) { queries += 1 unless payload[:name] == "SCHEMA" || payload[:cached] }
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { get api_projects_path }
+      queries
+    end
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    add_project = lambda do |short_name|
+      project = Project.create!(title: short_name, short_name:, owner: users(:one))
+      agent = create_agent(project, name: "Agent #{short_name}")
+      project.project_changes.create!(name: "sync-docs").update!(agent: agent.user)
+      AgentLease.lease!(agent:, runner: laptop, cloned_project_ids: [])
+    end
+
+    add_project.("OPS")
+    one = count_queries.()
+    %w[MNT SCH DOC].each { |short_name| add_project.(short_name) }
+
+    assert_equal one, count_queries.()
+    assert_equal [ 0, 1, 1, 1, 1 ], response.parsed_body.map { |project| project["changes_missing_clone"] }.sort
   end
 end

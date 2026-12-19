@@ -607,8 +607,8 @@ class ChangePageTest < ApplicationSystemTestCase
     assert_equal [ "Start with the API." ], change.comments.pluck(:body)
   end
 
-  test "queued for a busy agent: the request is queued for Fish, who is on export-csv" do
-    put_on(@project.project_changes.create!(name: "export-csv", phase: "exploring"), @fish)
+  test "queued for a busy agent: the request is queued for Fish, who is working on export-csv" do
+    run_step(@project.project_changes.create!(name: "export-csv", phase: "proposed"), "implement", finish: false)
     @project.project_changes.create!(name: "add-tags", agent: @fish)
     visit_change("add-tags")
 
@@ -616,9 +616,35 @@ class ChangePageTest < ApplicationSystemTestCase
 
     within(request_area) do
       assert_button "Cancel request"
-      assert_select "Agent", selected: "Fish — on export-csv"
+      assert_select "Agent", selected: "Fish — working on export-csv"
       assert_text "will take it"
     end
+  end
+
+  test "queued while the agent works elsewhere: the reply request of export-csv is queued for Fish, working on add-tags" do
+    export = put_on(@project.project_changes.create!(name: "export-csv", phase: "exploring"), @fish)
+    tags = @project.project_changes.create!(name: "add-tags", phase: "proposed", agent: @fish)
+    assert_equal tags, run_step(tags, "implement", finish: false).change
+    export.ask_reply_after(export.comments.create!(author: @user, body: "No archived tasks, please."))
+    visit_change("export-csv")
+
+    within(request_area) do
+      assert_selector "[role=status]", text: "Queued for Fish, working on add-tags"
+      assert_button "Cancel request"
+    end
+    assert_equal [ [ "reply", "waiting" ] ], export.requests.pluck(:kind, :state)
+  end
+
+  test "queued while the agent works in a project the member does not share: the reply request is queued for Fish, busy elsewhere" do
+    export = put_on(@project.project_changes.create!(name: "export-csv", phase: "exploring"), @fish)
+    projects(:side).memberships.create!(user: @fish)
+    sync = projects(:side).project_changes.create!(name: "sync-docs")
+    ChangeRequest.ask!(change: sync, kind: "explore", by: users(:two))
+    assert_equal sync, ChangeRequest.take!(project: projects(:side), agent: @fish).change
+    export.ask_reply_after(export.comments.create!(author: @user, body: "No archived tasks, please."))
+    visit_change("export-csv")
+
+    within(request_area) { assert_selector "[role=status]", text: "Queued for Fish, busy in another project" }
   end
 
   test "taken request: Fish has been working on it since it took it, with Cancel request and Release Fish" do

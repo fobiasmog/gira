@@ -15,9 +15,12 @@
 # edit the idea, which restarts exploring (#restart_exploring!).
 #
 # A change has requests for its steps (ChangeRequest), at most one of them
-# open, and at most one agent, picked or on the change; an agent is on at
-# most one open change, and its change is blocked while its context is full
-# (add-change-requests design.md, decisions 2, 7, 8, 10 and 13). Picking,
+# open, and at most one agent, picked or on the change; a change is blocked
+# while its agent's context is full (add-change-requests design.md,
+# decisions 2, 7, 8, 10 and 13). An agent may be on any number of open
+# changes, in any project, and has at most one request in progress among
+# them (spec change-requests, "Agent of a change" and "Request in progress";
+# agents-can-switch-between-changes design.md, decisions 1 and 2). Picking,
 # releasing, blocking and archiving run under the project's lock.
 #
 # A change has a base branch, main for every change for now, and at most one
@@ -62,6 +65,17 @@ class Change < ApplicationRecord
   scope :newest_first, -> { order(created_at: :desc, id: :desc) }
   # The changes an agent is on, open or archived.
   scope :on_by, ->(agent) { where(agent_id: agent.id).where.not(agent_taken_at: nil) }
+  # Open changes missing a clone (spec change-requests, "Agent without a
+  # clone"; agents-can-switch-between-changes design.md, decision 10): their
+  # agent, picked or on them, has a live lease whose runner named its clones
+  # and none of their project. One join on agent_leases, which holds at most
+  # one unended lease of an agent; a lease that named no clones has NULL
+  # ones and misses nothing.
+  scope :missing_clone, -> {
+    kept.joins("JOIN agent_leases ON agent_leases.agent_id = changes.agent_id").merge(AgentLease.live)
+      .where.not(agent_leases: { cloned_project_ids: nil })
+      .where.not("changes.project_id = ANY (agent_leases.cloned_project_ids)")
+  }
 
   validates :name, presence: true, length: { maximum: NAME_LIMIT }, format: { with: NAME_FORMAT, allow_blank: true }
   # Archived changes give their name up (design.md, decision 1); the partial
@@ -103,6 +117,16 @@ class Change < ApplicationRecord
       by_status = rows.filter_map { |(change_id, status_id), count| [ status_id, count ] if change_id == change.id }.to_h
       [ change.id, { by_status:, total: by_status.values.sum } ]
     end
+  end
+
+  # The runner whose lease misses a clone, by its name, for each of the
+  # given changes that is missing a clone (missing_clone), by change id, in
+  # one query.
+  def self.missing_clone_runners(changes)
+    ids = changes.select(&:agent_id).map(&:id)
+    return {} if ids.empty?
+
+    missing_clone.where(id: ids).joins("JOIN runners ON runners.id = agent_leases.runner_id").pluck(:id, "runners.name").to_h
   end
 
   # The ids of the given open changes that are waiting for people (spec
@@ -245,20 +269,23 @@ class Change < ApplicationRecord
     end
   end
 
-  # Under the project's lock, blocks the open change of project that agent
-  # is on, because its context is full (spec change-requests, "Full
-  # context"; decision 13), and records the block once. Returns whether the
-  # agent is blocked: false when it is on no open change of project.
+  # Under the project's lock, blocks the change of agent's request in
+  # progress in project, because its context is full, and records the block
+  # (spec change-requests, "Full context"; decision 13;
+  # agents-can-switch-between-changes design.md, decision 4). The block holds
+  # only that change. Returns whether the agent is blocked: also true, changing
+  # nothing, when the request it took in project is on a change blocked
+  # already, so that a second compaction of the same run is stopped too; false
+  # when it took no request of project, even while it is on changes there.
   def self.block_for_full_context!(project:, agent:)
     project.with_lock do
-      change = project.project_changes.kept.on_by(agent).first
-      next false unless change
-
-      unless change.blocked?
-        change.update!(agent_blocked_at: Time.current)
-        change.events.create!(kind: "block", actor: agent)
+      taken = ChangeRequest.taken.where(taken_by: agent).in_project(project).where(changes: { archived_at: nil })
+      if (request = taken.where(changes: { agent_blocked_at: nil }).order(:taken_at, :id).first)
+        request.change.update!(agent_blocked_at: Time.current)
+        request.change.events.create!(kind: "block", actor: agent)
+        next true
       end
-      true
+      taken.exists?
     end
   end
 
