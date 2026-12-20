@@ -10,10 +10,13 @@
 # for (#nothing_left; merged-branch-is-showing-merge-button design.md,
 # decisions 1 to 3). The client has the same rule (composables/changes.ts).
 #
-# Only people ask for merges, from a signed-in session. For an open change,
-# the merge is asked for together with its archive request, and waits until
-# that request is done: it can be taken once the change is archived, and is
-# cancelled when the request ends in any other way (ChangeRequest#close!).
+# Only people ask for merges, from a signed-in session, and only of an
+# archived change: archiving comes first (change-final-step-buttons
+# design.md, decision 1). Merges asked for before that together with an
+# archive request are linked to it (change_request) and wait for it: they can
+# be taken once the change is archived, and are cancelled when the request
+# ends in any other way (ChangeRequest#close!; decision 2). No new merge is
+# linked to a request.
 #
 # Asking runs under the project's lock, as asking for a step does. Refusals
 # raise ActiveRecord::RecordInvalid with the errors on the merge.
@@ -43,7 +46,8 @@ class ChangeMerge < ApplicationRecord
   \z}x
 
   belongs_to :change
-  # The archive request the merge waits for, when asked for with one.
+  # The archive request the merge waits for, for a merge asked for together
+  # with one before archiving and merging were separate steps.
   belongs_to :change_request, optional: true
   belongs_to :requested_by, class_name: "User"
   belongs_to :cancelled_by, class_name: "User", optional: true
@@ -63,18 +67,16 @@ class ChangeMerge < ApplicationRecord
   validates :failure_reason, inclusion: { in: FAILURE_REASONS }, if: -> { state == "failed" }
 
   # Asks to merge the branch of change into target_branch as by (spec
-  # change-merges, "Ask for a merge", "Nothing left to merge", "Merges that
-  # cannot be done" and "Archive and merge"). The latest merge is read once:
-  # an open one is always the latest, and one that ends meanwhile is seen
-  # either as open or as ended. For an open change it asks for the archive
-  # request too, with the optional comment, and the merge waits for it; when
-  # either is refused, neither is created. An archived change takes no
-  # comment.
-  def self.ask!(change:, strategy:, target_branch:, by:, comment: nil)
+  # change-merges, "Ask for a merge", "Nothing left to merge" and "Merges that
+  # cannot be done"). The change has to be archived. The latest merge is read
+  # once: an open one is always the latest, and one that ends meanwhile is
+  # seen either as open or as ended. Every refusal is reported at once.
+  def self.ask!(change:, strategy:, target_branch:, by:)
     change.project.with_lock do
       change.reload
       merge = new(change:, strategy: strategy.to_s, target_branch: target_branch.to_s, requested_by: by)
       merge.validate
+      merge.errors.add(:base, :not_archived) unless change.archived?
       latest = change.latest_merge
       merge.errors.add(:base, :open_merge) if latest&.unfinished?
       merge.errors.add(:base, latest.nothing_left, branch: latest.target_branch) if latest&.nothing_left
@@ -83,10 +85,8 @@ class ChangeMerge < ApplicationRecord
       elsif change.workspace.runner.revoked?
         merge.errors.add(:base, :runner_revoked)
       end
-      merge.errors.add(:base, :comment_archived) if change.archived? && comment
       raise ActiveRecord::RecordInvalid, merge if merge.errors.any?
 
-      merge.change_request = ChangeRequest.ask!(change:, kind: "archive", by:, comment:) unless change.archived?
       merge.tap(&:save!)
     end
   end

@@ -922,31 +922,12 @@ Each change on the changes screen, open or archived, SHALL offer a "Show tasks" 
 - **WHEN** a member moves the only task of `fix-login`, whose tasks are shown, to `export-csv`
 - **THEN** the header of `fix-login` shows "0 tasks in total" and no "Hide tasks", and no list is shown below it
 
-### Requirement: Ways to archive a change
-On the page of a change in Done that has a workspace, the button "Archive and sync specs" (requirement "Requests on the change page") SHALL have an arrow that opens a menu with "Archive and sync specs", "Archive and merge" and "Archive, rebase and merge", the current choice marked. Choosing one SHALL change the button's label and start nothing. The choice SHALL be "Archive and sync specs" whenever the page is opened. Without a workspace, the button SHALL have no arrow.
-
-#### Scenario: Choose to merge
-- **WHEN** a member opens the arrow's menu on the page of `export-csv`, which is in Done, and chooses "Archive and merge"
-- **THEN** the button says "Archive and merge", and nothing has been asked for
-
-#### Scenario: Archive as before
-- **WHEN** a member opens the page of `export-csv`, which is in Done, and chooses the button without opening the menu
-- **THEN** the archive request is asked for, without a dialog and without a merge
-
-#### Scenario: Choice not kept
-- **WHEN** a member chooses "Archive and merge" in the menu, and reloads the page
-- **THEN** the button says "Archive and sync specs"
-
-#### Scenario: Keyboard
-- **WHEN** a member reaches the arrow with the keyboard, opens its menu and chooses "Archive, rebase and merge"
-- **THEN** the button says "Archive, rebase and merge", and the arrow and each choice have had an accessible name and visible focus
-
 ### Requirement: Merge dialog
-Every choice that merges SHALL open a dialog before anything is asked for. The dialog SHALL have a field for the target branch, filled with the change's base branch, and SHALL say what will happen, that it happens in the clone on the named runner, and that nothing is pushed. Text in the comment field SHALL go with an archive request asked for here. A refusal SHALL be shown in the dialog, which stays open. Cancelling SHALL ask for nothing.
+Both choices of the merge button (requirement "Merge an archived change") SHALL open a dialog before anything is asked for. The dialog SHALL have a field for the target branch, filled with the change's base branch, and SHALL say what will happen, by the choice and the squash checkbox (requirement "Squash checkbox"), that it happens in the clone on the named runner, and that nothing is pushed. A refusal SHALL be shown in the dialog, which stays open. Cancelling SHALL ask for nothing.
 
 #### Scenario: Archive and merge
-- **WHEN** a member chooses "Archive and merge" for `export-csv` and confirms the dialog with the branch `main`
-- **THEN** the page shows the archive request as open, and says that the branch will be merged into `main` after it
+- **WHEN** a member chooses "Archive and sync specs" for `export-csv`, which is in Done, and once it is archived chooses "Merge" and confirms the dialog with the branch `main`
+- **THEN** no dialog opened for archiving, and the page shows the merge into `main` as waiting
 
 #### Scenario: Another branch
 - **WHEN** a member replaces `main` with `release` in the dialog and confirms
@@ -958,17 +939,21 @@ Every choice that merges SHALL open a dialog before anything is asked for. The d
 
 #### Scenario: Cancelled
 - **WHEN** a member cancels the dialog
-- **THEN** neither an archive request nor a merge is asked for
+- **THEN** no merge is asked for
 
 ### Requirement: Squash checkbox
-The dialog for "Archive and merge" and "Merge" SHALL have a checkbox "Squash into one commit", set to the member's saved choice (spec `user-profile`, "Squash choice"). Checked, the merge SHALL be asked for with the strategy `squash`, and otherwise `merge`. Once the merge is asked for, the choice SHALL be saved in the member's account. The dialog for the choices that rebase SHALL have no such checkbox and SHALL leave the saved choice as it is.
+The dialogs of "Merge" and of "Rebase and merge" SHALL each have a checkbox "Squash into one commit", set to the member's saved choice (spec `user-profile`, "Squash choice"). Checked, the merge SHALL be asked for with the strategy `squash`, from either dialog; unchecked, with `merge` or `rebase`, as chosen. Once the merge is asked for, the box's state SHALL be saved in the member's account, from either dialog. What the dialog says will happen SHALL follow the box.
 
 #### Scenario: First time
-- **WHEN** a member who has never merged opens the dialog of "Archive and merge"
+- **WHEN** a member who has never merged opens the dialog of "Merge"
 - **THEN** "Squash into one commit" is checked
 
 #### Scenario: Remembered
 - **WHEN** a member unchecks it and confirms, and later opens the dialog for another change in another browser
+- **THEN** it is unchecked
+
+#### Scenario: One choice for both dialogs
+- **WHEN** a member unchecks it in the dialog of "Rebase and merge" and confirms, and then opens the dialog of "Merge" for another change
 - **THEN** it is unchecked
 
 #### Scenario: Not confirmed
@@ -976,11 +961,35 @@ The dialog for "Archive and merge" and "Merge" SHALL have a checkbox "Squash int
 - **THEN** it is checked
 
 #### Scenario: Rebase
-- **WHEN** a member opens the dialog of "Archive, rebase and merge"
-- **THEN** it has no squash checkbox
+- **WHEN** a member opens the dialog of "Rebase and merge"
+- **THEN** it has the checkbox "Squash into one commit", set as in the dialog of "Merge"
+
+#### Scenario: Rebase squashed
+- **WHEN** a member chooses "Rebase and merge" for `export-csv`, leaves the box checked and confirms
+- **THEN** the dialog said that the change goes onto the target branch as one commit, and the merge asked for has the strategy `squash`
+
+#### Scenario: Rebase not squashed
+- **WHEN** a member chooses "Rebase and merge" for `export-csv`, unchecks the box and confirms
+- **THEN** the dialog said that the commits of `export-csv` are put on top of the target branch with no merge commit, and the merge asked for has the strategy `rebase`
 
 ### Requirement: Merge an archived change
-The page of an archived change that has a workspace SHALL offer a "Merge" button while the change has no open merge and something is left to merge (spec `change-merges`, "Nothing left to merge"), with an arrow whose menu offers "Merge" and "Rebase and merge". It SHALL work as the archive button's menu and dialog do, and ask for a merge only.
+The page of an archived change that has a workspace SHALL offer a "Merge" button while the change has no open merge and something is left to merge (spec `change-merges`, "Nothing left to merge"). Its arrow SHALL open a menu with "Merge" and "Rebase and merge", the current one marked. Choosing one SHALL change the button's label and start nothing. The choice SHALL be "Merge" whenever the page is opened. An open change's page SHALL offer no merge.
+
+#### Scenario: Archive first
+- **WHEN** a member opens the page of `export-csv`, which is in Done
+- **THEN** "Archive and sync specs" has no arrow, and no merge is offered
+
+#### Scenario: Choose to rebase
+- **WHEN** a member opens the arrow's menu on the page of the archived change `export-csv` and chooses "Rebase and merge"
+- **THEN** the button says "Rebase and merge", and nothing has been asked for
+
+#### Scenario: Choice not kept
+- **WHEN** a member chooses "Rebase and merge" in the menu, and reloads the page
+- **THEN** the button says "Merge"
+
+#### Scenario: Keyboard
+- **WHEN** a member reaches the arrow with the keyboard, opens its menu and chooses "Rebase and merge"
+- **THEN** the button says "Rebase and merge", and the arrow and each choice have had an accessible name and visible focus
 
 #### Scenario: Merge later
 - **WHEN** a member opens the page of `export-csv`, which was archived yesterday without a merge, chooses "Merge" and confirms
@@ -1025,8 +1034,8 @@ The change page SHALL show the change's latest merge with its target branch and 
 While a merge of the change is open and the page is visible, the change page SHALL reload the change at least every 15 seconds. A waiting merge SHALL have a "Cancel merge" action (spec `change-merges`, "Cancel a merge").
 
 #### Scenario: From archiving to merged
-- **WHEN** a member keeps the page of `export-csv` open after confirming "Archive and merge", Fish finishes archiving, and the worker merges
-- **THEN** without reloading, the page shows the change as archived, and later that it was merged into `main`, with the commit
+- **WHEN** a member keeps the page of `export-csv` open after choosing "Archive and sync specs", Fish finishes archiving, the member chooses "Merge" and confirms, and the worker merges
+- **THEN** without reloading, the page shows the change as archived and offers "Merge", and later shows that it was merged into `main`, with the commit
 
 #### Scenario: Cancel
 - **WHEN** a member chooses "Cancel merge"
@@ -1043,7 +1052,7 @@ In the thread of the change page, each merge asked for, done, failed or cancelle
 On the changes screen, an archived change whose latest merge is open, done or failed SHALL say so with the target branch, in text and not only by colour.
 
 #### Scenario: Failed merge noticed later
-- **WHEN** a member confirmed "Archive and merge" for `export-csv` and left the page, the merge failed, and the member opens the list of archived changes
+- **WHEN** a member confirmed "Merge" for the archived change `export-csv` and left the page, the merge failed, and the member opens the list of archived changes
 - **THEN** `export-csv` is listed as archived, with a text saying that merging into `main` failed
 
 #### Scenario: Not merged

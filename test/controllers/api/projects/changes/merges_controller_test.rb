@@ -1,9 +1,9 @@
 require "test_helper"
 
 # Spec change-merges, "Ask for a merge", "Nothing left to merge", "Merges that
-# cannot be done", "Archive and merge" and "Cancel a merge";
-# merge-to-main-button design.md, decision 2. goal: one (owner, "Bob") and
-# two.
+# cannot be done" and "Cancel a merge"; merge-to-main-button design.md,
+# decision 2; change-final-step-buttons design.md, decisions 1 and 2. goal:
+# one (owner, "Bob") and two.
 class Api::Projects::Changes::MergesControllerTest < ActionDispatch::IntegrationTest
   setup do
     @project = projects(:goal)
@@ -34,15 +34,26 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
     assert_equal body["id"], @change.merges.sole.id
   end
 
-  test "archive and merge, by the change's name: the comment is posted, and both wait" do
+  test "a rebase into another branch" do
     sign_in_as users(:one)
+    @change.archive!
 
-    ask "export-csv", strategy: "rebase", target_branch: "release/2.0", comment: "Ship it."
+    ask strategy: "rebase", target_branch: "release/2.0"
 
     assert_response :created
-    assert_equal [ [ "archive", "waiting" ] ], @change.requests.pluck(:kind, :state)
     assert_equal [ [ "rebase", "release/2.0", "waiting" ] ], @change.merges.pluck(:strategy, :target_branch, :state)
-    assert_equal [ "Ship it." ], @change.comments.pluck(:body)
+  end
+
+  test "open change, by its name: 422 saying to archive it first, and neither a merge nor an archive request" do
+    sign_in_as users(:one)
+
+    ask "export-csv", comment: "Ship it."
+
+    assert_response :unprocessable_content
+    assert_equal [ "Archive the change first: only an archived change can be merged" ], fields["base"]
+    assert_empty @change.requests
+    assert_empty @change.merges
+    assert_empty @change.comments
   end
 
   test "one open merge: 422, and the first one still waits" do
@@ -89,6 +100,7 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
 
   test "an invalid branch name: 422 on the target branch, and neither a request nor a merge" do
     sign_in_as users(:one)
+    @change.archive!
 
     [ "--force", "my branch", "", nil, { name: "main" }, "export-csv" ].each do |name|
       ask target_branch: name
@@ -99,29 +111,18 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
     assert_empty @change.merges
   end
 
-  test "another open request, or a comment that is no text: 422, and no merge" do
-    sign_in_as users(:one)
-    ask comment: { body: "Ship it." }
-    assert_response :unprocessable_content
-    assert fields["comment"].present?
-
-    ChangeRequest.ask!(change: @change, kind: "implement", by: users(:one))
-    ChangeRequest.take!(project: @project, agent: @agent.user, runner: @laptop)
-    ask
-    assert_response :unprocessable_content
-    assert fields["base"].present?
-    assert_equal [ "implement" ], @change.requests.pluck(:kind)
-    assert_empty @change.merges
-  end
-
-  test "a comment for an archived change: 422, and no merge" do
+  test "a comment for an archived change, of any kind: ignored, and the merge waits" do
     sign_in_as users(:one)
     @change.archive!
 
+    ask comment: { body: "Ship it." }
+    assert_response :created
+    @change.merges.sole.cancel!(by: users(:one))
     ask comment: "Ship it."
+    assert_response :created
 
-    assert_response :unprocessable_content
-    assert_empty @change.merges
+    assert_equal [ "cancelled", "waiting" ], @change.merges.order(:id).pluck(:state)
+    assert_empty @change.comments
   end
 
   test "with a token: 403 for a run token, an agent's token, a personal one and a connected app's, and no merge is created or cancelled" do
@@ -161,8 +162,9 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
 
   # Cancel a merge
 
-  test "cancel: any member, and the archive request goes on" do
-    merge = ChangeMerge.ask!(change: @change, strategy: "squash", target_branch: "main", by: users(:one))
+  test "cancel: any member, and the archive request of a merge asked for with one goes on" do
+    request = ChangeRequest.ask!(change: @change, kind: "archive", by: users(:one))
+    merge = @change.merges.create!(strategy: "squash", target_branch: "main", requested_by: users(:one), change_request: request)
     sign_in_as users(:two)
 
     cancel merge

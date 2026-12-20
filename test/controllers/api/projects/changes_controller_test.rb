@@ -818,12 +818,16 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     ], merge_lines
   end
 
+  # A merge asked for together with its archive request, before archiving and
+  # merging were separate steps (change-final-step-buttons design.md,
+  # decision 2), is built as it was then.
   test "cancelled with its archive request: the history lists Fish failing the request, then the merge as cancelled by Fish" do
     laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
     @shown = create_change("export-csv")
     Workspace.create!(change: @shown, runner: laptop, path: "/w/export-csv", branch: "export-csv", base_branch: "main")
     fish = create_agent(@project, name: "Fish").user
-    ChangeMerge.ask!(change: @shown, strategy: "rebase", target_branch: "main", by: users(:one))
+    request = ChangeRequest.ask!(change: @shown, kind: "archive", by: users(:one))
+    @shown.merges.create!(strategy: "rebase", target_branch: "main", requested_by: users(:one), change_request: request)
     ChangeRequest.take!(project: @project, agent: fish, runner: laptop).finish!(by: fish, outcome: "failed", comment: "The specs do not validate.")
 
     assert_equal [ [ "User One", "asked", "main", "rebase", nil, nil ], [ "Fish", "cancelled", "main", "rebase", nil, nil ] ], merge_lines

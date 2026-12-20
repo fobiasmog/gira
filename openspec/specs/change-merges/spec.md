@@ -31,10 +31,15 @@ A signed-in member SHALL be able to ask for a merge of an archived change of the
 
 ### Requirement: Merges that cannot be done
 Asking for a merge SHALL be refused with a validation error and SHALL change nothing when:
+- the change is not archived, with an error that says to archive it first;
 - the change has no workspace (spec `agent-workspaces`), so that no runner has its branch;
 - the runner of its workspace is revoked;
 - the target branch is empty, longer than 255 characters or no valid git branch name;
 - the target branch is the change's own branch.
+
+#### Scenario: Open change
+- **WHEN** a member asks to merge `export-csv`, which is in Done and not archived, into `main`
+- **THEN** the response is HTTP 422 with a validation error saying that the change has to be archived first, and neither a merge nor an archive request is created
 
 #### Scenario: No workspace
 - **WHEN** a member asks for a merge of the archived change `fix-login`, which no runner ever worked on
@@ -51,33 +56,6 @@ Asking for a merge SHALL be refused with a validation error and SHALL change not
 #### Scenario: Revoked runner
 - **WHEN** the runner "laptop", which has the workspace of `export-csv`, was revoked, and a member asks for a merge of `export-csv`
 - **THEN** the response is HTTP 422 with a validation error, and no merge is created
-
-### Requirement: Archive and merge
-Asking for a merge of an open change SHALL ask for its archive request in the same step, under the rules of spec `change-requests`, "Ask for a step", with the optional comment that goes with it. When the archive request is refused, no merge SHALL be created. The merge SHALL wait until the archive request is done. When the archive request fails or is cancelled in any way, the merge SHALL be cancelled by whoever ended the request.
-
-#### Scenario: Both asked for
-- **WHEN** a member asks to merge the open change `export-csv` into `main`, with the comment "Ship it."
-- **THEN** the comment is posted, `export-csv` has a waiting archive request and a waiting merge, and no runner is given the merge yet
-
-#### Scenario: Archived
-- **WHEN** agent Fish finishes that archive request as done
-- **THEN** `export-csv` is archived, and the runner of its workspace can take the merge
-
-#### Scenario: Archiving failed
-- **WHEN** Fish finishes that archive request as failed
-- **THEN** `export-csv` is open, and its merge is cancelled by Fish
-
-#### Scenario: Request cancelled
-- **WHEN** a member cancels that archive request
-- **THEN** the merge is cancelled by that member
-
-#### Scenario: Archive only meanwhile
-- **WHEN** a member archives `export-csv` with "Archive only" while that archive request is open
-- **THEN** `export-csv` is archived, and its archive request and its merge are cancelled by that member
-
-#### Scenario: Another request is open
-- **WHEN** Fish has taken the implement request of `export-csv`, and a member asks for a merge of `export-csv`
-- **THEN** the response is HTTP 422 with a validation error, and neither an archive request nor a merge is created
 
 ### Requirement: Cancel a merge
 Members SHALL be able to cancel a waiting merge from a signed-in session. Cancelling SHALL leave the change's archive request as it is. Cancelling a merge that is running or has ended SHALL leave it as it is.

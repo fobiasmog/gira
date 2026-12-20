@@ -261,9 +261,9 @@ const mergeIn = (state: MergeState, commit: string | null = null) => ({ state, c
 const workspace = { branch: "export-csv" } as Workspace
 const ARCHIVED = "2026-12-16T09:00:00Z"
 
-test("merge strategy: squash or merge by the checkbox, and rebase whatever it says", () => {
+test("merge strategy: squash for a ticked box from either choice, and otherwise the choice", () => {
   assert.deepEqual([mergeStrategy("merge", true), mergeStrategy("merge", false)], ["squash", "merge"])
-  assert.deepEqual([mergeStrategy("rebase", true), mergeStrategy("rebase", false)], ["rebase", "rebase"])
+  assert.deepEqual([mergeStrategy("rebase", true), mergeStrategy("rebase", false)], ["squash", "rebase"])
 })
 
 test("a merge can be asked for on an archived change with a workspace and no open merge", () => {

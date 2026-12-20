@@ -6,7 +6,6 @@ import AppField from "../components/ui/AppField.vue"
 import AppIcon, { type IconName } from "../components/ui/AppIcon.vue"
 import AppTextarea from "../components/ui/AppTextarea.vue"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
-import SplitButton from "../components/ui/SplitButton.vue"
 import MarkdownView from "../components/MarkdownView.vue"
 import CommentItem from "../components/task/CommentItem.vue"
 import CommentForm from "../components/task/CommentForm.vue"
@@ -24,7 +23,7 @@ import { tasksApi } from "../api/tasks.ts"
 import { ApiError } from "../api/client.ts"
 import { CHANGE_PHASES, type ChangeDetail, type ChangeEvent, type Comment, type MergeStrategy, type ProjectAgent } from "../api/types.ts"
 import {
-  asksForReply, boardProgress, canAskStep, MERGE_CHOICES, mergeOpen, nextStep, refresher, statusLine, threadEntries, unfinished, type MergeChoice,
+  asksForReply, boardProgress, canAskStep, mergeOpen, nextStep, refresher, statusLine, threadEntries, unfinished, type MergeChoice,
   type ThreadOrder,
 } from "../composables/changes.ts"
 import { boardLocation, changeLocation } from "../router/routes.ts"
@@ -67,9 +66,7 @@ const archiving = ref(false)
 // shown as its source.
 const fileTexts = ref(new Map<string, string>())
 const source = ref(false)
-// What the button that archives does, chosen in its menu; and the merge
-// dialog: whether it is open, and for which way to merge.
-const archiveChoice = ref<"archive" | MergeChoice>("archive")
+// The merge dialog: whether it is open, and for which way to merge.
 const mergeChoice = ref<MergeChoice>("merge")
 const mergeDialog = ref(false)
 
@@ -87,7 +84,6 @@ async function load([projectId, changeRef]: readonly [number, string]) {
   archiving.value = false
   fileTexts.value = new Map()
   source.value = false
-  archiveChoice.value = "archive"
   mergeDialog.value = false
   // The board store has the columns that tell which cards are done.
   const ready = await ui.load(board.projectId === projectId ? Promise.resolve(true) : board.load(projectId, OTHER_TAB).then(() => true))
@@ -444,34 +440,24 @@ async function archive() {
   if (openedById) await load([props.projectId, props.changeRef])
 }
 
-// Merging the change's branch (spec web-client, "Ways to archive a change",
-// "Merge dialog" and "Merge an archived change"; merge-to-main-button
-// design.md, decision 9): with archiving, as the arrow of the archive button
-// offers, or alone once the change is archived. A change no runner worked on
-// has no branch to merge, so its button has no arrow.
-
-const archiveChoices = computed(() => [
-  { value: "archive" as const, label: t("changePage.steps.archiveAndSync") },
-  ...(change.value?.workspace ? MERGE_CHOICES.map((value) => ({ value, label: t(`changePage.archiveAnd.${value}`) })) : []),
-])
-
-function pressArchive() {
-  if (archiveChoice.value === "archive") void askStep()
-  else openMergeDialog(archiveChoice.value)
-}
+// Merging the change's branch (spec web-client, "Merge dialog" and "Merge an
+// archived change"; merge-to-main-button design.md, decision 9): once the
+// change is archived, from the merge panel. Archiving comes first, with the
+// plain "Archive and sync specs" (change-final-step-buttons design.md,
+// decisions 1 and 3).
 
 function openMergeDialog(choice: MergeChoice) {
   mergeChoice.value = choice
   mergeDialog.value = true
 }
 
-// The comment field's text goes with the archive request. The squash choice
-// is saved once the merge is asked for.
+// The squash choice is saved once the merge is asked for, from either dialog:
+// only a ticked box gives the strategy squash (change-final-step-buttons
+// design.md, decision 5).
 async function askMerge(fields: { target_branch: string; strategy: MergeStrategy }) {
-  await changesApi.merge(props.projectId, change.value!.id, { ...fields, comment: isOpen.value ? draft.value : "" })
-  draft.value = ""
+  await changesApi.merge(props.projectId, change.value!.id, fields)
   ui.toast(t("changePage.mergeAsked", { target: fields.target_branch }))
-  if (fields.strategy !== "rebase") void saveSquash(fields.strategy === "squash")
+  void saveSquash(fields.strategy === "squash")
   await reload()
 }
 
@@ -558,15 +544,7 @@ async function cancelMerge() {
       </div>
       <div class="change-request__actions">
         <template v-if="askable">
-          <SplitButton
-            v-if="askable.kind === 'archive'"
-            v-model="archiveChoice"
-            :choices="archiveChoices"
-            :menu-label="t('changePage.archiveWays')"
-            :disabled="asking"
-            @press="pressArchive"
-          />
-          <button v-else type="button" class="button" :disabled="asking" @click="askStep">{{ t(`changePage.steps.${askable.label}`) }}</button>
+          <button type="button" class="button" :disabled="asking" @click="askStep">{{ t(`changePage.steps.${askable.label}`) }}</button>
           <span v-if="draft.trim()" class="small muted">{{ t("changePage.stepWithComment") }}</span>
         </template>
         <button v-if="change.request" type="button" class="button button--secondary" @click="cancelRequest">{{ t("changePage.cancelRequest") }}</button>
@@ -721,7 +699,7 @@ async function cancelMerge() {
       </div>
     </div>
 
-    <MergeDialog v-model:open="mergeDialog" :change="change" :choice="mergeChoice" :with-comment="draft.trim() !== ''" :on-confirm="askMerge" />
+    <MergeDialog v-model:open="mergeDialog" :change="change" :choice="mergeChoice" :on-confirm="askMerge" />
     <ArchiveChangeDialog v-model:open="archiving" :change="change" :unfinished="unfinished(progress)" :on-confirm="archive" />
     <ConfirmDialog
       v-model:open="confirmingRestart"

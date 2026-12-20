@@ -293,7 +293,7 @@ A change's history (requirement "Change history") SHALL also record every merge 
 - **THEN** the history lists the member asking for the merge into `main`, followed by the merge as done with that commit
 
 #### Scenario: Cancelled with its archive request
-- **WHEN** a member asked to archive and merge `export-csv`, and Fish finishes the archive request as failed
+- **WHEN** a merge of `export-csv` waits for its archive request, as merges asked for together with archiving before the two were separate steps do, and Fish finishes that request as failed
 - **THEN** the history lists Fish failing the archive request and the merge as cancelled by Fish
 
 ### Requirement: Order of ideas

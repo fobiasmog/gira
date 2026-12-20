@@ -1,0 +1,21 @@
+# Tasks
+
+## 1. Merge only archived changes <!-- goalner:TEST-217 -->
+
+- [x] 1.1 In `app/models/change_merge.rb`, let `ask!` refuse a change that is not archived with the error `not_archived`, and no longer ask for an archive request or take a comment; drop `comment_param` from `app/controllers/api/projects/changes/merges_controller.rb`; add the `not_archived` texts to `config/locales/en.yml` and `ru.yml` and drop `comment_archived` (design decision 1). Say in the comments of `ChangeMerge` and `ChangeRequest#merge_after` that only merges asked for before link to an archive request (decision 2). Verify with tests in `test/models/change_merge_test.rb` for the scenario "Open change" of `change-merges` "Merges that cannot be done" (refused, no merge, no archive request), with its "Archive and merge" tests rewritten to build such a linked merge directly so that taking it once archived and cancelling it with its request stay covered; and in `test/controllers/api/projects/changes/merges_controller_test.rb` that an open change gets 422 with the text and no request, and that a `comment` sent for an archived change is ignored. Verify that both files pass. <!-- goalner:TEST-218 -->
+- [x] 1.2 Adapt the tests that ask for a merge of an open change, keeping what each checks: "cancelled with its archive request" in `test/controllers/api/projects/changes_controller_test.rb` builds the linked merge directly, as in the reworded scenario of `changes` "Merges in the change history". Verify that `bin/rails test` and `bin/openapi-verify` pass. <!-- goalner:TEST-219 -->
+
+## 2. Change page <!-- goalner:TEST-220 -->
+
+- [x] 2.1 In `app/frontend/pages/ChangePage.vue`, make "Archive and sync specs" the plain step button: drop `archiveChoice`, `archiveChoices`, `pressArchive`, the reset of the choice and the `SplitButton` import, and drop the texts `archiveWays`, `archiveAnd`, `mergeSteps.archiveFirst` and `mergeSteps.comment` from `i18n/en.ts` and `ru.ts` (design decision 3). Verify with `test/system/change_page_test.rb` for the scenarios "Archive first" of `web-client` "Merge an archived change" and "From archiving to merged" of "Follow and cancel a merge on the change page", replacing the tests of "Ways to archive a change" with ones for "Choose to rebase", "Choice not kept" and "Keyboard" on the merge panel's arrow. <!-- goalner:TEST-221 -->
+- [x] 2.2 Show the squash checkbox in both dialogs: `mergeStrategy` in `composables/changes.ts` returns `squash` for a ticked box from either choice; `MergeDialog.vue` drops `archiving` and `withComment`, titles itself by `mergeOnly`, and picks its line by the strategy from new texts `mergeSteps.squash` and `mergeSteps.merge` in `en.ts` and `ru.ts`; `askMerge` in `ChangePage.vue` saves the box after every merge and sends no comment; `api/changes.ts` drops `comment` from `merge` (design decisions 4 to 6). Verify with `changes.test.ts` for `mergeStrategy`, and with `change_page_test.rb` for every scenario of `web-client` "Squash checkbox" and "Merge dialog", the saved choice checked in `@user.squash_merges` and the strategy in the merges asked for. <!-- goalner:TEST-222 -->
+- [x] 2.3 Adapt the other tests that archive and merge in one step to archive first and then merge, keeping what each checks: in `test/system/change_page_test.rb`, and the scenario "Failed merge noticed later" of `web-client` "Merges in the list of archived changes" in `test/system/changes_test.rb`. Verify that `bin/rails test:system` passes for both files. <!-- goalner:TEST-223 -->
+- [x] 2.4 Rewrite "Merge a change" in `README.md`: archive first with "Archive and sync specs", then "Merge" or "Rebase and merge" on the archived change's page, both with "Squash into one commit", kept in your account; and the table of what the target branch gets, with one row for a squashed merge or rebase. Verify by reading the section against the specs. <!-- goalner:TEST-224 -->
+
+## 3. Whole suite <!-- goalner:TEST-225 -->
+
+- [x] 3.1 Run the whole suite: `bin/rails test`, `bin/rails test:system`, `bin/openapi-verify`, `pnpm typecheck`, `pnpm policy`, `pnpm test` and `bin/rubocop`. Verify that all pass. <!-- goalner:TEST-226 -->
+
+## Workflow follow-up
+
+- Archive the change after review.

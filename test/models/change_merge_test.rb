@@ -198,25 +198,44 @@ class ChangeMergeTest < ActiveSupport::TestCase
     end
   end
 
-  # Archive and merge
+  # Open change (change-final-step-buttons design.md, decision 1)
+
+  test "open change: refused, saying to archive it first, and neither a merge nor an archive request is created" do
+    refusal = -> { assert_raises(ActiveRecord::RecordInvalid) { ask }.record.errors[:base] }
+
+    assert_refused(:base, :not_archived) { ask }
+    assert_equal [ "Archive the change first: only an archived change can be merged" ], refusal.call
+    assert_equal [ "Сначала отправьте изменение в архив: слить можно только изменение из архива" ], I18n.with_locale(:ru) { refusal.call }
+    assert_empty @change.merges
+    assert_empty @change.requests
+  end
+
+  test "open change with another refusal: both are reported" do
+    errors = assert_raises(ActiveRecord::RecordInvalid) { ask(target_branch: "my branch") }.record.errors
+
+    assert errors.of_kind?(:base, :not_archived)
+    assert errors.include?(:target_branch)
+  end
+
+  # Merges asked for together with an archive request, before archiving and
+  # merging were separate steps (change-final-step-buttons design.md, decision
+  # 2). No new ones are asked for; those there are wait for their request.
 
   def create_fish = create_agent(@project, name: "Fish").user
 
-  # Asks to archive and merge export-csv, with Fish taking the archive request.
+  # A merge of export-csv that waits for its archive request, as one asked for
+  # together with it did.
+  def linked_merge
+    request = ChangeRequest.ask!(change: @change, kind: "archive", by: @member)
+    @change.merges.create!(strategy: "squash", target_branch: "main", requested_by: @member, change_request: request)
+  end
+
+  # Such a merge, with Fish taking its archive request.
   def archive_and_merge(fish)
-    merge = ask
+    merge = linked_merge
     request = ChangeRequest.take!(project: @project, agent: fish, runner: @laptop)
     assert_equal merge.change_request, request
     [ merge, request ]
-  end
-
-  test "both asked for: the comment is posted, and the archive request and the merge wait" do
-    merge = ask(comment: "Ship it.")
-
-    request = @change.requests.sole
-    assert_equal [ "archive", "waiting", @member ], [ request.kind, request.state, request.requested_by ]
-    assert_equal [ "waiting", request ], [ merge.state, merge.change_request ]
-    assert_equal [ [ "Ship it.", @member ] ], @change.comments.map { |comment| [ comment.body, comment.author ] }
   end
 
   test "archived: the change is archived, and the merge still waits" do
@@ -241,7 +260,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "request cancelled: the merge is cancelled by whoever cancelled it" do
-    merge = ask
+    merge = linked_merge
 
     merge.change_request.cancel!(by: users(:two))
 
@@ -268,43 +287,11 @@ class ChangeMergeTest < ActiveSupport::TestCase
 
   test "exploring restarted while the archive request is open: the merge is cancelled with it" do
     @change.update!(phase: "exploring")
-    merge = ask
+    merge = linked_merge
 
     @change.restart_exploring!(idea: "Another idea.", by: @member)
 
     assert_equal [ "cancelled", @member ], [ merge.reload.state, merge.cancelled_by ]
-  end
-
-  test "another request is open: neither an archive request nor a merge is created" do
-    ChangeRequest.ask!(change: @change, kind: "implement", by: @member)
-    ChangeRequest.take!(project: @project, agent: create_fish, runner: @laptop)
-
-    assert_refused(:base, :open_request) { ask(comment: "Ship it.") }
-
-    assert_equal [ "implement" ], @change.requests.pluck(:kind)
-    assert_empty @change.merges
-    assert_empty @change.comments
-  end
-
-  test "a merge that is refused asks for no archive request and posts no comment" do
-    assert_refused(:target_branch) { ask(target_branch: "my branch", comment: "Ship it.") }
-
-    assert_empty @change.requests
-    assert_empty @change.comments
-  end
-
-  test "a comment that is refused leaves neither a request nor a merge" do
-    assert_refused(:comment) { ask(comment: " ") }
-
-    assert_empty @change.requests
-    assert_empty @change.merges
-  end
-
-  test "an archived change takes no comment with its merge" do
-    archive
-
-    assert_refused(:base, :comment_archived) { ask(comment: "Ship it.") }
-    assert_empty @change.merges
   end
 
   # Cancel a merge

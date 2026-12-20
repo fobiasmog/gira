@@ -115,16 +115,19 @@ export function canAskStep(change: Pick<Change, "archived_at" | "request">): boo
   return change.request === null || (change.request.kind === "reply" && change.request.state === "waiting")
 }
 
-// Merges (spec web-client, "Ways to archive a change" to "State of a merge
-// on the change page"; merge-to-main-button design.md, decision 9).
+// Merges (spec web-client, "Merge dialog" to "State of a merge on the change
+// page"; merge-to-main-button design.md, decision 9).
 
-// How a member merges: the branch as it is, squashed or not, or rebased.
+// How a member merges an archived change: merged or rebased, either of them
+// squashed or not.
 export const MERGE_CHOICES = ["merge", "rebase"] as const
 export type MergeChoice = (typeof MERGE_CHOICES)[number]
 
+// Squashed, either choice puts the change on the target as one commit, which
+// is what the strategy squash does (change-final-step-buttons design.md,
+// decision 4).
 export function mergeStrategy(choice: MergeChoice, squash: boolean): MergeStrategy {
-  if (choice === "rebase") return "rebase"
-  return squash ? "squash" : "merge"
+  return squash ? "squash" : choice
 }
 
 // Whether a merge of the change has been asked for and has not ended.

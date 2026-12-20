@@ -655,13 +655,15 @@ worktree with uncommitted changes is kept, and the change page says so.
 ### Merge a change
 
 A change's branch exists only in the clone on its runner's machine, so a
-worker of that runner merges it, when you ask for it on the change's page:
+worker of that runner merges it, when you ask for it on the change's page.
+Archive first, then merge:
 
-- in Done, the arrow on **Archive and sync specs** offers **Archive and
-  merge** and **Archive, rebase and merge**. The merge follows once the agent
-  has finished archiving, and is cancelled if archiving fails;
-- on the page of an archived change, **Merge** merges it later, or again after
-  a failure. Its arrow offers **Rebase and merge**.
+- in Done, **Archive and sync specs** asks an agent to archive the change and
+  sync its specs. It does nothing else;
+- on the page of the archived change, **Merge** merges it, then or later, or
+  again after a failure. Its arrow offers **Rebase and merge**.
+
+Goalner refuses to merge a change that is not archived yet.
 
 **Merge** goes away once nothing is left to merge: the change was merged into
 its base branch, `main`, or there was nothing to merge there, or the clone no
@@ -674,14 +676,15 @@ longer has its branch. It stays after a merge into another branch, so that
   **Merge** does not come back. Merge by hand then.
 
 The dialog asks for the target branch, `main` unless you type another one that
-exists in the clone, and whether to squash the change into one commit. Your
-last choice about squashing is kept in your account.
+exists in the clone, and whether to squash the change into one commit, for
+**Merge** and **Rebase and merge** alike. Your last choice about squashing, in
+either dialog, is kept in your account.
 
 | | What the target branch gets |
 | --- | --- |
-| Merge, squashed | One commit, named after the change, that lists its commits. A change with a single commit keeps that commit's message |
+| Squashed, either way | One commit on top of the target, named after the change, that lists its commits, and no merge commit. A change with a single commit keeps that commit's message |
 | Merge, not squashed | The change's commits, with a merge commit when the target has moved on since |
-| Rebase and merge | The change's commits on top of the target, with their authors and messages, and no merge commit |
+| Rebase and merge, not squashed | The change's commits on top of the target, with their authors and messages, and no merge commit |
 
 The worker merges with git alone, without running Claude Code, between two
 requests: while every worker on the machine is busy or stopped, the merge

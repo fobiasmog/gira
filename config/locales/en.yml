@@ -251,12 +251,12 @@ en:
         change_merge:
           attributes:
             base:
+              not_archived: "Archive the change first: only an archived change can be merged"
               open_merge: This change already has a merge that has not ended
               merged: "This change is already merged into %{branch}"
               branch_gone: The runner's clone no longer has this change's branch
               no_workspace: No runner has worked on this change, so there is no branch to merge
               runner_revoked: The runner that has this change's branch was revoked
-              comment_archived: An archived change takes no comment
               not_running: The merge is not running
             target_branch:
               invalid: is not a valid branch name
