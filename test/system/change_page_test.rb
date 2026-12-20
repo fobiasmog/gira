@@ -8,6 +8,16 @@ class ChangePageTest < ApplicationSystemTestCase
   PROPOSAL = "# Proposal\n\n## Why\n\nPeople want CSV.\n\n- one row per task\n- no archived tasks\n"
   DESIGN = "# Design\n\n| Option | Chosen |\n|---|---|\n| Streaming | yes |\n"
 
+  # Agents checked in a minute ago stay online however long a test runs: the
+  # default online window of 15 seconds is for live workers
+  # (agent-online-pinging-timings design.md, decision 6).
+  setup do
+    @online_window = Rails.configuration.x.agents.online_window
+    Rails.configuration.x.agents.online_window = 5.minutes
+  end
+
+  teardown { Rails.configuration.x.agents.online_window = @online_window }
+
   setup do
     @project = projects(:goal)
     @user = users(:one)

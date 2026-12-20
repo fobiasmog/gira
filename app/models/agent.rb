@@ -42,8 +42,10 @@ class Agent < ApplicationRecord
 
     # An agent is online in a project while its last check-in there, its last
     # take of a request, is younger than this (spec change-requests,
-    # "Check-ins"; add-change-requests design.md, decision 9): 3 minutes
-    # unless AGENT_ONLINE_SECONDS sets it (config/application.rb).
+    # "Check-ins"; add-change-requests design.md, decision 9;
+    # agent-online-pinging-timings design.md, decision 1): 15 seconds, three
+    # of the worker's check-ins, unless AGENT_ONLINE_SECONDS sets it
+    # (config/application.rb).
     def online_window
       Rails.configuration.x.agents.online_window
     end
@@ -86,9 +88,12 @@ class Agent < ApplicationRecord
       end
   end
 
-  # Whether a check-in time, nil for none, makes an agent online now.
-  def self.online?(checked_in_at)
-    checked_in_at.present? && checked_in_at > online_window.ago
+  # Whether a check-in time, nil for none, makes an agent online now. A
+  # runner's release of its lease, at stopped_at, makes it offline until its
+  # next check-in (spec change-requests, "Offline after a release";
+  # agent-online-pinging-timings design.md, decision 2).
+  def self.online?(checked_in_at, stopped_at = nil)
+    checked_in_at.present? && checked_in_at > online_window.ago && (stopped_at.nil? || checked_in_at > stopped_at)
   end
 
   def deleted?

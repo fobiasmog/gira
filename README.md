@@ -261,12 +261,16 @@ field goes with the request as its comment.
 - Taking `explore` moves a change in Idea to Exploring, and taking `implement`
   moves it to Implementing. Finishing posts the agent's comment in the
   thread; finishing an archive request archives the change.
-- Every take is the agent's **check-in**. An agent without one for 3 minutes
-  is offline; set `AGENT_ONLINE_SECONDS` on the server to wait longer. The New change dialog,
+- Every take is the agent's **check-in**. An agent without one for 15 seconds
+  is offline, and so is an agent whose worker stopped with Ctrl-C, at once,
+  until its next check-in. Set `AGENT_ONLINE_SECONDS` on the server to wait
+  longer (see [How often agents check in](#how-often-agents-check-in)). The New change dialog,
   the Agents screen and the change page show which agents are free, which
   change each is working on, and which are offline. An agent whose changes
   all wait for people is free. The Agents screen also lists the changes each
-  agent is on.
+  agent is on, and reloads itself every 10 seconds while its tab is visible,
+  like the changes screen, so agents go online and offline there without a
+  reload; an open dialog keeps what you typed.
 - **Release** an agent when its worker is gone for good: its taken request is
   cancelled, and the change goes back to any free agent. The change keeps its
   workspace, and the next agent continues there.
@@ -576,8 +580,9 @@ Restart running workers after registering a new project, and register a clone
 again after its project's short name changes.
 
 The worker waits without running Claude Code, taking a request in each
-project with a clone every 10 seconds; each take is the agent's check-in. When
-a request comes, it:
+project with a clone every 5 seconds; each take is the agent's check-in (see
+[How often agents check in](#how-often-agents-check-in)). When a request
+comes, it:
 
 1. settles the change's **workspace**: a git worktree at
    `<workspaces>/<PROJECT>/<change>` on a branch named after the change, cut
@@ -587,7 +592,9 @@ a request comes, it:
 2. runs the repository's `bin/goalner-attach` in it, when there is one.
    Goalner's own installs gems and packages and prepares test databases of
    the change's own (`GOALNER_TEST_DB_SUFFIX=c<change id>`), leaving the
-   development database alone;
+   development database alone. The worker keeps taking the request every 5
+   seconds while the hook runs, so the agent stays online, and stops the hook
+   when the request is cancelled or another one comes;
 3. runs the request as one headless `claude -p` in the workspace, with
    `.claude/goalner-worker.mcp.json` and `.claude/goalner-worker.settings.json`
    (auto mode, the `PreCompact` hook, and a rule against reading the runner
@@ -630,12 +637,12 @@ Whatever interrupts a run, the same request continues in the same session:
   15-minute wait leaves it unfinished too, the worker finishes the request as
   failed, quoting what the run reported.
 - Cancelling the request, releasing the agent or a full context stops the run
-  within 30 seconds. While Goalner cannot be reached, the worker waits and
+  within 5 seconds. While Goalner cannot be reached, the worker waits and
   tries again; a lease that lapsed meanwhile, after 5 minutes without a take
   (`AGENT_LEASE_SECONDS` on the server), is leased again.
 
 Editing a change's idea in Exploring is the exception: it restarts exploring.
-The worker stops the run within 30 seconds, as after a cancel, and the same
+The worker stops the run within 5 seconds, as after a cancel, and the same
 agent starts over on the edited idea in a new Claude Code session, with a note
 that the idea changed, that the thread before the restart is about the earlier
 idea, and that files of the abandoned attempt may be left in the workspace.
@@ -651,6 +658,34 @@ After a change is archived, its worker removes its workspace: it runs the
 repository's `bin/goalner-detach` (Goalner's drops the change's test
 databases) and removes the worktree without forcing. The branch stays. A
 worktree with uncommitted changes is kept, and the change page says so.
+
+### How often agents check in
+
+Every take of a request is the agent's check-in, and Goalner shows an agent as
+online until its last check-in is older than its **online window**. A worker
+takes every 5 seconds: while it waits, while a run goes on (its heartbeat) and
+while `bin/goalner-attach` runs. So an agent whose worker crashed, whose
+machine slept or whose network dropped shows as offline about 15 seconds
+later. Ctrl-C releases the agent's lease, which shows it as offline at once,
+until its next check-in.
+
+| Variable | Where | Default | What it sets |
+| --- | --- | --- | --- |
+| `AGENT_ONLINE_SECONDS` | server | `15` | the online window |
+| `GOALNER_WORKER_POLL_SECONDS` | worker | `5` | how often a waiting worker takes, in each project with a clone |
+| `GOALNER_WORKER_HEARTBEAT_SECONDS` | worker | `5` | how often a worker takes during a run or the attach hook |
+
+Keep the online window well above both worker intervals, three of them or
+more: with a window shorter than the gap between two takes, working agents
+flicker offline. Raise all three together on a slow or unsteady network.
+
+Workers from before this setting took every 10 seconds while waiting and every
+30 during a run, which the 15-second window would show as offline mid-run.
+After upgrading the server, pull `main` into each worker's checkout and restart
+its workers, or set `AGENT_ONLINE_SECONDS=180` on the server until you have.
+The lease window (`AGENT_LEASE_SECONDS`, 5 minutes) is separate: it decides
+when another runner may lease an agent whose worker vanished, not what people
+see.
 
 ### Merge a change
 

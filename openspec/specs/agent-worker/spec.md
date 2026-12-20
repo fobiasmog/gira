@@ -95,11 +95,15 @@ It SHALL also end with exit status 1 when none of the agent's projects has a clo
 - **THEN** the second worker ends with exit status 1, saying that Fish already runs here, and the first worker keeps its lease
 
 ### Requirement: Waiting for a request
-While no run is in progress, the worker SHALL take a request (spec `change-requests`, "Take a request") with the run token in each of the agent's projects that has a clone, one round every 10 seconds, and SHALL start no Claude Code process. When Goalner cannot be reached or answers with a server error, the worker SHALL say so once, wait 10 seconds and double the wait up to 60 seconds, and say when Goalner answers again. When the run token receives HTTP 401, the worker SHALL lease the agent again, at most once in 10 minutes, and SHALL end with exit status 1 and the reason when it cannot.
+While no run is in progress, the worker SHALL take a request (spec `change-requests`, "Take a request") with the run token in each of the agent's projects that has a clone, one round every 5 seconds, and SHALL start no Claude Code process. When Goalner cannot be reached or answers with a server error, the worker SHALL say so once, wait 10 seconds and double the wait up to 60 seconds, and say when Goalner answers again. When the run token receives HTTP 401, the worker SHALL lease the agent again, at most once in 10 minutes, and SHALL end with exit status 1 and the reason when it cannot.
 
 #### Scenario: Nothing to do
 - **WHEN** Fish's worker has taken no request for an hour
 - **THEN** no Claude Code process has run, and Fish is listed as online
+
+#### Scenario: Gone
+- **WHEN** Fish's worker is waiting, and its machine loses its network
+- **THEN** about 15 seconds later, with the default online window, Fish is listed as offline
 
 #### Scenario: Goalner down
 - **WHEN** Goalner stops answering for two minutes while Fish's worker waits
@@ -164,7 +168,7 @@ The worker SHALL save each run's full output under `log/agents/<agent id>/<reque
 
 #### Scenario: Restart during a run
 - **WHEN** a member changes the idea of `export-csv` while Fish's run works on its explore request
-- **THEN** within 30 seconds the worker stops the run and starts the restarted explore request in the new session
+- **THEN** within 5 seconds the worker stops the run and starts the restarted explore request in the new session
 
 #### Scenario: Restarted request continued
 - **WHEN** the worker was stopped during the first run of a restarted explore request, after its transcript was written, and starts again for Fish
@@ -178,7 +182,7 @@ The worker's instructions SHALL tell the agent to do the step that the request's
 - **THEN** the request is done with the run's comment, and the worker posts nothing on `export-csv`
 
 ### Requirement: Heartbeat and stopping a run
-While a run is in progress, the worker SHALL take a request in the change's project every 30 seconds:
+While a run is in progress, the worker SHALL take a request in the change's project every 5 seconds:
 - when the take returns the same request, the run SHALL go on;
 - when it returns no request, because the request was cancelled, the agent was released or the change is blocked, the worker SHALL stop the run;
 - when it returns another request, the worker SHALL stop the run and then run that request.
@@ -187,11 +191,11 @@ When the take is answered with HTTP 401, because the lease ended, the worker SHA
 
 #### Scenario: Cancelled
 - **WHEN** a member cancels the implement request that Fish's run is working on
-- **THEN** within 30 seconds the worker stops the run and waits for the next request
+- **THEN** within 5 seconds the worker stops the run and waits for the next request
 
 #### Scenario: Released
 - **WHEN** a member releases Fish from `export-csv` during a run
-- **THEN** within 30 seconds the worker stops the run, and the workspace of `export-csv` stays as it is
+- **THEN** within 5 seconds the worker stops the run, and the workspace of `export-csv` stays as it is
 
 #### Scenario: Lease lapsed during a run
 - **WHEN** Goalner could not be reached for six minutes during a run, so Fish's lease lapsed, and Goalner then answers the heartbeat with HTTP 401
@@ -221,7 +225,7 @@ The settings of every run SHALL hold a `PreCompact` hook for automatic compactio
 
 #### Scenario: Another change waits
 - **WHEN** a run's context fills up while Fish works on the implement request of `export-csv`, and `add-tags`, which Fish is on, has a waiting reply request
-- **THEN** within 30 seconds the worker stops the run and runs the reply request of `add-tags` in its own workspace and session, and `export-csv` stays blocked
+- **THEN** within 5 seconds the worker stops the run and runs the reply request of `add-tags` in its own workspace and session, and `export-csv` stays blocked
 
 ### Requirement: Stop and restart the worker
 On an interrupt from the terminal or a termination signal, the worker SHALL stop the run as in requirement "Heartbeat and stopping a run", release the lease, and exit with status 0. The request SHALL stay taken. When the worker starts again for the same agent, the lease SHALL name that request, and the worker SHALL continue it in the same session with the "interrupted" note. A worker that was killed without releasing its lease SHALL be able to start again at once on the same runner (spec `agent-runners`, "One lease per agent"). When a run started by a killed worker is still running, the new worker SHALL stop it before it runs anything, so that two runs never continue one session at once.
@@ -476,3 +480,14 @@ Every time the worker leases its agent, at its start and after a lease ended, it
 #### Scenario: Lease again
 - **WHEN** Fish's lease lapsed while the machine slept, and the worker leases Fish again
 - **THEN** the new lease request names the same clones
+
+### Requirement: Check-ins during the attach hook
+While the attach hook runs (requirement "Attach to a workspace"), the worker SHALL take a request in the change's project every 5 seconds. When the take returns no request or another request, the worker SHALL stop the hook as it stops a run (requirement "Heartbeat and stopping a run"), and then wait or run that request. When it is answered with HTTP 401, the worker SHALL lease the agent again and let the hook go on. When the take fails in any other way, the hook SHALL go on.
+
+#### Scenario: Slow hook
+- **WHEN** the attach hook of `export-csv` runs for two minutes before Fish's run of its implement request
+- **THEN** Fish is listed as online all along, and as working on `export-csv`
+
+#### Scenario: Cancelled during the hook
+- **WHEN** a member cancels the implement request of `export-csv` while its attach hook runs
+- **THEN** within 5 seconds the worker stops the hook, starts no Claude Code process for the request, and waits for the next request

@@ -50,10 +50,12 @@ module Goalner
     config.x.agents.email_domain = "agents.#{config.x.domain}"
 
     # How long an agent counts as online after its last check-in, its last
-    # take of a request (spec change-requests, "Check-ins"): three minutes
+    # take of a request (spec change-requests, "Check-ins"): 15 seconds
     # unless AGENT_ONLINE_SECONDS says otherwise. bin/goalner-worker takes
-    # every 10 seconds while it waits, and every 30 during a run.
-    online_seconds = Integer(ENV.fetch("AGENT_ONLINE_SECONDS", "180"), 10)
+    # every 5 seconds, while it waits and during a run, so the window is
+    # three of its check-ins (agent-online-pinging-timings design.md,
+    # decision 1). Keep it well above the worker's intervals.
+    online_seconds = Integer(ENV.fetch("AGENT_ONLINE_SECONDS", "15"), 10)
     raise ArgumentError, "AGENT_ONLINE_SECONDS must be a positive number of seconds" unless online_seconds.positive?
     config.x.agents.online_window = online_seconds.seconds
 

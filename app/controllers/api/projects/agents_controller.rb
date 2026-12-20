@@ -5,6 +5,8 @@ class Api::Projects::AgentsController < Api::BaseController
   include ProjectScoped
 
   # With each agent's last check-in in the project, whether it is online,
+  # which a runner's release of its lease ends at once (spec change-requests,
+  # "Offline after a release"),
   # the change of its request in progress in any project as working_on, and
   # the open changes of this project it is on, by name (spec change-requests,
   # "Check-ins"; agents-can-switch-between-changes design.md, decision 6),
@@ -26,7 +28,7 @@ class Api::Projects::AgentsController < Api::BaseController
     render json: agents.map { |agent|
       change = working_on[agent.user_id]
       AgentSerializer.new(agent, token_count: token_counts.fetch(agent.user_id, 0), removable: elsewhere.include?(agent.user_id),
-        checked_in_at: check_ins[agent.user_id], online: Agent.online?(check_ins[agent.user_id]),
+        checked_in_at: check_ins[agent.user_id], online: Agent.online?(check_ins[agent.user_id], agent.stopped_at),
         working_on: change && (shared.include?(change.project_id) ? { id: change.id, name: change.name, project_id: change.project_id } : { id: nil, name: nil, project_id: nil }),
         changes: on_changes.fetch(agent.user_id, []).map { |on| { id: on.id, name: on.name } },
         lease: leases[agent.user_id])

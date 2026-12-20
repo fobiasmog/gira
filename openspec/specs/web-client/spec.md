@@ -377,11 +377,11 @@ A new token's value SHALL be shown once, with a copy control and a warning that 
 - **THEN** creating showed no token, and issuing shows the token's value once with a copy control, a warning and an MCP client configuration containing it
 
 #### Scenario: Agent states
-- **WHEN** Fish checked in a minute ago, is on `export-csv` and `add-tags`, and is working on `add-tags`, and Owl last checked in two hours ago
+- **WHEN** Fish checked in 5 seconds ago, is on `export-csv` and `add-tags`, and is working on `add-tags`, and Owl last checked in two hours ago
 - **THEN** the list shows Fish as online and working on `add-tags`, with `export-csv` and `add-tags` as the changes it is on, and Owl as offline with its last check-in
 
 #### Scenario: Waiting for people
-- **WHEN** Fish checked in a minute ago, and is on `export-csv`, which waits for people, with no request in progress
+- **WHEN** Fish checked in 5 seconds ago, and is on `export-csv`, which waits for people, with no request in progress
 - **THEN** the list shows Fish as online and free, with `export-csv` as the change it is on
 
 #### Scenario: Start command
@@ -1231,3 +1231,18 @@ While the open project has changes missing a clone, the project switcher SHALL c
 #### Scenario: Mark goes away
 - **WHEN** the change stops missing a clone while a member has OPS open
 - **THEN** within 60 seconds, without reloading the page, the mark goes away
+
+### Requirement: Agents screen refreshes itself
+While the Agents screen is shown and its browser tab is visible, it SHALL reload the project's agents every 10 seconds, without a loading indicator. A reload SHALL NOT close an open dialog or form, or change what is typed in it. A reload that fails SHALL show no error and SHALL leave the list as it was.
+
+#### Scenario: Worker stops
+- **WHEN** a member has the Agents screen open, and Fish's worker is stopped with Ctrl-C
+- **THEN** within 10 seconds the list shows Fish as offline, without a page reload
+
+#### Scenario: Editing
+- **WHEN** a member is typing Fish's instructions in the edit form while the list reloads
+- **THEN** the form stays open with what they typed
+
+#### Scenario: Hidden tab
+- **WHEN** the browser tab with the Agents screen is hidden
+- **THEN** the screen does not reload the agents until the tab is visible again

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue"
+import { computed, onBeforeUnmount, ref, watch } from "vue"
 import AppIcon from "../components/ui/AppIcon.vue"
 import AppMenu from "../components/ui/AppMenu.vue"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
@@ -16,7 +16,7 @@ import { useProjectsStore } from "../stores/projects.ts"
 import { useUiStore } from "../stores/ui.ts"
 import { language, t, tc } from "../i18n/index.ts"
 import { formatDate, formatDateTime } from "../i18n/format.ts"
-import { agentState } from "../composables/changes.ts"
+import { agentState, refresher } from "../composables/changes.ts"
 
 // Spec web-client, "Agents screen": the project's agents, for every member,
 // each online or offline with its last check-in, the change it is working
@@ -33,19 +33,43 @@ const loaded = ref(false)
 const active = computed(() => activeAgents(agents.value))
 const deleted = computed(() => deletedAgents(agents.value))
 
+// Each load of the list counts, so that one that answers after a newer one
+// started never brings back an older list.
+let loads = 0
+
 // The list as the server has it: token counts, and which agents belong to
 // another project too and so can be removed from this one.
 async function reload() {
+  const load = ++loads
   const result = await ui.load(agentsApi.inProject(props.projectId))
-  if (!result) return
+  if (!result || load !== loads) return
   agents.value = result
   loaded.value = true
+}
+
+// Spec web-client, "Agents screen refreshes itself"
+// (agent-online-pinging-timings design.md, decision 4): every 10 seconds
+// while the tab is visible, quietly, so that agents go online and offline
+// without a reload. A failed refresh keeps the list as it is. Open dialogs
+// hold their own agent and forms, so a refresh leaves them alone.
+async function refresh() {
+  const load = ++loads
+  try {
+    const result = await agentsApi.inProject(props.projectId)
+    if (load === loads) agents.value = result
+  } catch {
+    // The next refresh tries again.
+  }
 }
 
 watch(() => props.projectId, () => {
   loaded.value = false
   void reload()
 }, { immediate: true })
+
+const autoRefresh = refresher(refresh)
+watch(loaded, (isLoaded) => autoRefresh.set(isLoaded), { immediate: true })
+onBeforeUnmount(() => autoRefresh.set(false))
 
 const creating = ref(false)
 const adding = ref(false)

@@ -27,7 +27,7 @@ class Api::Runners::LeasesController < Api::Runners::BaseController
   end
 
   def destroy
-    Current.runner.leases.find(params[:id]).end!
+    Current.runner.leases.find(params[:id]).release!
     head :no_content
   end
 

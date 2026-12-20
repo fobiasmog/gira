@@ -335,6 +335,26 @@ class Api::Runners::LeasesControllerTest < ActionDispatch::IntegrationTest
     assert_response :created
   end
 
+  test "release: Fish is offline at once, and a stale release of its ended lease does not take the next one offline" do
+    lease_request
+    lease_id = response.parsed_body.dig("lease", "id")
+    run_token = response.parsed_body.dig("lease", "run_token")
+    post claim_api_project_requests_path(@goal), headers: bearer(run_token)
+    assert_response :success
+    membership = @goal.memberships.find_by!(user: @fish.user)
+    assert Agent.online?(membership.checked_in_at, @fish.reload.stopped_at)
+
+    delete api_runner_lease_path(lease_id), headers: runner_headers
+    assert_response :no_content
+    assert_equal membership.checked_in_at, membership.reload.checked_in_at
+    assert_not Agent.online?(membership.checked_in_at, @fish.reload.stopped_at)
+
+    lease_request
+    post claim_api_project_requests_path(@goal), headers: bearer(response.parsed_body.dig("lease", "run_token"))
+    delete api_runner_lease_path(lease_id), headers: runner_headers
+    assert Agent.online?(membership.reload.checked_in_at, @fish.reload.stopped_at)
+  end
+
   test "another runner's lease: 404, and it lives on" do
     lease = AgentLease.lease!(agent: @fish, runner: @laptop)
     desktop = Runner.issue(user: @bob, name: "desktop").tap(&:save!)

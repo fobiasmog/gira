@@ -711,8 +711,8 @@ class ChangeRequestTest < ActiveSupport::TestCase
 
     travel_to(Time.zone.parse("2026-11-18 14:00")) { assert_nil take(@fish) }
     assert_equal Time.zone.parse("2026-11-18 14:00"), membership.reload.checked_in_at
-    travel_to(Time.zone.parse("2026-11-18 14:02")) { assert Agent.online?(membership.checked_in_at) }
-    travel_to(Time.zone.parse("2026-11-18 14:03")) { assert_not Agent.online?(membership.checked_in_at) }
+    travel_to(Time.zone.parse("2026-11-18 14:00:10")) { assert Agent.online?(membership.checked_in_at) }
+    travel_to(Time.zone.parse("2026-11-18 14:00:15")) { assert_not Agent.online?(membership.checked_in_at) }
 
     ask(create_change("export-csv"), "explore")
     travel_to(Time.zone.parse("2026-11-18 16:00")) { assert take(@fish) }

@@ -155,7 +155,7 @@ class Api::Projects::AgentsControllerTest < ActionDispatch::IntegrationTest
     travel_to(2.hours.ago) { ChangeRequest.take!(project: @project, agent: owl) }
     change = @project.project_changes.create!(name: "export-csv")
     ChangeRequest.ask!(change:, kind: "explore", by: @user)
-    travel_to(1.minute.ago) { ChangeRequest.take!(project: @project, agent: fish) }
+    travel_to(5.seconds.ago) { ChangeRequest.take!(project: @project, agent: fish) }
 
     get api_project_agents_path(@project)
 
@@ -166,6 +166,39 @@ class Api::Projects::AgentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ false, nil, [] ], agents["Owl"].values_at("online", "working_on", "changes")
     assert_equal @project.memberships.find_by!(user: owl).checked_in_at.as_json, agents["Owl"]["checked_in_at"]
     assert_equal [ false, nil, nil, [] ], agents["Newt"].values_at("online", "checked_in_at", "working_on", "changes")
+  end
+
+  test "default window: a check-in 20 seconds old is offline, one 10 seconds old online" do
+    fish = create_agent(@project, name: "Fish").user
+    owl = create_agent(@project, name: "Owl").user
+    travel_to(20.seconds.ago) { ChangeRequest.take!(project: @project, agent: owl) }
+    travel_to(10.seconds.ago) { ChangeRequest.take!(project: @project, agent: fish) }
+
+    get api_project_agents_path(@project)
+
+    assert_equal({ "Fish" => true, "Owl" => false }, response.parsed_body.to_h { |agent| agent.values_at("name", "online") })
+  end
+
+  test "released: offline at once in every project with its last check-in, and online again after its next take" do
+    fish = create_agent(@project, name: "Fish")
+    projects(:side).memberships.create!(user: fish.user)
+    runner = Runner.issue(user: @user, name: "laptop").tap(&:save!)
+    lease = AgentLease.lease!(agent: fish, runner:)
+    [ @project, projects(:side) ].each { |project| travel_to(2.seconds.ago) { ChangeRequest.take!(project:, agent: fish.user, runner:) } }
+    checked_in = @project.memberships.find_by!(user: fish.user).checked_in_at
+
+    lease.release!
+
+    [ @project, projects(:side) ].each do |project|
+      get api_project_agents_path(project)
+      assert_equal [ false, checked_in.as_json ], response.parsed_body.find { |agent| agent["name"] == "Fish" }.values_at("online", "checked_in_at"), project.short_name
+    end
+
+    ChangeRequest.take!(project: @project, agent: fish.user, runner: AgentLease.lease!(agent: fish, runner:).runner)
+    get api_project_agents_path(@project)
+    assert response.parsed_body.sole["online"]
+    get api_project_agents_path(projects(:side))
+    assert_not response.parsed_body.find { |agent| agent["name"] == "Fish" }["online"]
   end
 
   test "on a change that waits for people: listed with that change, and working on nothing" do

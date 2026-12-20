@@ -184,6 +184,37 @@ class AgentLeaseTest < ActiveSupport::TestCase
     assert lease(@desktop).live?
   end
 
+  test "release of a live lease: the agent stops then, and releasing again changes nothing" do
+    leased = lease
+    assert_nil @fish.reload.stopped_at
+
+    travel_to(Time.zone.parse("2026-12-19 14:00")) { leased.release! }
+    assert leased.reload.ended?
+    assert_nil run_token(leased)
+    assert_equal Time.zone.parse("2026-12-19 14:00"), @fish.reload.stopped_at
+
+    travel_to(Time.zone.parse("2026-12-19 14:05")) { leased.release! }
+    assert_equal Time.zone.parse("2026-12-19 14:00"), @fish.reload.stopped_at
+  end
+
+  test "no stop for other ends: a re-lease, a lapse or the release of an ended or lapsed lease" do
+    first = lease(@laptop)
+    second = lease(@laptop)
+    first.release!
+    assert_nil @fish.reload.stopped_at
+
+    travel 6.minutes do
+      assert_not second.live_or_end!
+      second.release!
+    end
+    assert_nil @fish.reload.stopped_at
+
+    third = lease(@laptop)
+    travel(6.minutes) { third.release! }
+    assert third.reload.ended?
+    assert_nil @fish.reload.stopped_at
+  end
+
   test "lapse: a lease not renewed for the lease window ends on its next check, with its run token" do
     leased = lease
     travel(4.minutes) { leased.renew! }

@@ -90,6 +90,21 @@ class AgentLease < ApplicationRecord
     update_column(:renewed_at, Time.current)
   end
 
+  # Its runner's release, as when the worker stops: the lease ends, and when
+  # it was live, its agent is offline in every project until its next
+  # check-in (spec change-requests, "Offline after a release";
+  # agent-online-pinging-timings design.md, decision 2). Releasing a lease
+  # that has ended, or lapsed, changes nothing about the agent, so a stale
+  # release never knocks out a newer lease.
+  def release!
+    transaction do
+      lock!
+      was_live = live?
+      end!
+      Agent.where(user_id: agent_id).update_all(stopped_at: ended_at) if was_live
+    end
+  end
+
   # Ends the lease and deletes its run token, for good. The agent's change,
   # its requests and its workspace stay as they are.
   def end!

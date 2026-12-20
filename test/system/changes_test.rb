@@ -11,6 +11,16 @@ require "support/drag_and_drop_helper"
 class ChangesTest < ApplicationSystemTestCase
   include DragAndDropHelper
 
+  # Agents checked in a minute ago stay online however long a test runs: the
+  # default online window of 15 seconds is for live workers
+  # (agent-online-pinging-timings design.md, decision 6).
+  setup do
+    @online_window = Rails.configuration.x.agents.online_window
+    Rails.configuration.x.agents.online_window = 5.minutes
+  end
+
+  teardown { Rails.configuration.x.agents.online_window = @online_window }
+
   setup do
     @project = projects(:goal)
     @user = users(:one)
@@ -361,6 +371,7 @@ class ChangesTest < ApplicationSystemTestCase
     click_button "New change"
     within("dialog[open]") do
       fill_in "Name", with: "add-tags"
+      assert_selector "select option", count: 4
       assert_equal [ "Any free agent", "Fish — working on export-csv", "Heron — free", "Owl — offline" ], all("select option").map(&:text)
       select "Fish — working on export-csv", from: "Agent"
       click_button "Create change"
@@ -381,6 +392,7 @@ class ChangesTest < ApplicationSystemTestCase
 
     click_button "New change"
     within("dialog[open]") do
+      assert_selector "select option", count: 2
       assert_equal [ "Any free agent", "Fish — free" ], all("select option").map(&:text)
     end
   end

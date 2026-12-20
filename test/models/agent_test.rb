@@ -184,11 +184,19 @@ class AgentTest < ActiveSupport::TestCase
 
   # Check-ins (spec change-requests; add-change-requests design.md, decision 9)
 
-  test "online while the last check-in is younger than the online window, 3 minutes by default" do
-    assert_equal 3.minutes, Agent.online_window
-    assert Agent.online?(2.minutes.ago)
-    assert_not Agent.online?(4.minutes.ago)
+  test "online while the last check-in is younger than the online window, 15 seconds by default" do
+    assert_equal 15.seconds, Agent.online_window
+    assert Agent.online?(10.seconds.ago)
+    assert_not Agent.online?(20.seconds.ago)
     assert_not Agent.online?(nil)
+  end
+
+  test "offline from a runner's release of its lease until its next check-in" do
+    assert Agent.online?(5.seconds.ago, nil)
+    assert_not Agent.online?(5.seconds.ago, 2.seconds.ago)
+    assert Agent.online?(2.seconds.ago, 5.seconds.ago)
+    assert_not Agent.online?(nil, 5.seconds.ago)
+    assert_not Agent.online?(20.seconds.ago, 30.seconds.ago)
   end
 
   test "the online window follows the configuration" do

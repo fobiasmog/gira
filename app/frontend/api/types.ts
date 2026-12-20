@@ -381,7 +381,9 @@ export interface AgentLease {
 // An agent in a project's list. removable: it belongs to another project
 // too, so it can be removed from this one.
 // checked_in_at: its last take of a request in the project; online while it
-// is younger than the server's online window (3 minutes unless configured).
+// is younger than the server's online window (15 seconds unless configured)
+// and its runner has not released it since (agent-online-pinging-timings
+// design.md, decision 2).
 // working_on: the change of its request in progress, in any project, unnamed
 // when it is in a project the viewer does not share; null while it works on
 // nothing. changes: the open changes of this project it is on, by name

@@ -17,12 +17,15 @@ module GoalnerWorker
   HOME = File.expand_path("../..", __dir__)
 
   # How long the worker waits for each thing, in seconds. Tests shorten them
-  # through the environment.
+  # through the environment. It takes, and so checks in, every 5 seconds
+  # while it waits (poll) and while a run or the attach hook goes on
+  # (heartbeat), well within Goalner's online window of 15 seconds
+  # (agent-online-pinging-timings design.md, decision 1).
   Timings = Struct.new(:poll, :heartbeat, :backoff, :backoff_max, :retries, :interrupt, :terminate, :relapse,
     :output, :output_backoff, :output_backoff_max, :output_stop, keyword_init: true) do
     def self.from(env)
       seconds = ->(name, default) { Float(env.fetch("GOALNER_WORKER_#{name}_SECONDS", default)) }
-      new(poll: seconds.("POLL", 10), heartbeat: seconds.("HEARTBEAT", 30), backoff: seconds.("BACKOFF", 10), backoff_max: seconds.("BACKOFF_MAX", 60),
+      new(poll: seconds.("POLL", 5), heartbeat: seconds.("HEARTBEAT", 5), backoff: seconds.("BACKOFF", 10), backoff_max: seconds.("BACKOFF_MAX", 60),
         retries: env.fetch("GOALNER_WORKER_RETRY_SECONDS", "60,300,900").split(",").map { |value| Float(value) },
         interrupt: seconds.("INTERRUPT", 30), terminate: seconds.("TERMINATE", 10), relapse: seconds.("RELEASE", 600),
         output: seconds.("OUTPUT", 2), output_backoff: seconds.("OUTPUT_BACKOFF", 2), output_backoff_max: seconds.("OUTPUT_BACKOFF_MAX", 30),
@@ -296,9 +299,13 @@ module GoalnerWorker
         unfinished = 0
         loop do
           @console.request_id = request["id"]
-          workspace = attach(request, project, notes) or return
-          outcome = run_request(request, project, workspace, notes)
-          checkpoint(workspace)
+          attached = attach(request, project, notes) or return
+          if attached.is_a?(Array)
+            outcome = attached # The attach hook was stopped.
+          else
+            outcome = run_request(request, project, attached, notes)
+            checkpoint(attached)
+          end
           case outcome.first
           when :none then return
           when :other then request, notes, unfinished = outcome[1], [], 0
@@ -393,8 +400,10 @@ module GoalnerWorker
       # Attaching
 
       # Settles the workspace of request's change (spec agent-worker, "Attach
-      # to a workspace") and runs the attach hook. Returns the workspace, or
-      # nil when the request was finished as failed or cannot go on now.
+      # to a workspace") and runs the attach hook, checking in meanwhile.
+      # Returns the workspace; nil when the request was finished as failed or
+      # cannot go on now; or, when a take during the hook stopped it, the
+      # outcome that a stopped run gives: [:none] or [:other, request].
       def attach(request, project, notes)
         change = request.fetch("change")
         clone = File.expand_path(@runner.clones.fetch(project["short_name"]))
@@ -406,10 +415,35 @@ module GoalnerWorker
         workspace ||= record(request, project, change, failure)
         return unless workspace
 
-        hook_failure = run_hook(workspace["path"], "goalner-attach", change)
+        hook_failure = run_hook(workspace["path"], "goalner-attach", change, beat: -> { hook_beat(request, project) })
+        return hook_failure if hook_failure.is_a?(Array)
         return fail_request(request, project, "The attach hook `bin/goalner-attach` failed:\n\n```\n#{hook_failure}\n```") if hook_failure
 
         workspace
+      end
+
+      # A take while the attach hook of request runs, every heartbeat interval,
+      # so that the agent stays online however long the hook takes (spec
+      # agent-worker, "Check-ins during the attach hook";
+      # agent-online-pinging-timings design.md, decision 3). nil lets the
+      # hook go on; [:none] or [:other, request] stops it, as such a take
+      # stops a run. A refused run token leases the agent again, and the
+      # hook goes on.
+      def hook_beat(request, project)
+        outcome = take(project)
+        case outcome.first
+        when :none
+          @console.event("Request #{request['id']} is no longer #{@agent['name']}'s: it was cancelled, the agent was released, or its change is blocked. Stopping the attach hook")
+          [ :none ]
+        when :request
+          return if outcome[1]["id"] == request["id"]
+
+          @console.event("Goalner hands #{@agent['name']} request #{outcome[1]['id']} instead. Stopping the attach hook")
+          [ :other, outcome[1] ]
+        when :unauthorized
+          lease_again!("its run token was refused during the attach hook")
+          nil
+        end
       end
 
       # Creates the worktree of a change with no workspace, or finds the one
@@ -476,14 +510,27 @@ module GoalnerWorker
       # Runs bin/<name> of the workspace when it is there and executable,
       # with the run's environment. Returns the end of its output when it
       # fails, or nil.
-      def run_hook(path, name, change)
+      # Runs the hook bin/<name> of the workspace at path, when there is one.
+      # Returns nil when it succeeds or there is none, and the end of its
+      # output when it fails. beat, when given, is called every heartbeat
+      # interval while the hook runs; when it returns an outcome, the hook is
+      # stopped and that outcome returned.
+      def run_hook(path, name, change, beat: nil)
         hook = File.join(path, "bin", name)
         return unless File.file?(hook) && File.executable?(hook)
 
         @console.event("Running bin/#{name} in #{path}")
         child = Child.new([ hook ], env: run_env(change), chdir: path, on_line: ->(line) { @console.event("  #{line.chomp}") }).start
-        while child.pump(1)
-          stop_child(child) && raise(Stopping) if stopping?
+        next_beat = monotonic + @timings.heartbeat
+        while child.pump([ 1, @timings.heartbeat ].min)
+          stop_child(child, "bin/#{name}") && raise(Stopping) if stopping?
+          next unless beat && monotonic >= next_beat
+
+          next_beat = monotonic + @timings.heartbeat
+          if (outcome = beat.call)
+            stop_child(child, "bin/#{name}")
+            return outcome
+          end
         end
         child.finish
         child.success? ? nil : child.tail
@@ -549,8 +596,8 @@ module GoalnerWorker
         [ :ended ]
       end
 
-      def stop_child(child)
-        @console.event("Stopping the run")
+      def stop_child(child, what = "the run")
+        @console.event("Stopping #{what}")
         child.stop(interrupt_grace: @timings.interrupt, terminate_grace: @timings.terminate)
         @last_report ||= child.tail
         true

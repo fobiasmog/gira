@@ -6,6 +6,16 @@ require "application_system_test_case"
 class AgentsTest < ApplicationSystemTestCase
   PASSWORD = "correct horse battery"
 
+  # Agents checked in a minute ago stay online however long a test runs: the
+  # default online window of 15 seconds is for live workers
+  # (agent-online-pinging-timings design.md, decision 6).
+  setup do
+    @online_window = Rails.configuration.x.agents.online_window
+    Rails.configuration.x.agents.online_window = 5.minutes
+  end
+
+  teardown { Rails.configuration.x.agents.online_window = @online_window }
+
   setup do
     @project = projects(:goal)
     @user = users(:two) # a member of goal and side, not goal's owner
@@ -146,6 +156,52 @@ class AgentsTest < ApplicationSystemTestCase
     within(".agent", text: "Fish") do
       assert_selector ".agent__state--online", text: "Online · free"
       assert_selector ".agent__changes", text: "On changes: export-csv"
+    end
+  end
+
+  # Agents screen refreshes itself (agent-online-pinging-timings design.md,
+  # decision 4)
+
+  # Waits out a refresh, which comes every 10 seconds.
+  def after_refresh(&) = using_wait_time(15, &)
+
+  # Marks the page, so that a test can tell that it was never loaded again.
+  def mark_page = execute_script("window.samePage = true")
+
+  def assert_same_page = assert(evaluate_script("window.samePage === true"), "the page was loaded again")
+
+  test "worker stops: Fish is shown offline within a refresh, without a page reload" do
+    fish = create_agent(@project, name: "Fish")
+    lease = AgentLease.lease!(agent: fish, runner: Runner.issue(user: users(:one), name: "laptop").tap(&:save!))
+    ChangeRequest.take!(project: @project, agent: fish.user, runner: lease.runner)
+    visit_agents
+    within(".agent", text: "Fish") { assert_selector ".agent__state--online", text: "Online · free" }
+    mark_page
+
+    lease.release!
+
+    after_refresh do
+      within(".agent", text: "Fish") do
+        assert_selector ".agent__state", text: /\AOffline · last check-in .+\z/
+        assert_selector ".agent__runs", text: "Not running"
+      end
+    end
+    assert_same_page
+  end
+
+  test "editing across a refresh: the edit form stays open with what was typed" do
+    fish = create_agent(@project, name: "Fish")
+    visit_agents
+    open_actions "Fish"
+    click_button "Edit"
+    within("dialog[open]") { fill_in "Instructions", with: "Keep commits small." }
+
+    ChangeRequest.take!(project: @project, agent: fish.user)
+    after_refresh { assert_selector ".agent__state--online", text: "Online · free", visible: :all }
+
+    within("dialog[open]") do
+      assert_selector "h2", text: "Edit Fish"
+      assert_field "Instructions", with: "Keep commits small."
     end
   end
 

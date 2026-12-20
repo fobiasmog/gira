@@ -90,6 +90,87 @@ class GoalnerWorkerAttachTest < ActiveSupport::TestCase
     assert_empty fake_calls
   end
 
+  # Check-ins during the attach hook (agent-online-pinging-timings design.md,
+  # decision 3): the harness's heartbeat is 0.3 seconds.
+
+  SLOW_HOOK = "#!/bin/sh\necho $$ > \"$GOALNER_WORKER_HOME_MARKS/hook.pid\"\nsleep \"${HOOK_SECONDS:-1.5}\"\necho done > \"$GOALNER_WORKER_HOME_MARKS/hook.done\"\n".freeze
+
+  def hook_mark(name) = File.join(marks, name)
+
+  test "slow attach hook: the worker keeps taking the request while it runs, then runs the request" do
+    clone = create_clone(files: { "bin/goalner-attach" => [ SLOW_HOOK, 0o755 ] })
+    configure(clones: { "TEST" => clone })
+    give_request(12)
+    pid = start_worker(agent_id.to_s, env: { "GOALNER_WORKER_HOME_MARKS" => marks })
+
+    wait_until("the hook to start") { File.exist?(hook_mark("hook.pid")) }
+    started = @api.claims.size
+    wait_until("the hook to end") { File.exist?(hook_mark("hook.done")) }
+    assert_operator @api.claims.size - started, :>=, 3, "takes while the hook ran"
+
+    wait_until("request 12 to be finished") { @api.finished.any? }
+    assert_equal 0, stop_worker(pid)
+    assert_equal [ "done" ], @api.finished.map { |finished| finished["outcome"] }
+    assert_equal 1, fake_calls.size
+  end
+
+  test "cancelled during the attach hook: the worker stops the hook, starts no Claude Code process, and waits" do
+    clone = create_clone(files: { "bin/goalner-attach" => [ SLOW_HOOK, 0o755 ] })
+    configure(clones: { "TEST" => clone })
+    give_request(12)
+    pid = start_worker(agent_id.to_s, env: { "GOALNER_WORKER_HOME_MARKS" => marks, "HOOK_SECONDS" => "30" })
+    wait_until("the hook to start") { File.exist?(hook_mark("hook.pid")) }
+
+    @api.synchronize { @api.taken = nil }
+    hook_pid = Integer(File.read(hook_mark("hook.pid")))
+    wait_until("the hook to be stopped") { !alive?(hook_pid) }
+
+    assert alive?(pid)
+    assert_match(/no longer Fish's.*Stopping bin\/goalner-attach/m, output_of(pid))
+    taken = @api.claims.size
+    wait_until("the worker to wait for requests") { @api.claims.size > taken + 1 }
+    assert_equal 0, stop_worker(pid)
+    assert_not File.exist?(hook_mark("hook.done"))
+    assert_empty fake_calls
+    assert_empty @api.finished
+  end
+
+  test "another request during the attach hook: the worker stops the hook, then works on that request" do
+    clone = create_clone(files: { "bin/goalner-attach" => [ SLOW_HOOK, 0o755 ] })
+    configure(clones: { "TEST" => clone })
+    give_request(12)
+    pid = start_worker(agent_id.to_s, env: { "GOALNER_WORKER_HOME_MARKS" => marks, "HOOK_SECONDS" => "30" })
+    wait_until("the hook to start") { File.exist?(hook_mark("hook.pid")) }
+    hook_pid = Integer(File.read(hook_mark("hook.pid")))
+
+    @api.synchronize { @api.taken = StandInGoalner.request(20, kind: "reply") }
+    wait_until("the hook to be stopped") { !alive?(hook_pid) }
+
+    assert_match(/hands Fish request 20 instead\. Stopping the attach hook\n.*Stopping bin\/goalner-attach/, output_of(pid))
+    wait_until("the hook to run again for request 20") { File.exist?(hook_mark("hook.pid")) && Integer(File.read(hook_mark("hook.pid"))) != hook_pid }
+    assert_equal 0, stop_worker(pid)
+    assert_empty @api.finished
+  end
+
+  test "lease lost during the attach hook: the worker leases Fish again, the hook goes on, and the request runs with the new run token" do
+    clone = create_clone(files: { "bin/goalner-attach" => [ SLOW_HOOK, 0o755 ] })
+    configure(clones: { "TEST" => clone })
+    give_request(12)
+    pid = start_worker(agent_id.to_s, env: { "GOALNER_WORKER_HOME_MARKS" => marks, "HOOK_SECONDS" => "1.5" })
+    wait_until("the hook to start") { File.exist?(hook_mark("hook.pid")) }
+    hook_pid = Integer(File.read(hook_mark("hook.pid")))
+
+    @api.synchronize { @api.leases.each { |lease| lease["ended"] = true } }
+    wait_until("request 12 to be finished") { @api.finished.any? }
+    assert_equal 0, stop_worker(pid)
+
+    assert File.exist?(hook_mark("hook.done"))
+    assert_equal hook_pid, Integer(File.read(hook_mark("hook.pid")))
+    assert_equal 2, @api.leases.size
+    assert_equal @api.leases.last["token"], fake_calls.sole.dig("env", "GOALNER_TOKEN")
+    assert_equal [ "done" ], @api.finished.map { |finished| finished["outcome"] }
+  end
+
   test "an active workspace whose files are gone: its worktree is created again from its branch, with the files lost note" do
     clone = create_clone
     FileUtils.mkdir_p(File.dirname(workspace_path))
