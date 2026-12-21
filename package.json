@@ -14,7 +14,7 @@
     "policy": "node script/check-frontend-policy.mjs"
   },
   "dependencies": {
-    "@sentry/vue": "11.8.0",
+    "@sentry/vue": "11.27.0",
     "@tiptap/core": "3.35.2",
     "@tiptap/extension-list": "3.35.2",
     "@tiptap/extensions": "3.35.2",
