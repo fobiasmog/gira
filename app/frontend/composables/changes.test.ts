@@ -1,8 +1,8 @@
 import { mock, test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, mergeOpen, mergeStatus, mergeStrategy, nextStep, nothingLeftToMerge, PHASE_GROUP_ORDER, phaseGroups, refresher, statusLine,
-  threadEntries, typedChangeName, unfinished,
+  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, mergeOpen, mergeStatus, mergeStrategy, nextStep, nothingLeftToMerge, PHASE_GROUP_ORDER, phaseGroups, refresher, sessionRunning,
+  statusLine, threadEntries, typedChangeName, unfinished,
 } from "./changes.ts"
 import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, Merge, MergeFailureReason, MergeState, ProjectAgent, UserCard, Workspace } from "../api/types.ts"
 
@@ -141,7 +141,8 @@ const request = (fields: Partial<ChangeRequest>): ChangeRequest => ({
   id: 5, kind: "explore", state: "waiting", change: { id: 3, name: "export-csv", phase: "idea" }, requested_by: member,
   taken_by: null, finished_by: null, created_at: "2026-11-18T14:00:00Z", taken_at: null, finished_at: null, ...fields,
 })
-const agentOf = (fields: Partial<ChangeAgent> = {}): ChangeAgent => ({ user: fish, on: false, since: null, blocked_at: null, missing_clone: null, ...fields })
+const agentOf = (fields: Partial<ChangeAgent> = {}): ChangeAgent =>
+  ({ user: fish, on: false, since: null, blocked_at: null, session_id: null, missing_clone: null, ...fields })
 const listed = (fields: Partial<ProjectAgent>): ProjectAgent => ({
   ...fish, created_by: member, created_at: "2026-11-01T00:00:00Z", deleted_at: null, token_count: 1, removable: false,
   checked_in_at: null, online: false, working_on: null, changes: [], lease: null, ...fields,
@@ -182,6 +183,17 @@ test("the status line: blocked, working, queued, or on the change while an agent
   assert.equal(statusLine({ id: 3, request: request({}), agent: null }, agents), null, "the agent menu: any free agent will take it")
   assert.equal(statusLine({ id: 3, request: request({}), agent: agentOf() }, agents), null, "the agent menu: the picked agent will take it")
   assert.equal(statusLine({ id: 3, request: null, agent: null }, agents), null)
+})
+
+test("a running session: while the request is taken and the agent has a session, and not otherwise", () => {
+  const withSession = agentOf({ on: true, session_id: "0b7e5f2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b" })
+  const taken = request({ state: "taken", taken_by: fish, taken_at: "2026-11-18T14:05:00Z" })
+
+  assert.equal(sessionRunning({ request: taken, agent: withSession }), true, "taken, with a session")
+  assert.equal(sessionRunning({ request: request({ kind: "reply" }), agent: withSession }), false, "waiting")
+  assert.equal(sessionRunning({ request: null, agent: withSession }), false, "no request")
+  assert.equal(sessionRunning({ request: taken, agent: agentOf({ on: true }) }), false, "taken, without a session")
+  assert.equal(sessionRunning({ request: taken, agent: null }), false, "no agent")
 })
 
 test("the queued line: the other change the agent works on, named, unnamed in an unshared project, or none", () => {

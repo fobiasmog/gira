@@ -423,6 +423,9 @@ export const ru: Messages = {
     checkpointClean: "На коммите {commit}, {date}",
     workspacePath: "Путь",
     copyPath: "Скопировать путь",
+    sessionId: "Сессия",
+    copyCommand: "Скопировать команду",
+    sessionRunning: "Эту сессию сейчас ведёт воркер агента {name}: если продолжить её вручную, разговор раздвоится.",
     tabs: { label: "Разделы изменения", thread: "Обсуждение", openspec: "OpenSpec", log: "Журнал", live: "идёт работа" },
   },
   changeLog: {

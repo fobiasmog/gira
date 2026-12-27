@@ -254,15 +254,18 @@ export interface OutputPage {
 }
 
 // The agent of a change: on it once it took the change's first request,
-// picked before. blocked_at: since when its context is full. missing_clone:
-// the runner it runs on, when that runner has no clone of the change's
-// project, so the change can never get a step (spec change-requests, "Agent
-// without a clone"); null otherwise.
+// picked before. blocked_at: since when its context is full. session_id: the
+// Claude Code session of its stint on the change, null while it is only
+// picked or has none yet (spec agent-workspaces, "Session in change
+// responses"). missing_clone: the runner it runs on, when that runner has no
+// clone of the change's project, so the change can never get a step (spec
+// change-requests, "Agent without a clone"); null otherwise.
 export interface ChangeAgent {
   user: UserCard
   on: boolean
   since: Timestamp | null
   blocked_at: Timestamp | null
+  session_id: string | null
   missing_clone: { runner: string } | null
 }
 

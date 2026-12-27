@@ -220,6 +220,14 @@ export function agentAtWork(change: Pick<Change, "id" | "request" | "agent">, ag
   return { agent: line.agent, step: change.request.kind }
 }
 
+// Whether the agent's worker is running its session now (spec web-client,
+// "Note on a running session"; show-session-id design.md, decision 4): the
+// change's request is taken, which only the agent on the change does, and
+// the agent has a session.
+export function sessionRunning(change: Pick<Change, "request" | "agent">): boolean {
+  return change.request?.state === "taken" && !!change.agent?.session_id
+}
+
 // Whether a person's comment would ask for a reply: on an open change past
 // Idea with no open request (spec change-requests, "Reply requests").
 export function asksForReply(change: Pick<Change, "archived_at" | "phase" | "request">): boolean {

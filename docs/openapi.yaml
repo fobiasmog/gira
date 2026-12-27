@@ -2176,7 +2176,7 @@ components:
     ChangeAgent:
       type: object
       additionalProperties: false
-      required: [user, "on", since, blocked_at, missing_clone]
+      required: [user, "on", since, blocked_at, session_id, missing_clone]
       properties:
         user:
           $ref: "#/components/schemas/UserCard"
@@ -2198,6 +2198,17 @@ components:
             full (`reportContextFull`); `null` when it is not. A blocked
             change gives its agent no request until a person releases it or
             restarts exploring by changing its idea (`updateChange`).
+        session_id:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            The Claude Code session of the agent's stint on the change: its
+            worker runs every request of the stint in this session, which
+            `claude --resume <session_id>` in the change's workspace
+            continues. `null` while the agent is only picked, or is on the
+            change without a session yet. Releasing the agent or archiving
+            the change ends the session; restarting exploring begins a new
+            one.
         missing_clone:
           description: |
             The runner the open change is missing a clone on: the agent runs

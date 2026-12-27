@@ -1302,6 +1302,81 @@ class ChangePageTest < ApplicationSystemTestCase
     within(workspace_area) { assert_text "Kept: it holds uncommitted changes" }
   end
 
+  # Session on the change page and Note on a running session (show-session-id)
+
+  # A change named name with a workspace on laptop, unless told otherwise.
+  def change_with_workspace(name, workspace: true)
+    @project.project_changes.create!(name:).tap do |change|
+      Workspace.create!(change:, runner: laptop, path: "/w/#{name}", branch: name, base_branch: "main") if workspace
+    end
+  end
+
+  # change with Fish on it in a stint with a session; the session.
+  def session_on(change)
+    put_on(change, @fish).give_session!
+    change.reload.agent_session_id.tap { |session| assert session.present? }
+  end
+
+  test "session below the workspace: the resume command after the branch, state and checkpoint, copied whole, with no note while no request is taken" do
+    session = session_on(change_with_workspace("export-csv"))
+
+    visit_change "export-csv"
+
+    area = workspace_area
+    within(area) do
+      assert_text "Session id"
+      assert_selector "code", exact_text: "claude --resume #{session}"
+      text = area.text
+      assert_operator text.index("Branch export-csv"), :<, text.index("No checkpoint yet")
+      assert_operator text.index("No checkpoint yet"), :<, text.index("Session id")
+      assert_operator text.index("Session id"), :<, text.index("Path")
+      assert_no_text "is running this session"
+      execute_script("navigator.clipboard.writeText = async (text) => { window.__copied = text }")
+      click_button "Copy command"
+    end
+    assert_equal "claude --resume #{session}", evaluate_script("window.__copied")
+  end
+
+  test "running session: while Fish has taken the change's request, the row says that Fish's worker is running it" do
+    change = change_with_workspace("export-csv")
+    ask(change, "explore")
+    ChangeRequest.take!(project: @project, agent: @fish, runner: laptop)
+    check_in(@fish)
+
+    visit_change "export-csv"
+
+    within(workspace_area) do
+      assert_selector "code", exact_text: "claude --resume #{change.reload.agent_session_id}"
+      assert_text "Fish's worker is running this session: resuming it now would split the conversation."
+    end
+  end
+
+  test "no session row: without a workspace, after a release, and on an archived change" do
+    session_on(change_with_workspace("add-tags", workspace: false))
+    released = change_with_workspace("fix-login")
+    session_on(released)
+    released.release_agent!(by: @user)
+    archived = change_with_workspace("old-work")
+    session_on(archived)
+    archived.archive!
+
+    visit_change "add-tags"
+    assert_no_text "claude --resume"
+    assert_no_selector "section[aria-labelledby='change-workspace']"
+
+    visit_change "fix-login"
+    within(workspace_area) do
+      assert_text "Branch fix-login"
+      assert_no_text "Session id"
+    end
+
+    visit_change archived.id
+    within(workspace_area) do
+      assert_text "Branch old-work"
+      assert_no_text "Session id"
+    end
+  end
+
   # Merging (spec web-client, "Merge dialog" to "Merges in the thread";
   # merge-to-main-button design.md, decision 9; change-final-step-buttons
   # design.md, decisions 3 to 6)

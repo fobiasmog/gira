@@ -756,6 +756,53 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert_nil response.parsed_body["workspace"]
   end
 
+  # Session in change responses (spec agent-workspaces; show-session-id)
+
+  # A change that agent took the explore request of.
+  def taken_change(name, agent)
+    create_change(name).tap do |change|
+      ChangeRequest.ask!(change:, kind: "explore", by: users(:one))
+      change.update!(agent:)
+      ChangeRequest.take!(project: @project, agent:)
+    end
+  end
+
+  test "agent on the change: export-csv names Fish's session when opened and in the list, also for an API token" do
+    fish = create_agent(@project, name: "Fish").user
+    session = taken_change("export-csv", fish).reload.agent_session_id
+    assert_match(/\A\h{8}-\h{4}-4\h{3}-\h{4}-\h{12}\z/, session)
+
+    get api_project_change_path(@project, "export-csv")
+    assert_equal [ "Fish", true, session ], response.parsed_body["agent"].then { |agent| [ agent.dig("user", "name"), agent["on"], agent["session_id"] ] }
+    get api_project_changes_path(@project)
+    assert_equal session, response.parsed_body.sole.dig("agent", "session_id")
+
+    sign_out
+    get api_project_change_path(@project, "export-csv"), headers: bearer("glnr_two_goal_read")
+    assert_response :success
+    assert_equal session, response.parsed_body.dig("agent", "session_id")
+  end
+
+  test "picked agent: add-tags names Fish, not on the change, with the session null" do
+    create_change("add-tags").update!(agent: create_agent(@project, name: "Fish").user)
+
+    get api_project_change_path(@project, "add-tags")
+
+    assert_equal [ false, nil ], response.parsed_body["agent"].values_at("on", "session_id")
+    assert response.parsed_body["agent"].key?("session_id")
+  end
+
+  test "after a release: export-csv has no agent, and names no session" do
+    change = taken_change("export-csv", create_agent(@project, name: "Fish").user)
+
+    post api_project_change_agent_release_path(@project, change), as: :json
+    assert_response :success
+    get api_project_change_path(@project, "export-csv")
+
+    assert_nil response.parsed_body["agent"]
+    assert_nil change.reload.agent_session_id
+  end
+
   # Merge in change responses (spec change-merges), and merges in the change
   # history
 

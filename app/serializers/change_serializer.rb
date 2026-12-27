@@ -6,7 +6,9 @@
 # the detail name its base branch, its workspace (spec agent-workspaces,
 # "Workspace in change responses"), its latest merge (spec change-merges,
 # "Merge in change responses") and the runner it is missing a clone on (spec
-# change-requests, "Agent without a clone").
+# change-requests, "Agent without a clone"). The agent names the session of
+# its stint (spec agent-workspaces, "Session in change responses";
+# show-session-id design.md, decision 1).
 class ChangeSerializer
   # Task counts, done columns, waiting, open requests, latest merges, missing
   # clones and the users these and the agents name, for all of them in a
@@ -77,14 +79,15 @@ class ChangeSerializer
 
   private
     # The user it names, picked or on the change, since when it is on it,
-    # since when it is blocked, and the runner of its live lease when the
+    # since when it is blocked, the session of its stint, nil while it is
+    # only picked or has none yet, and the runner of its live lease when the
     # change is missing a clone there (Change.missing_clone;
     # agents-can-switch-between-changes design.md, decision 10).
     def agent
       return unless @change.agent_id
 
       { user: UserSerializer.new(@users.fetch(@change.agent_id)).card, on: @change.agent_on?,
-        since: @change.agent_taken_at, blocked_at: @change.agent_blocked_at,
+        since: @change.agent_taken_at, blocked_at: @change.agent_blocked_at, session_id: @change.agent_session_id,
         missing_clone: ({ runner: @missing_clone } if @missing_clone) }
     end
 

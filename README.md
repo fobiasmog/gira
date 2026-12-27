@@ -600,7 +600,13 @@ comes, it:
    (auto mode, the `PreCompact` hook, and a rule against reading the runner
    file). The first run of an agent's stint on a change creates its Claude
    Code session; later runs continue it with `--resume`, so the agent keeps
-   the change's questions and answers. The run finishes the request itself;
+   the change's questions and answers. The run finishes the request itself.
+   The change page shows `claude --resume <session id>` in the workspace
+   panel, below the branch, with **Copy command**: run it in the workspace
+   to read or continue the agent's conversation yourself, once no request is
+   taken (while one is, the page says the worker is running the session, and
+   resuming it would split the conversation). Releasing the agent or
+   archiving the change ends the session, and the page shows none;
 4. reports a checkpoint: the commit the branch is at, and whether files are
    uncommitted. The change page shows it with the workspace.
 

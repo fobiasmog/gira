@@ -23,8 +23,8 @@ import { tasksApi } from "../api/tasks.ts"
 import { ApiError } from "../api/client.ts"
 import { CHANGE_PHASES, type ChangeDetail, type ChangeEvent, type Comment, type MergeStrategy, type ProjectAgent } from "../api/types.ts"
 import {
-  asksForReply, boardProgress, canAskStep, mergeOpen, nextStep, refresher, statusLine, threadEntries, unfinished, type MergeChoice,
-  type ThreadOrder,
+  asksForReply, boardProgress, canAskStep, mergeOpen, nextStep, refresher, sessionRunning, statusLine, threadEntries, unfinished,
+  type MergeChoice, type ThreadOrder,
 } from "../composables/changes.ts"
 import { boardLocation, changeLocation } from "../router/routes.ts"
 import { OTHER_TAB, useBoardStore } from "../stores/board.ts"
@@ -144,6 +144,12 @@ const agentsById = computed(() => new Map(agents.value.map((agent) => [agent.id,
 const status = computed(() => (change.value ? statusLine(change.value, agentsById.value) : null))
 const askable = computed(() => (change.value && canAskStep(change.value) ? nextStep(change.value.phase) : null))
 const agentOn = computed(() => (change.value?.agent?.on ? change.value.agent.user : null))
+// The agent whose worker runs the change's session now, for the workspace's
+// note (spec web-client, "Note on a running session").
+const sessionRunBy = computed(() => {
+  const current = change.value
+  return current?.agent && sessionRunning(current) ? current.agent.user.name : null
+})
 
 const replyNote = computed(() => {
   const detail = change.value
@@ -554,7 +560,7 @@ async function cancelMerge() {
 
     <ChangeMerge v-if="change.merge || (!isOpen && change.workspace)" :change="change" @merge="openMergeDialog" @cancel="cancelMerge" />
 
-    <ChangeWorkspace v-if="change.workspace" :workspace="change.workspace" />
+    <ChangeWorkspace v-if="change.workspace" :workspace="change.workspace" :session="change.agent?.session_id" :running-by="sessionRunBy" />
 
     <div class="change-page__content panel">
       <div role="tablist" :aria-label="t('changePage.tabs.label')" class="change-page__tabs" @keydown="onTabKey">

@@ -432,6 +432,9 @@ export const en = {
     checkpointClean: "At {commit}, {date}",
     workspacePath: "Path",
     copyPath: "Copy path",
+    sessionId: "Session id",
+    copyCommand: "Copy command",
+    sessionRunning: "{name}'s worker is running this session: resuming it now would split the conversation.",
     tabs: { label: "Sections of the change", thread: "Thread", openspec: "OpenSpec", log: "Log", live: "live" },
   },
   changeLog: {
