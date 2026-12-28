@@ -5,6 +5,7 @@
       "Read(~/.config/goalner/**)"
     ]
   },
+  "autoCompactWindow": 1000000,
   "hooks": {
     "PreCompact": [
       {

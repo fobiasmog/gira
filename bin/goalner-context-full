@@ -12,6 +12,11 @@
 # the hook exits with 2, which stops the compaction; otherwise it exits with
 # 0 and the compaction runs.
 #
+# The same settings pin autoCompactWindow to 1000000 tokens. On "auto",
+# Claude Code may compact a long session well below the model's window to
+# save cost (in one run, near 367k of 1M), and this hook would then block a
+# change whose context was far from full.
+#
 # It reads the agent's token from GOALNER_TOKEN, which must work at the API
 # (the run token the worker sets, or an agent token issued for "API and
 # MCP"), and Goalner's address from GOALNER_URL (default

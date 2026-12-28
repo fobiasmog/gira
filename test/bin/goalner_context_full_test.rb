@@ -93,4 +93,11 @@ class GoalnerContextFullTest < ActiveSupport::TestCase
 
     assert_equal 2, run_hook(nil).first
   end
+
+  test "the runs' settings call the hook on automatic compaction only, with the window pinned to 1M tokens" do
+    settings = JSON.parse(Rails.root.join(".claude/goalner-worker.settings.json").read)
+
+    assert_equal 1_000_000, settings["autoCompactWindow"]
+    assert_equal [ "auto" ], settings.dig("hooks", "PreCompact").map { |hook| hook["matcher"] }
+  end
 end
