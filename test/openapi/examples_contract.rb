@@ -232,7 +232,7 @@ class OpenapiExamplesContract < OpenapiContractTest
   test "showChange and listChanges with a merge that is done, one that failed and one that waits" do
     laptop = Runner.issue(user: users(:two), name: "laptop").tap(&:save!)
     Workspace.create!(change: @change, runner: laptop, path: "/w/add-labels", branch: "add-labels", base_branch: "main")
-    @change.archive!(by: users(:two))
+    archive_specs(@change)
     ask = ->(target_branch = "main") { ChangeMerge.ask!(change: @change, strategy: "squash", target_branch:, by: users(:two)) }
     outcomes = [ { outcome: "done", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" }, { outcome: "failed", reason: "conflict", files: [ "README.md" ], detail: "Conflict" } ]
     states = outcomes.map do |outcome|
@@ -247,9 +247,24 @@ class OpenapiExamplesContract < OpenapiContractTest
     ask.call
     get api_project_change_path(@project, @change.id), headers: token
     assert_equal %w[asked done asked failed asked], response.parsed_body["history"].filter_map { |entry| entry["state"] if entry["kind"] == "merge" }
-    get api_project_changes_path(@project, view: "archived"), headers: token
+    get api_project_changes_path(@project), headers: token
     assert_response :success
     assert_equal "waiting", response.parsed_body.find { |change| change["id"] == @change.id }.dig("merge", "state")
+  end
+
+  test "archiveChange with an agent's token: 403, and showChange of a reopened change" do
+    laptop = Runner.issue(user: users(:two), name: "laptop").tap(&:save!)
+    Workspace.create!(change: @change, runner: laptop, path: "/w/add-labels", branch: "add-labels", base_branch: "main")
+    post api_project_change_archival_path(@project, "add-labels"), headers: fish_token
+    assert_response :forbidden
+    assert_equal "people_only", response.parsed_body.dig("error", "code")
+
+    @change.archive!(by: users(:two))
+    @change.reopen!(by: users(:two))
+    get api_project_change_path(@project, "add-labels"), headers: token
+    assert_response :success
+    assert_equal "reopen", response.parsed_body["history"].last["kind"]
+    assert_equal [ false, true ], response.parsed_body.values_at("specs_archived", "left_to_merge")
   end
 
   test "createChange and updateChange with an agent" do

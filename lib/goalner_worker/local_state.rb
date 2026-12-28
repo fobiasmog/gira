@@ -1,3 +1,4 @@
+require "digest"
 require "fileutils"
 require "json"
 
@@ -10,8 +11,13 @@ module GoalnerWorker
   #   releases it when the worker dies;
   # - the pid of the current run, which leads its own process group, so that
   #   a worker started after one was killed stops the run it left;
-  # and, per runner, merges.lock, held the same way while one of its workers
-  # on this machine merges (merge-to-main-button design.md, decision 7).
+  # and, per runner, held the same way:
+  # - merges.lock, while one of its workers on this machine merges
+  #   (merge-to-main-button design.md, decision 7);
+  # - workspaces.lock, while one of them removes workspaces, and a lock file
+  #   per workspace path, shared by the workers that work there, so that no
+  #   other one removes it under them
+  #   (merge-conflict-agent-communications design.md, decision 7).
   # Nothing else is kept here: the agent's work is in Goalner and in its
   # workspaces.
   class LocalState
@@ -50,11 +56,32 @@ module GoalnerWorker
 
     # Runs the block while no other worker of the runner merges on this
     # machine, or returns at once when one does.
-    def merging
+    def merging(&) = exclusively("merges.lock", &)
+
+    # Runs the block while no other worker of the runner removes workspaces
+    # on this machine, or returns at once when one does.
+    def removing(&) = exclusively("workspaces.lock", &)
+
+    # Runs the block, which removes the workspace at path, while no worker on
+    # this machine works there, or returns at once when one does.
+    def removing_workspace(path, &) = exclusively(workspace_lock(path), &)
+
+    # Marks the workspace at path as the one this worker works in, instead of
+    # the one before, until #leave_workspace. False, marking none, while
+    # another worker is removing it.
+    def enter_workspace(path)
+      leave_workspace
       FileUtils.mkdir_p(@directory, mode: 0o700)
-      File.open(File.join(@directory, "merges.lock"), File::RDWR | File::CREAT, 0o600) do |file|
-        yield if file.flock(File::LOCK_EX | File::LOCK_NB)
-      end
+      file = File.open(File.join(@directory, workspace_lock(path)), File::RDWR | File::CREAT, 0o600)
+      return @workspace = file if file.flock(File::LOCK_SH | File::LOCK_NB)
+
+      file.close
+      false
+    end
+
+    def leave_workspace
+      @workspace&.close
+      @workspace = nil
     end
 
     def record_run(pid)
@@ -74,6 +101,15 @@ module GoalnerWorker
     end
 
     private
+      def exclusively(name)
+        FileUtils.mkdir_p(@directory, mode: 0o700)
+        File.open(File.join(@directory, name), File::RDWR | File::CREAT, 0o600) do |file|
+          yield if file.flock(File::LOCK_EX | File::LOCK_NB)
+        end
+      end
+
+      def workspace_lock(path) = "workspace-#{Digest::SHA256.hexdigest(File.expand_path(path))[0, 32]}.lock"
+
       def path(kind) = File.join(@directory, "agent-#{@agent_id}.#{kind}")
 
       def alive?(pid)

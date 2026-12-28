@@ -1,5 +1,5 @@
 import type {
-  AskableKind, Change, ChangeEvent, ChangePhase, Column, Comment, Id, MergeStrategy, ProjectAgent, RequestKind, TaskCard, UserCard,
+  AskableKind, Change, ChangeDetail, ChangeEvent, ChangePhase, Column, Comment, Id, MergeStrategy, ProjectAgent, RequestKind, TaskCard, UserCard,
 } from "../api/types.ts"
 
 // How far a change has come: its cards in the done column, of all its cards.
@@ -103,8 +103,10 @@ const NEXT_STEPS: Record<ChangePhase, { kind: AskableKind; label: StepLabel }> =
   done: { kind: "archive", label: "archiveAndSync" },
 }
 
-export function nextStep(phase: ChangePhase): { kind: AskableKind; label: StepLabel } {
-  return NEXT_STEPS[phase]
+// None in Done once the specs are archived: what follows is merging, and
+// archiving the change, which people do.
+export function nextStep(change: Pick<ChangeDetail, "phase" | "specs_archived">): { kind: AskableKind; label: StepLabel } | null {
+  return change.phase === "done" && change.specs_archived ? null : NEXT_STEPS[change.phase]
 }
 
 // Whether the next step can be asked for: an open change with no open
@@ -116,9 +118,10 @@ export function canAskStep(change: Pick<Change, "archived_at" | "request">): boo
 }
 
 // Merges (spec web-client, "Merge dialog" to "State of a merge on the change
-// page"; merge-to-main-button design.md, decision 9).
+// page"; merge-to-main-button design.md, decision 9;
+// merge-conflict-agent-communications design.md, decisions 3, 4 and 8).
 
-// How a member merges an archived change: merged or rebased, either of them
+// How a member merges a change: merged or rebased, either of them
 // squashed or not.
 export const MERGE_CHOICES = ["merge", "rebase"] as const
 export type MergeChoice = (typeof MERGE_CHOICES)[number]
@@ -135,29 +138,25 @@ export function mergeOpen(change: Pick<Change, "merge">): boolean {
   return change.merge?.state === "waiting" || change.merge?.state === "running"
 }
 
-// Whether nothing is left to merge, going by the change's latest merge (spec
-// change-merges, "Nothing left to merge"): it is in the base branch, also when
-// there was nothing to merge, or the clone no longer has the change's branch.
-// The server refuses another merge by the same rule (ChangeMerge#nothing_left).
-export function nothingLeftToMerge({ base_branch, merge }: Pick<Change, "base_branch" | "merge">): boolean {
-  if (merge?.state === "done") return merge.target_branch === base_branch
-  return merge?.state === "failed" && merge.failure?.reason === "branch_missing"
+// Whether a merge can be asked for: of an open change whose specs are
+// archived, with no request or merge open and something left to merge, which
+// the server says (Change#left_to_merge?).
+export function canMerge(change: Pick<ChangeDetail, "archived_at" | "specs_archived" | "left_to_merge" | "request" | "merge">): boolean {
+  return change.archived_at === null && change.specs_archived && change.left_to_merge && change.request === null && !mergeOpen(change)
 }
 
-// Whether a merge alone can be asked for: of an archived change whose branch
-// is on some runner, with no merge open and something left to merge.
-export function canMerge(change: Pick<Change, "archived_at" | "base_branch" | "workspace" | "merge">): boolean {
-  return change.archived_at !== null && change.workspace !== null && !mergeOpen(change) && !nothingLeftToMerge(change)
+// Whether the change's agent can be asked to resolve the conflicts of the
+// latest merge: on an open change with no request open.
+export function canResolve(change: Pick<Change, "archived_at" | "request" | "merge">): boolean {
+  return change.archived_at === null && change.request === null && change.merge?.state === "failed" && change.merge.failure?.reason === "conflict"
 }
 
 // Where the latest merge of a change stands, as a message key; none when no
-// merge was asked for. One that waits for its archive request is archiving,
-// and one that had nothing to merge is nothing.
-export type MergeStatus = "archiving" | "waiting" | "running" | "done" | "nothing" | "failed" | "cancelled" | "none"
+// merge was asked for. One that had nothing to merge is nothing.
+export type MergeStatus = "waiting" | "running" | "done" | "nothing" | "failed" | "cancelled" | "none"
 
-export function mergeStatus({ archived_at, merge }: Pick<Change, "archived_at" | "merge">): MergeStatus {
+export function mergeStatus({ merge }: Pick<Change, "merge">): MergeStatus {
   if (!merge) return "none"
-  if (merge.state === "waiting" && archived_at === null) return "archiving"
   if (merge.state === "done" && merge.commit === null) return "nothing"
   return merge.state
 }

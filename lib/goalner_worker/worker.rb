@@ -78,6 +78,7 @@ module GoalnerWorker
       @timings = Timings.from(env)
       @state = LocalState.new(env:, url: runner.url, agent_id:)
       @lost_leases = []
+      @given_up = []
     end
 
     def run
@@ -87,8 +88,8 @@ module GoalnerWorker
       stop_orphaned_run
       lease!
       trap_signals
-      remove_finished_workspaces
-      merge_archived_changes
+      remove_finished_workspaces(starting: true)
+      merge_changes
       resume_taken_request
       wait_for_requests
     rescue Stopping
@@ -233,13 +234,15 @@ module GoalnerWorker
 
       # A round of takes every poll interval, in every project with a clone,
       # backing off while Goalner is down (spec agent-worker, "Waiting for a
-      # request"), each after the merges that wait for the runner.
+      # request"), each after the merges that wait for the runner and the
+      # workspaces it has to remove.
       def wait_for_requests
         @console.event("Waiting for requests")
         loop do
           raise Stopping if stopping?
 
-          merge_archived_changes
+          merge_changes
+          remove_finished_workspaces
           outcome = take_round
           case outcome.first
           when :request then work(outcome[1], outcome[2])
@@ -317,7 +320,7 @@ module GoalnerWorker
           end
         end
       ensure
-        @console.request_id = nil
+        leave
       end
 
       # What follows a run that ended on its own: nil when its request is no
@@ -326,12 +329,12 @@ module GoalnerWorker
         outcome = take_until_answered(project)
         case outcome.first
         when :none
-          leave(request)
+          leave
           nil
         when :request
           next_request = outcome[1]
           if next_request["id"] != request["id"]
-            leave(request)
+            leave
             return { request: next_request, notes: [], same: false }
           end
           if unfinished > @timings.retries.size
@@ -347,15 +350,11 @@ module GoalnerWorker
       end
 
       # Leaves a request that is no longer the agent's: what follows is the
-      # output of no request, such as removing the workspace of a change that
-      # an archive request archived, and merging its branch, before the worker
-      # goes on to a request it was handed meanwhile.
-      def leave(request)
+      # output of no request, and any worker may remove its workspace once
+      # its change is archived.
+      def leave
         @console.request_id = nil
-        return unless request["kind"] == "archive"
-
-        remove_finished_workspaces
-        merge_archived_changes
+        @state.leave_workspace
       end
 
       # Waits before continuing request, taking requests as the heartbeat.
@@ -409,6 +408,7 @@ module GoalnerWorker
         clone = File.expand_path(@runner.clones.fetch(project["short_name"]))
         workspace = change["workspace"]
         workspace = nil unless workspace && workspace["state"] == "active"
+        enter(workspace ? workspace["path"] : path_for(project, change))
         failure = workspace ? reuse(clone, workspace, notes) : create(clone, project, change)
         return fail_request(request, project, failure) if failure.is_a?(String)
 
@@ -421,6 +421,16 @@ module GoalnerWorker
 
         workspace
       end
+
+      # Keeps other workers from removing the workspace at path until this one
+      # leaves the request (spec agent-worker, "Workspaces in use are not
+      # removed"), once one that is removing it, as for a change reopened
+      # just now, is through with it.
+      def enter(path)
+        pause(0.2) until @state.enter_workspace(path)
+      end
+
+      def path_for(project, change) = File.join(File.expand_path(@runner.workspaces), project["short_name"], change["name"])
 
       # A take while the attach hook of request runs, every heartbeat interval,
       # so that the agent stays online however long the hook takes (spec
@@ -449,7 +459,7 @@ module GoalnerWorker
       # Creates the worktree of a change with no workspace, or finds the one
       # a killed worker created. Returns {path:, branch:}, or why it cannot.
       def create(clone, project, change)
-        path = File.join(File.expand_path(@runner.workspaces), project["short_name"], change["name"])
+        path = path_for(project, change)
         branch = change["name"]
         base = change.fetch("base_branch")
         if Git.branch?(clone, branch)
@@ -686,21 +696,41 @@ module GoalnerWorker
       # Removing workspaces
 
       # The runner's workspaces of archived changes (spec agent-worker,
-      # "Remove finished workspaces"): each is removed without forcing after
-      # the detach hook, or kept while it holds uncommitted changes. The
-      # branch stays.
-      def remove_finished_workspaces
-        response = @api.get("/api/runner/workspaces", token: @runner.secret, query: { to_remove: "true" })
-        return unless response.ok?
+      # "Remove finished workspaces"; merge-conflict-agent-communications
+      # design.md, decision 7): each is removed without forcing after the
+      # detach hook, or kept while it holds uncommitted changes. The branch
+      # stays. One worker of the runner at a time does this on this machine,
+      # and leaves alone the workspaces that others work in, for a later
+      # round. This runs in every waiting round, so one that was kept, or
+      # that this worker could not remove, is tried again only when a worker
+      # is starting.
+      def remove_finished_workspaces(starting: false)
+        return if @down_since
 
-        response.json.each do |workspace|
-          state = removal(workspace) or next
-          @api.patch("/api/runner/workspaces/#{workspace['id']}", token: @runner.secret, body: { state: })
+        @state.removing do
+          response = @api.get("/api/runner/workspaces", token: @runner.secret, query: { to_remove: "true" })
+          next unless response.ok?
+
+          @given_up &= response.json.map { |workspace| workspace["id"] }
+          response.json.each do |workspace|
+            raise Stopping if stopping?
+            next if !starting && (workspace["state"] == "kept" || @given_up.include?(workspace["id"]))
+
+            @state.removing_workspace(workspace["path"]) { remove(workspace) }
+          end
         end
       rescue Api::Unreachable => error
         @console.event("Could not list the workspaces to remove: #{error.message}")
       end
 
+      def remove(workspace)
+        state = removal(workspace)
+        @given_up |= [ workspace["id"] ] unless state == "removed"
+        @api.patch("/api/runner/workspaces/#{workspace['id']}", token: @runner.secret, body: { state: }) if state
+      end
+
+      # What becomes of the workspace: removed, kept, or nil when its detach
+      # hook failed.
       def removal(workspace)
         path = workspace["path"]
         return "removed" unless File.exist?(path)
@@ -726,15 +756,15 @@ module GoalnerWorker
 
       # Merging
 
-      # The runner's merges of archived changes, one after another (spec
-      # agent-worker, "Merge archived changes"; merge-to-main-button
+      # The runner's merges, one after another (spec agent-worker, "Merge
+      # the changes of a runner"; merge-to-main-button
       # design.md, decision 7), while no other worker of the runner merges on
       # this machine. A merge whose outcome did not reach Goalner stays
       # running there and is handed out again, which does no harm. Goalner
       # answering anything but a merge, such as a 404 from one that does not
       # know merges, is none; so is a Goalner that cannot be reached, which
       # the next take of a request reports.
-      def merge_archived_changes
+      def merge_changes
         return if @down_since
 
         @state.merging do

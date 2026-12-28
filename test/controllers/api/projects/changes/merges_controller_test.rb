@@ -2,8 +2,9 @@ require "test_helper"
 
 # Spec change-merges, "Ask for a merge", "Nothing left to merge", "Merges that
 # cannot be done" and "Cancel a merge"; merge-to-main-button design.md,
-# decision 2; change-final-step-buttons design.md, decisions 1 and 2. goal:
-# one (owner, "Bob") and two.
+# decision 2; change-final-step-buttons design.md, decision 2;
+# merge-conflict-agent-communications design.md, decision 2. goal: one
+# (owner, "Bob") and two.
 class Api::Projects::Changes::MergesControllerTest < ActionDispatch::IntegrationTest
   setup do
     @project = projects(:goal)
@@ -23,7 +24,7 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
 
   test "ask: 201 with a waiting merge into main, asked for by the member" do
     sign_in_as users(:one)
-    @change.archive!
+    archive_specs(@change)
 
     ask
 
@@ -36,7 +37,7 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
 
   test "a rebase into another branch" do
     sign_in_as users(:one)
-    @change.archive!
+    archive_specs(@change)
 
     ask strategy: "rebase", target_branch: "release/2.0"
 
@@ -44,21 +45,38 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
     assert_equal [ [ "rebase", "release/2.0", "waiting" ] ], @change.merges.pluck(:strategy, :target_branch, :state)
   end
 
-  test "open change, by its name: 422 saying to archive it first, and neither a merge nor an archive request" do
+  test "specs not archived, by the change's name: 422 saying to archive them first, and neither a merge nor an archive request" do
     sign_in_as users(:one)
 
     ask "export-csv", comment: "Ship it."
 
     assert_response :unprocessable_content
-    assert_equal [ "Archive the change first: only an archived change can be merged" ], fields["base"]
+    assert_equal [ "Archive and sync the specs first: the merge takes them along" ], fields["base"]
     assert_empty @change.requests
     assert_empty @change.merges
     assert_empty @change.comments
   end
 
+  test "archived change, or an agent at work: 422 that says why, and no merge" do
+    sign_in_as users(:one)
+    archive_specs(@change)
+    request = @change.requests.create!(kind: "reply", requested_by: users(:one))
+    ChangeRequest.take!(project: @project, agent: @agent.user, runner: @laptop)
+
+    ask
+    assert_response :unprocessable_content
+    assert_equal [ "An agent is working on this change; wait until it has finished" ], fields["base"]
+    request.reload.cancel!(by: users(:one))
+    @change.reload.archive!
+    ask
+    assert_response :unprocessable_content
+    assert_equal [ "This change is archived: reopen it first" ], fields["base"]
+    assert_empty @change.merges
+  end
+
   test "one open merge: 422, and the first one still waits" do
     sign_in_as users(:one)
-    @change.archive!
+    archive_specs(@change)
     ask
 
     ask target_branch: "release"
@@ -70,7 +88,7 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
 
   test "nothing left to merge: 422 that says why, and no merge" do
     sign_in_as users(:one)
-    @change.archive!
+    archive_specs(@change)
     refusals = {
       { state: "done" } => "This change is already merged into main",
       { state: "failed", failure_reason: "branch_missing" } => "The runner's clone no longer has this change's branch"
@@ -89,7 +107,7 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
   test "a refusal for a member who reads Russian: 422 as well" do
     users(:one).update!(lang: "ru")
     sign_in_as users(:one)
-    @change.archive!
+    archive_specs(@change)
     @change.merges.create!(strategy: "squash", target_branch: "main", requested_by: users(:one), state: "done", finished_at: Time.current)
 
     ask
@@ -98,22 +116,21 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
     assert fields["base"].present?
   end
 
-  test "an invalid branch name: 422 on the target branch, and neither a request nor a merge" do
+  test "an invalid branch name: 422 on the target branch, and no merge" do
     sign_in_as users(:one)
-    @change.archive!
+    archive_specs(@change)
 
     [ "--force", "my branch", "", nil, { name: "main" }, "export-csv" ].each do |name|
       ask target_branch: name
       assert_response :unprocessable_content
       assert fields["target_branch"].present?, name.inspect
     end
-    assert_empty @change.requests
     assert_empty @change.merges
   end
 
-  test "a comment for an archived change, of any kind: ignored, and the merge waits" do
+  test "a comment, of any kind: ignored, and the merge waits" do
     sign_in_as users(:one)
-    @change.archive!
+    archive_specs(@change)
 
     ask comment: { body: "Ship it." }
     assert_response :created
@@ -126,7 +143,7 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
   end
 
   test "with a token: 403 for a run token, an agent's token, a personal one and a connected app's, and no merge is created or cancelled" do
-    @change.archive!
+    archive_specs(@change)
     merge = ChangeMerge.ask!(change: @change, strategy: "squash", target_branch: "main", by: users(:one))
     other = @project.project_changes.create!(name: "add-tags")
     tokens = [
@@ -147,7 +164,7 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
   end
 
   test "a stranger: 404, and signed out: 401" do
-    @change.archive!
+    archive_specs(@change)
     merge = ChangeMerge.ask!(change: @change, strategy: "squash", target_branch: "main", by: users(:one))
     ask
     assert_response :unauthorized
@@ -176,7 +193,7 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
   end
 
   test "cancelling a running merge leaves it running, and a merge of another project is a 404" do
-    @change.archive!
+    archive_specs(@change)
     merge = ChangeMerge.ask!(change: @change, strategy: "squash", target_branch: "main", by: users(:one))
     ChangeMerge.take!(runner: @laptop)
     sign_in_as users(:one)

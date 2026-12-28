@@ -6,7 +6,8 @@
 #
 # It is active from when it is recorded until its change is archived; then
 # its runner removes it, or keeps it while it holds uncommitted changes.
-# Removed is final. Only its runner reports on it.
+# Removed is final for its runner; it is active again only when a person
+# reopens the change (Change#reopen!). Only its runner reports on it.
 class Workspace < ApplicationRecord
   STATES = %w[active kept removed].freeze
   # States a runner reports, once the change is archived.

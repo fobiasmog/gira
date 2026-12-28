@@ -612,27 +612,47 @@ class ChangeRequestTest < ActiveSupport::TestCase
     assert_not change.waiting_for_people?
   end
 
-  test "archive: the comment is posted, the change is archived, and Fish is free" do
+  test "archive: the comment is posted, and the change stays open with its specs archived, Fish on it and waiting for people" do
     change = put_on(create_change("export-csv", phase: "implementing"), @fish)
     ask(change, "archive")
     request = take(@fish)
 
+    session = change.reload.agent_session_id
     request.finish!(by: @fish, outcome: "done", comment: "Archived the OpenSpec change and synced its specs.")
 
-    assert change.reload.archived?
+    assert_not change.reload.archived?
+    assert change.specs_archived?
+    assert change.waiting_for_people?
+    assert_equal [ @fish, true, session ], [ change.agent, change.agent_on?, change.agent_session_id ]
+    assert_nil change.open_request
     assert_equal "done", request.reload.state
     assert_equal "Archived the OpenSpec change and synced its specs.", change.comments.sole.body
     other = ask(create_change("fix-login"), "explore")
     assert_equal other, take(@fish)
   end
 
-  test "an archive request failed leaves the change open" do
+  test "a comment during an archive request gets its reply request once that is done" do
+    change = put_on(create_change("export-csv", phase: "implementing"), @fish)
+    ask(change, "archive")
+    request = take(@fish)
+    travel 1.minute
+    change.comments.create!(author: users(:two), body: "Also fix the typo in the spec.")
+
+    request.finish!(by: @fish, outcome: "done", comment: "Archived.")
+
+    reply = change.reload.open_request
+    assert_equal [ "reply", "waiting", users(:two) ], [ reply.kind, reply.state, reply.requested_by ]
+    assert_equal reply, take(@fish)
+  end
+
+  test "an archive request failed leaves the change open, and its specs not archived" do
     change = put_on(create_change("export-csv", phase: "implementing"), @fish)
     ask(change, "archive")
 
     take(@fish).finish!(by: @fish, outcome: "failed", comment: "openspec archive fails.")
 
     assert_not change.reload.archived?
+    assert_not change.specs_archived?
   end
 
   test "cancelled meanwhile: refused, and no comment is posted" do

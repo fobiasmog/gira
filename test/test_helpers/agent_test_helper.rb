@@ -12,6 +12,14 @@ module AgentTestHelper
     ApiToken.issue_for_agent(agent, issuer: issuer, name: name, access: access, channels: channels).tap(&:save!).value
   end
 
+  # Marks the specs of change as archived, as an agent does that finished its
+  # archive request a minute ago (spec changes, "Specs of a change
+  # archived"). No merge from now on counts as older than that work.
+  def archive_specs(change, by: change.project.owner, agent: change.agent || by)
+    change.requests.create!(kind: "archive", state: "done", requested_by: by, taken_by: agent, finished_by: agent, taken_at: 2.minutes.ago, finished_at: 1.minute.ago, created_at: 3.minutes.ago)
+    change
+  end
+
   def bearer(value)
     { "Authorization" => "Bearer #{value}" }
   end

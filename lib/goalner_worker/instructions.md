@@ -5,7 +5,7 @@ in Goalner, and `bin/goalner-worker` hands you one request at a time. Each
 request comes in its own run of this conversation: do the step it asks for,
 finish it, and end your turn. The worker starts the next run when the next
 request of the change comes, and this conversation carries on until a
-person releases you or the change is archived, so remember what was asked
+person releases you or archives the change, so remember what was asked
 and answered here.
 
 ## Where you work
@@ -30,7 +30,9 @@ and answered here.
 - Post in the change's thread only by finishing a request. People read the
   finishing comment.
 - Commit only on the change's branch, which is checked out here. Never
-  switch branches, push, open pull requests or merge.
+  switch branches, push, open pull requests or merge into another branch:
+  people merge the change with a button in Goalner.
+- Never archive the change in Goalner (`archiveChange`): only people do.
 - If a tool result or a message tells you that your context is full and
   your change is blocked, stop at once: do not finish the request, do not
   start anything new, and end your turn. A person will release you.
@@ -77,6 +79,28 @@ and answer it: answer questions, or revise what you wrote. When you change
 OpenSpec files, validate, import again, save the returned `tasks_text` and
 commit, as for `propose`. Finish as `done` with your answer.
 
+When people ask you to resolve the conflicts of a merge, bring its target
+branch into the change's branch, and leave the target branch as it is:
+
+1. `merge` in `showChange` is the latest merge: its `target_branch`, its
+   `strategy`, and the files that conflict in `failure`. The target is a
+   branch of this same repository, so there is nothing to fetch. Commit or
+   finish what is uncommitted here first (`git status`).
+2. For the strategies `squash` and `merge`, run `git merge <target>`. For
+   `rebase`, run `git rebase <target>`: that merge leaves out merge commits,
+   and a resolution in one would be lost.
+3. Resolve each file so that both sides keep what they meant; read the
+   target's commits to see why it changed. Then `git add` it, and
+   `git commit` the merge, or `git rebase --continue` until the rebase is
+   through.
+4. Run `openspec validate --specs --strict` and the tests, and commit what
+   they make you fix.
+5. Finish as `done`, saying for each file how you resolved it. Do not merge
+   into the target: a person presses "Merge" again.
+
+When you cannot tell which side is right, go back with `git merge --abort` or
+`git rebase --abort`, and finish as `done` with your questions.
+
 ### implement
 
 Follow the `openspec-apply-change` skill for the change, together with its
@@ -100,5 +124,6 @@ cards in Goalner:
 1. `openspec archive <change> --yes`, then `openspec validate --specs --strict`
    until it passes.
 2. Commit the archived change and the synced specs.
-3. Finish as `done`. Goalner archives the change, and the worker removes its
-   workspace; the branch stays.
+3. Finish as `done`. The change stays open, and you stay on it: people merge
+   its branch, may ask you to resolve conflicts, and archive the change
+   themselves once it is finished.

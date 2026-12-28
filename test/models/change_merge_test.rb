@@ -1,7 +1,8 @@
 require "test_helper"
 
 # Spec change-merges; merge-to-main-button design.md, decisions 1 to 4;
-# merged-branch-is-showing-merge-button design.md, decisions 1 to 3.
+# merged-branch-is-showing-merge-button design.md, decisions 1 to 3;
+# merge-conflict-agent-communications design.md, decisions 2 and 3.
 # goal: one ("Bob", owner) and two.
 class ChangeMergeTest < ActiveSupport::TestCase
   COMMIT = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".freeze
@@ -21,7 +22,8 @@ class ChangeMergeTest < ActiveSupport::TestCase
     end
   end
 
-  def archive(change = @change) = change.tap { |each| each.archive!(by: @member) }
+  # A change whose specs are archived, so that it can be merged.
+  def ready(change = @change) = change.tap { |each| archive_specs(each, by: @member) }
 
   def ask(change = @change, strategy: "squash", target_branch: "main", by: @member, **options)
     ChangeMerge.ask!(change:, strategy:, target_branch:, by:, **options)
@@ -39,7 +41,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   # Database
 
   test "the database refuses a second open merge of one change, and keeps ended ones" do
-    archive
+    ready
     attributes = { strategy: "squash", target_branch: "main", requested_by: @member }
     @change.merges.create!(**attributes, state: "done", commit_sha: COMMIT)
     @change.merges.create!(**attributes)
@@ -52,7 +54,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   # Ask for a merge
 
   test "ask: a waiting merge into main, asked for by the member" do
-    archive
+    ready
 
     merge = ask
 
@@ -62,7 +64,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "one open merge: another is refused while it waits or runs, and it stays as it is" do
-    archive
+    ready
     merge = ask
 
     assert_refused(:base, :open_merge) { ask(target_branch: "release") }
@@ -72,7 +74,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "again after a failure: a new waiting merge, and the failed one is kept" do
-    archive
+    ready
     failed = ask
     failed.update!(state: "failed", failure_reason: "conflict", finished_at: Time.current)
 
@@ -83,7 +85,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "an unknown strategy is refused" do
-    archive
+    ready
 
     assert_refused(:strategy) { ask(strategy: "octopus") }
   end
@@ -105,7 +107,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
 
   test "merged into the base branch, with a commit or with nothing to merge: another is refused, into any branch" do
     [ COMMIT, nil ].each do |commit|
-      @change = archive(create_change("merged-#{commit ? 'now' : 'before'}"))
+      @change = ready(create_change("merged-#{commit ? 'now' : 'before'}"))
       ended(outcome: "done", commit:)
 
       assert_nothing_left(:merged)
@@ -115,7 +117,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "branch gone: another is refused, into any branch, whatever the target was" do
-    archive
+    ready
     ended(target_branch: "release", outcome: "failed", reason: "branch_missing")
 
     assert_nothing_left(:branch_gone)
@@ -124,7 +126,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "merged into another branch, or nothing to merge there: the base branch can follow" do
-    archive
+    ready
     ended(target_branch: "release", outcome: "done", commit: COMMIT)
     ended(target_branch: "release", outcome: "done")
 
@@ -134,7 +136,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "any other failure, and a cancelled merge: another can be asked for" do
-    archive
+    ready
     reasons = ChangeMerge::FAILURE_REASONS - [ "branch_missing" ]
 
     reasons.each { |reason| ended(outcome: "failed", reason:) }
@@ -147,14 +149,14 @@ class ChangeMergeTest < ActiveSupport::TestCase
   # Merges that cannot be done
 
   test "no workspace: refused" do
-    login = archive(create_change("fix-login", runner: nil))
+    login = ready(create_change("fix-login", runner: nil))
 
     assert_refused(:base, :no_workspace) { ask(login) }
     assert_empty login.merges
   end
 
   test "revoked runner: refused" do
-    archive
+    ready
     @laptop.revoke!
 
     assert_refused(:base, :runner_revoked) { ask }
@@ -162,13 +164,13 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "own branch: refused on the target branch" do
-    archive
+    ready
 
     assert_refused(:target_branch, :own_branch) { ask(target_branch: "export-csv") }
   end
 
   test "target branch: empty, too long or no branch name of git's is refused" do
-    archive
+    ready
 
     [ "", "  ", "a" * 256, "--force", "-x", "my branch", "a..b", "main@{1}", "@", "HEAD", "x.lock", "x.lock/y", ".hidden", "a/.b", "/main", "main/",
       "a//b", "main.", "main^", "main~1", "a:b", "what?", "a*", "a[b", "a\\b", "a\nb", "a\tb" ].each do |name|
@@ -178,7 +180,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "target branch: names git takes are accepted, without the spaces around them" do
-    archive
+    ready
 
     [ "main", "release/2.0", "feature/é-1", "user@host", "a.b", "HEAD-1", "fix#12", " main " ].each do |name|
       merge = ask(target_branch: name)
@@ -198,23 +200,124 @@ class ChangeMergeTest < ActiveSupport::TestCase
     end
   end
 
-  # Open change (change-final-step-buttons design.md, decision 1)
+  # Order of the last steps
 
-  test "open change: refused, saying to archive it first, and neither a merge nor an archive request is created" do
-    refusal = -> { assert_raises(ActiveRecord::RecordInvalid) { ask }.record.errors[:base] }
+  def refusals_of(change = @change, **options) = assert_raises(ActiveRecord::RecordInvalid) { ask(change, **options) }.record.errors
 
-    assert_refused(:base, :not_archived) { ask }
-    assert_equal [ "Archive the change first: only an archived change can be merged" ], refusal.call
-    assert_equal [ "Сначала отправьте изменение в архив: слить можно только изменение из архива" ], I18n.with_locale(:ru) { refusal.call }
+  test "specs not archived: refused, saying to archive them first, and neither a merge nor an archive request is created" do
+    ChangeRequest.ask!(change: @change, kind: "archive", by: @member).then { ChangeRequest.take!(project: @project, agent: create_fish, runner: @laptop) }
+      .then { |request| request.finish!(by: request.taken_by, outcome: "failed", comment: "The specs do not validate.") }
+
+    assert_refused(:base, :specs_not_archived) { ask }
+    assert_equal [ "Archive and sync the specs first: the merge takes them along" ], refusals_of[:base]
+    assert_equal [ "Сначала отправьте в архив и синхронизируйте спецификации: они войдут в слияние" ], I18n.with_locale(:ru) { refusals_of[:base] }
     assert_empty @change.merges
-    assert_empty @change.requests
+    assert_equal 1, @change.requests.count
   end
 
-  test "open change with another refusal: both are reported" do
-    errors = assert_raises(ActiveRecord::RecordInvalid) { ask(target_branch: "my branch") }.record.errors
+  test "archived change: refused, saying to reopen it first" do
+    ready.archive!(by: @member)
 
-    assert errors.of_kind?(:base, :not_archived)
+    assert_refused(:base, :archived) { ask }
+    assert_equal [ "This change is archived: reopen it first" ], refusals_of[:base]
+    assert_equal [ "Это изменение в архиве: сначала откройте его снова" ], I18n.with_locale(:ru) { refusals_of[:base] }
+    assert_empty @change.merges
+  end
+
+  test "another refusal as well: both are reported" do
+    errors = refusals_of(target_branch: "my branch")
+
+    assert errors.of_kind?(:base, :specs_not_archived)
     assert errors.include?(:target_branch)
+  end
+
+  # Merges wait for the agent
+
+  # A reply request of the change, taken by fish.
+  def reply_taken_by(fish, change = @change)
+    change.requests.create!(kind: "reply", requested_by: @member)
+    ChangeRequest.take!(project: @project, agent: fish, runner: @laptop).tap { |request| assert_equal change, request.change }
+  end
+
+  test "agent at work: refused until the request is finished; a waiting request refuses nothing" do
+    fish = create_fish
+    request = reply_taken_by(fish, ready)
+
+    assert_refused(:base, :agent_at_work) { ask }
+    assert_equal [ "An agent is working on this change; wait until it has finished" ], refusals_of[:base]
+    assert_empty @change.merges
+    request.finish!(by: fish, outcome: "done", comment: "Fixed.")
+    @change.requests.create!(kind: "reply", requested_by: @member)
+    assert_equal "waiting", ask.state
+  end
+
+  test "agent took a request meanwhile: the merge waits, others go first, and it starts once the request is finished" do
+    fish = create_fish
+    merge = ask(ready)
+    other = ask(ready(create_change("add-tags")))
+    request = reply_taken_by(fish)
+
+    assert_equal other, ChangeMerge.take!(runner: @laptop)
+    other.reload.finish!(outcome: "done", commit: COMMIT)
+    assert_nil ChangeMerge.take!(runner: @laptop)
+    request.finish!(by: fish, outcome: "done", comment: "Fixed.")
+    assert_equal merge, ChangeMerge.take!(runner: @laptop)
+  end
+
+  test "archived meanwhile: the merge still starts" do
+    merge = ask(ready)
+    @change.archive!(by: @member)
+
+    assert_equal merge, ChangeMerge.take!(runner: @laptop)
+  end
+
+  # Work after a merge, and whether something is left to merge
+
+  test "worked on since: once an agent took a request after the merge, another can be asked for" do
+    fish = create_fish
+    ready
+    ended(outcome: "done", commit: COMMIT)
+    assert_not @change.reload.left_to_merge?
+    @change.requests.create!(kind: "reply", requested_by: @member)
+    assert_not @change.left_to_merge?, "a waiting request is no work"
+
+    ChangeRequest.take!(project: @project, agent: fish, runner: @laptop).finish!(by: fish, outcome: "done", comment: "Fixed.")
+
+    assert @change.reload.left_to_merge?
+    assert_equal [ "waiting", "main" ], [ ask.state, @change.reload.latest_merge.target_branch ]
+  end
+
+  test "taken while the merge ran: that is work after it too" do
+    fish = create_fish
+    merge = ask(ready)
+    ChangeMerge.take!(runner: @laptop)
+    request = reply_taken_by(fish)
+    request.finish!(by: fish, outcome: "done", comment: "Fixed.")
+    merge.reload.finish!(outcome: "done", commit: COMMIT)
+
+    assert @change.reload.left_to_merge?
+  end
+
+  test "left to merge: never merged, or its merge failed, was cancelled or went elsewhere" do
+    ready
+    assert @change.left_to_merge?
+
+    ended(outcome: "failed", reason: "conflict")
+    assert @change.reload.left_to_merge?
+    ask.cancel!(by: @member)
+    assert @change.reload.left_to_merge?
+    ended(target_branch: "release", outcome: "done", commit: COMMIT)
+    assert @change.reload.left_to_merge?
+  end
+
+  test "nothing left to merge: no workspace, or the branch is gone, whatever happened since" do
+    assert_not create_change("add-tags", runner: nil).left_to_merge?
+
+    fish = create_fish
+    ready
+    ended(outcome: "failed", reason: "branch_missing")
+    reply_taken_by(fish).finish!(by: fish, outcome: "done", comment: "Fixed.")
+    assert_not @change.reload.left_to_merge?
   end
 
   # Merges asked for together with an archive request, before archiving and
@@ -238,13 +341,13 @@ class ChangeMergeTest < ActiveSupport::TestCase
     [ merge, request ]
   end
 
-  test "archived: the change is archived, and the merge still waits" do
+  test "archive request done: the change stays open, and the merge still waits" do
     fish = create_fish
     merge, request = archive_and_merge(fish)
 
     request.finish!(by: fish, outcome: "done", comment: "Archived.")
 
-    assert @change.reload.archived?
+    assert_not @change.reload.archived?
     assert_equal "waiting", merge.reload.state
   end
 
@@ -297,7 +400,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   # Cancel a merge
 
   test "cancel while waiting: cancelled by the member, and no runner is given it" do
-    archive
+    ready
     merge = ask
 
     merge.cancel!(by: users(:two))
@@ -314,11 +417,11 @@ class ChangeMergeTest < ActiveSupport::TestCase
     request.finish!(by: fish, outcome: "done", comment: "Archived.")
 
     assert_equal [ "done", "cancelled", @member ], [ request.reload.state, merge.reload.state, merge.cancelled_by ]
-    assert @change.reload.archived?
+    assert @change.reload.specs_archived?
   end
 
   test "a merge that is running or has ended stays as it is" do
-    archive
+    ready
     merge = ask
     ChangeMerge.take!(runner: @laptop)
 
@@ -330,7 +433,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   # Take a merge
 
   test "take: the merge of the runner's change is running" do
-    archive
+    ready
     merge = ask
 
     assert_equal merge, ChangeMerge.take!(runner: @laptop)
@@ -339,7 +442,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "other runner: none, and the merge still waits" do
-    archive
+    ready
     merge = ask
 
     assert_nil ChangeMerge.take!(runner: @desktop)
@@ -347,9 +450,9 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "taken before a crash: the running one again, before older waiting ones" do
-    older = archive(create_change("add-tags"))
+    older = ready(create_change("add-tags"))
     waiting = ask(older)
-    archive
+    ready
     taken = ask
     taken.update!(state: "running", taken_at: Time.current)
 
@@ -358,7 +461,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
     assert_equal waiting, ChangeMerge.take!(runner: @laptop)
   end
 
-  test "change not archived yet: none, and once it is archived, the merge" do
+  test "its archive request still open: none, and once that is done, the merge" do
     fish = create_fish
     merge, request = archive_and_merge(fish)
 
@@ -368,8 +471,8 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "oldest first" do
-    first = ask(archive(create_change("add-tags")))
-    second = ask(archive)
+    first = ask(ready(create_change("add-tags")))
+    second = ask(ready)
 
     assert_equal first, ChangeMerge.take!(runner: @laptop)
     first.reload.finish!(outcome: "done")
@@ -379,7 +482,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   # Outcome of a merge
 
   def running_merge(**options)
-    archive
+    ready
     ask(**options).tap { ChangeMerge.take!(runner: @laptop) }.reload
   end
 
@@ -416,7 +519,7 @@ class ChangeMergeTest < ActiveSupport::TestCase
   end
 
   test "not running: refused, and the merge is unchanged" do
-    archive
+    ready
     merge = ask
     assert_refused(:base, :not_running) { merge.finish!(outcome: "done", commit: COMMIT) }
     assert_equal "waiting", merge.reload.state

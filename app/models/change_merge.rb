@@ -8,15 +8,17 @@
 # Once the latest merge went into the change's base branch, or found that the
 # branch is gone, nothing is left to merge, and no other merge can be asked
 # for (#nothing_left; merged-branch-is-showing-merge-button design.md,
-# decisions 1 to 3). The client has the same rule (composables/changes.ts).
+# decisions 1 to 3), until an agent works on the change again. The client is
+# told (Change#left_to_merge?).
 #
-# Only people ask for merges, from a signed-in session, and only of an
-# archived change: archiving comes first (change-final-step-buttons
-# design.md, decision 1). Merges asked for before that together with an
-# archive request are linked to it (change_request) and wait for it: they can
-# be taken once the change is archived, and are cancelled when the request
-# ends in any other way (ChangeRequest#close!; decision 2). No new merge is
-# linked to a request.
+# Only people ask for merges, from a signed-in session, and only of an open
+# change whose specs are archived and that no agent is working on
+# (merge-conflict-agent-communications design.md, decision 2). Merges asked
+# for together with an archive request, when that was possible, are linked to
+# it (change_request) and wait for it: they can be taken once it is done, and
+# are cancelled when it ends in any other way (ChangeRequest#close!;
+# change-final-step-buttons design.md, decision 2). No new merge is linked to
+# a request.
 #
 # Asking runs under the project's lock, as asking for a step does. Refusals
 # raise ActiveRecord::RecordInvalid with the errors on the merge.
@@ -55,6 +57,10 @@ class ChangeMerge < ApplicationRecord
   scope :unfinished, -> { where(state: OPEN_STATES) }
   scope :waiting, -> { where(state: "waiting") }
   scope :running, -> { where(state: "running") }
+  scope :startable, -> {
+    where.not(change_id: ChangeRequest.taken.select(:change_id))
+      .and(where(change_request_id: nil).or(where.not(change_request_id: ChangeRequest.unfinished.select(:id))))
+  }
 
   normalizes :target_branch, with: ->(branch) { branch.strip }
   normalizes :commit_sha, with: ->(commit) { commit.downcase }
@@ -68,7 +74,7 @@ class ChangeMerge < ApplicationRecord
 
   # Asks to merge the branch of change into target_branch as by (spec
   # change-merges, "Ask for a merge", "Nothing left to merge" and "Merges that
-  # cannot be done"). The change has to be archived. The latest merge is read
+  # cannot be done"). The latest merge is read
   # once: an open one is always the latest, and one that ends meanwhile is
   # seen either as open or as ended. Every refusal is reported at once.
   def self.ask!(change:, strategy:, target_branch:, by:)
@@ -76,7 +82,12 @@ class ChangeMerge < ApplicationRecord
       change.reload
       merge = new(change:, strategy: strategy.to_s, target_branch: target_branch.to_s, requested_by: by)
       merge.validate
-      merge.errors.add(:base, :not_archived) unless change.archived?
+      if change.archived?
+        merge.errors.add(:base, :archived)
+      else
+        merge.errors.add(:base, :specs_not_archived) unless change.specs_archived?
+        merge.errors.add(:base, :agent_at_work) if change.requests.taken.exists?
+      end
       latest = change.latest_merge
       merge.errors.add(:base, :open_merge) if latest&.unfinished?
       merge.errors.add(:base, latest.nothing_left, branch: latest.target_branch) if latest&.nothing_left
@@ -94,12 +105,15 @@ class ChangeMerge < ApplicationRecord
   # The merge runner does next, or nil (spec change-merges, "Take a merge";
   # design.md, decision 4), of the changes whose workspace it recorded: the
   # one it took and has not finished, as after a crash, or else the oldest
-  # waiting one whose change is archived, which is then running.
+  # waiting one that can start, which is then running. One waits while an
+  # agent has taken a request of its change, or while the archive request it
+  # is linked to is open (spec change-merges, "Merges wait for the agent"). It
+  # needs only the branch, so its change may be archived meanwhile.
   def self.take!(runner:)
     transaction do
-      mine = joins(change: :workspace).where(workspaces: { runner_id: runner.id }).where.not(changes: { archived_at: nil })
+      mine = joins(change: :workspace).where(workspaces: { runner_id: runner.id })
       mine.running.order(:taken_at, :id).first ||
-        mine.waiting.order(:created_at, :id).lock("FOR UPDATE OF change_merges").first&.tap do |merge|
+        mine.waiting.startable.order(:created_at, :id).lock("FOR UPDATE OF change_merges").first&.tap do |merge|
           merge.update!(state: "running", taken_at: Time.current)
         end
     end
@@ -110,9 +124,10 @@ class ChangeMerge < ApplicationRecord
   # Why nothing is left to merge of the change when this is its latest merge,
   # or nil when another can be asked for (spec change-merges, "Nothing left
   # to merge"): it is in its base branch, also when there was nothing to
-  # merge; or the runner's clone no longer has its branch.
+  # merge, and no agent has worked on the change since; or the runner's clone
+  # no longer has its branch.
   def nothing_left
-    return :merged if state == "done" && target_branch == change.base_branch
+    return :merged if state == "done" && target_branch == change.base_branch && !worked_on_since?
 
     :branch_gone if state == "failed" && failure_reason == "branch_missing"
   end
@@ -151,6 +166,13 @@ class ChangeMerge < ApplicationRecord
   end
 
   private
+    # Whether an agent took a request of the change after a runner took this
+    # merge, and so may have added to the branch (spec change-merges, "Work
+    # after a merge").
+    def worked_on_since?
+      change.requests.exists?(taken_at: (taken_at || finished_at)..)
+    end
+
     # Without the null characters a text column cannot hold.
     def clean(text) = text.delete("\u0000")
 

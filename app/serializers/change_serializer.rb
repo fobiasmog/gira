@@ -62,12 +62,15 @@ class ChangeSerializer
 
   # Opening a change, and the answer to an update or an import: its idea,
   # its history oldest first, the paths and lengths of its files but not
-  # their text, its cards that are not archived, in column order, and the
+  # their text, its cards that are not archived, in column order, whether its
+  # specs are archived and something is left to merge of it, and the
   # marked tasks text, which is nil, as are its importer and import time,
   # until the first import.
   def detail
     as_json.merge(
       idea: @change.idea,
+      specs_archived: @change.specs_archived?,
+      left_to_merge: @change.left_to_merge?,
       imported_by: (UserSerializer.new(@change.imported_by).card if @change.imported_by),
       imported_at: @change.imported_at,
       tasks_text: @change.current_tasks_text,
@@ -91,7 +94,7 @@ class ChangeSerializer
         missing_clone: ({ runner: @missing_clone } if @missing_clone) }
     end
 
-    # Phase moves, imports, releases and blocks, merged by time with up to
+    # Phase moves, imports, releases, blocks, restarts and reopenings, merged by time with up to
     # three entries for each request: asked, taken, and done, failed or
     # cancelled; and up to two for each merge: asked, and done, failed or
     # cancelled. At the same moment a request's entries come first, so a

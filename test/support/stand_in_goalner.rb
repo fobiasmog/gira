@@ -86,6 +86,15 @@ class StandInGoalner
       "after" => after }
   end
 
+  # Archives the change with id, as a person does: its workspace is then to
+  # remove, and its request is no longer the agent's.
+  def archive(change_id)
+    synchronize do
+      @workspaces[change_id]&.store("to_remove", true)
+      @taken = nil if @taken&.dig("change", "id") == change_id
+    end
+  end
+
   def live_lease = synchronize { @leases.reverse.find { |lease| !lease["ended"] } }
 
   def run_token = live_lease&.fetch("token")
@@ -235,8 +244,6 @@ class StandInGoalner
       return [ 422, { "error" => { "code" => "validation_failed" } } ] unless @taken && @taken["id"] == id
 
       @finished << { "id" => id, "outcome" => params["outcome"], "comment" => params["comment"] }
-      # An archive request done archives the change, whose workspace is then to remove.
-      @workspaces[@taken.dig("change", "id")]&.store("to_remove", true) if @taken["kind"] == "archive" && params["outcome"] == "done"
       @taken = nil
       [ 200, { "id" => id, "state" => params["outcome"] } ]
     end

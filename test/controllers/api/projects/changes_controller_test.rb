@@ -254,6 +254,33 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "fix-login", ChangeRequest.take!(project: @project, agent: fish).change.name
   end
 
+  test "an agent archives, with its token or a run token: 403 people_only, and the change stays open with its open request" do
+    change = create_change("export-csv")
+    fish = create_agent(@project, name: "Fish")
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    request = ChangeRequest.ask!(change:, kind: "archive", by: users(:one))
+    sign_out
+
+    [ issue_agent_token(fish, issuer: users(:one)), AgentLease.lease!(agent: fish, runner: laptop).run_token_value ].each do |token|
+      post api_project_change_archival_path(@project, "export-csv"), headers: bearer(token)
+      assert_response :forbidden
+      assert_equal "people_only", response.parsed_body.dig("error", "code")
+    end
+    assert_not change.reload.archived?
+    assert_equal "waiting", request.reload.state
+  end
+
+  test "a person archives with their read-write token, whether or not the specs are archived or the branch is merged" do
+    change = create_change("export-csv")
+    token = users(:one).api_tokens.issue(name: "CI", access: "read_write", expires_in_days: 30, project: @project).tap(&:save!).value
+    sign_out
+
+    post api_project_change_archival_path(@project, "export-csv"), headers: bearer(token)
+
+    assert_response :success
+    assert change.reload.archived?
+  end
+
   test "archiving a change of another project: 404, and it stays open" do
     foreign = create_change("theirs", project: projects(:side))
 
@@ -808,12 +835,12 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
 
   MERGED = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".freeze
 
-  # An archived change whose workspace is on laptop.
-  def archived_with_workspace(name = "export-csv")
+  # A change whose specs are archived and whose workspace is on laptop.
+  def ready_to_merge(name = "export-csv")
     @laptop ||= Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
     create_change(name).tap do |change|
       Workspace.create!(change:, runner: @laptop, path: "/w/#{name}", branch: name, base_branch: "main")
-      change.archive!(by: users(:one))
+      archive_specs(change)
     end
   end
 
@@ -824,9 +851,10 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "failed merge: opening the change and the list show it as failed, with its target, reason, file and text" do
-    change = archived_with_workspace
+    change = ready_to_merge
     merge_of(change, target_branch: "release", outcome: "done", commit: MERGED)
     failed = merge_of(change, by: users(:two), outcome: "failed", reason: "conflict", files: [ "app/models/task.rb" ], detail: "a1b2c3d Change the task")
+    change.archive!(by: users(:one))
 
     get api_project_change_path(@project, change)
     shown = response.parsed_body["merge"]
@@ -848,6 +876,38 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert_nil response.parsed_body.sole.fetch("merge")
   end
 
+  test "opening says whether the specs are archived and something is left to merge, and the lists do not" do
+    states = lambda do |change|
+      get api_project_change_path(@project, change)
+      response.parsed_body.values_at("specs_archived", "left_to_merge", "archived_at", "phase")
+    end
+    never = create_change("add-tags")
+    change = ready_to_merge
+    change.update!(phase: "implementing")
+    create_task("Card", change:, status: statuses(:goal_done))
+
+    assert_equal [ false, false, nil, "idea" ], states.(never)
+    assert_equal [ true, true, nil, "done" ], states.(change)
+    merge_of(change, outcome: "failed", reason: "conflict")
+    assert_equal [ true, true, nil, "done" ], states.(change)
+    merge_of(change, outcome: "done", commit: MERGED)
+    assert_equal [ true, false, nil, "done" ], states.(change)
+    get api_project_changes_path(@project)
+    assert response.parsed_body.none? { |each| each.key?("specs_archived") || each.key?("left_to_merge") }
+  end
+
+  test "reopened: the history lists the member reopening it, and the workspace is active" do
+    change = ready_to_merge
+    change.archive!(by: users(:one))
+    change.workspace.mark!("removed")
+    change.reopen!(by: users(:two))
+
+    get api_project_change_path(@project, "export-csv")
+
+    assert_equal [ "reopen", "User Two" ], response.parsed_body["history"].last.then { |entry| [ entry["kind"], entry.dig("actor", "name") ] }
+    assert_equal [ "active", "laptop" ], [ response.parsed_body.dig("workspace", "state"), response.parsed_body.dig("workspace", "runner", "name") ]
+  end
+
   def merge_lines
     get api_project_change_path(@project, @shown)
     response.parsed_body["history"].select { |entry| entry["kind"] == "merge" }
@@ -855,7 +915,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "merged: the history lists the member asking, and the merge as done with its commit, then a failed one with its reason" do
-    @shown = archived_with_workspace
+    @shown = ready_to_merge
     merge_of(@shown, target_branch: "release", outcome: "done", commit: MERGED)
     merge_of(@shown, by: users(:two), outcome: "failed", reason: "conflict")
 

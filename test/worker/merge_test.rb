@@ -329,6 +329,71 @@ class MergeTest < ActiveSupport::TestCase
     end
   end
 
+  # Resolving conflicts in a run (merge-conflict-agent-communications
+  # design.md, decision 4): the steps of the instructions, by hand.
+
+  # The change's worktree, with a conflict in task.rb between its second
+  # commit and main.
+  def conflicting_workspace
+    commit("export-csv", "Add the export", { "csv.rb" => "x\n" })
+    commit("export-csv", "Ours", { "task.rb" => "one\nours\nthree\n" })
+    commit_on_main("Theirs", { "task.rb" => "one\ntheirs\nthree\n" })
+    File.join(workspaces_root, "TEST", "export-csv").tap do |path|
+      FileUtils.mkdir_p(File.dirname(path))
+      git(@clone, "worktree", "add", "-q", path, "export-csv")
+    end
+  end
+
+  def resolve_by(workspace, *command)
+    _output, status = Open3.capture2e(worker_env, "git", "-C", workspace, *command)
+    assert_not status.success?, "git #{command.join(' ')} should conflict"
+    File.write(File.join(workspace, "task.rb"), "one\nours and theirs\nthree\n")
+    git(workspace, "add", "task.rb")
+  end
+
+  test "conflict resolved by merging main into the branch: main is unchanged until the same merge is done, by squash and by merge" do
+    workspace = conflicting_workspace
+    main = sha("main")
+    assert_equal "conflict", merge("squash").reason
+
+    resolve_by(workspace, "merge", "main")
+    git(workspace, "commit", "-q", "--no-edit")
+    assert_equal main, sha("main")
+    assert_equal main, parents("export-csv").last
+
+    %w[squash merge].each do |strategy|
+      git(@clone, "reset", "-q", "--hard", main)
+      result = merge(strategy)
+      assert_equal [ "done", sha("main") ], [ result.outcome, result.commit ], strategy
+      assert_equal "one\nours and theirs\nthree\n", file("task.rb")
+      assert_equal "x\n", file("csv.rb")
+    end
+  end
+
+  test "conflict resolved by rebasing the branch onto main: no merge commit, and main is unchanged until the same rebase is done" do
+    workspace = conflicting_workspace
+    main = sha("main")
+    assert_equal "conflict", merge("rebase").reason
+
+    resolve_by(workspace, "rebase", "main")
+    git(workspace, "-c", "core.editor=true", "rebase", "--continue")
+    assert_equal main, sha("main")
+    assert_empty git(@clone, "rev-list", "--merges", "main..export-csv")
+    assert_equal [ "Add the export", "Ours" ], subjects("main..export-csv")
+
+    assert_equal [ "done", sha("export-csv") ], merge("rebase").then { |result| [ result.outcome, result.commit ] }
+    assert_equal "one\nours and theirs\nthree\n", file("task.rb")
+  end
+
+  test "the instructions name both commands, and never say to merge into the target" do
+    instructions = Rails.root.join("lib/goalner_worker/instructions.md").read
+
+    assert_includes instructions, "`squash` and `merge`, run `git merge <target>`"
+    assert_includes instructions, "`rebase`, run `git rebase <target>`"
+    assert_match(/Never\s+switch branches, push, open pull requests or merge into another branch/, instructions)
+    assert_match(/Never archive the change in Goalner/, instructions)
+  end
+
   test "conflict in the middle of a rebase: the files and the commit that conflicts, and main has none of the five" do
     commit("export-csv", "Step 1", { "1.rb" => "1\n" })
     commit("export-csv", "Step 2", { "2.rb" => "2\n" })

@@ -3,7 +3,7 @@ require "support/goalner_worker_harness"
 require Rails.root.join("lib/goalner_worker/local_state").to_s
 
 # The worker taking, doing and finishing merges (spec agent-worker, "Merge
-# archived changes"; merge-to-main-button design.md, decision 7). How a
+# the changes of a runner"; merge-to-main-button design.md, decision 7). How a
 # merge is done: merge_test.rb.
 class GoalnerWorkerMergingTest < ActiveSupport::TestCase
   include GoalnerWorkerHarness
@@ -26,8 +26,6 @@ class GoalnerWorkerMergingTest < ActiveSupport::TestCase
   def sha(ref) = git(@clone, "rev-parse", ref).strip
   def merged = @api.synchronize { @api.merged.dup }
   def commits(ref = "main") = git(@clone, "rev-list", "--count", ref).to_i
-
-  def position_of(path) = @api.synchronize { @api.requests.index { |request| request[:path] == path } }
 
   test "while it waits: the branch is merged in the clone, the merge is done with main's commit, and no Claude Code runs" do
     clone_with
@@ -62,22 +60,33 @@ class GoalnerWorkerMergingTest < ActiveSupport::TestCase
     assert_match(/Could not merge add-tags into relase \(target_missing\); nothing was changed/, output_of(worker))
   end
 
-  test "after archiving: the workspace is removed and the branch merged before the worker works on the request it was handed meanwhile" do
+  test "after archiving the specs: the branch is merged by each strategy with its worktree in place, which stays as it is" do
     configure
-    modes("finish", "finish")
+    modes("finish")
     give_request(12, kind: "archive")
-    give_request(13, change_id: 43, change: "add-tags")
-    give_merge(7, after: 12)
     worker = start_worker(agent_id.to_s)
+    wait_until("the request to be finished") { @api.finished.any? }
+    workspace = File.join(workspaces_root, "TEST", "export-csv")
 
-    wait_until("both requests") { @api.finished.size == 2 }
-    wait_until("the merge") { merged.any? }
+    %w[squash merge rebase].each_with_index do |strategy, index|
+      # Main moves on, so that no strategy just fast-forwards.
+      git(@clone, "commit", "-q", "--allow-empty", "-m", "On main #{index}")
+      File.write(File.join(workspace, "#{strategy}.rb"), "x\n")
+      git(workspace, "add", "#{strategy}.rb")
+      git(workspace, "commit", "-q", "-m", "Add #{strategy}")
+      File.write(File.join(workspace, "README.md"), "edited for #{strategy}\n")
+      File.write(File.join(workspace, "draft.md"), "a draft\n")
+      before = [ sha("export-csv"), git(workspace, "status", "--porcelain", "--branch"), File.read(File.join(workspace, "README.md")) ]
+
+      give_merge(index, strategy:)
+      wait_until("the merge by #{strategy}") { merged.size == index + 1 }
+
+      assert_equal [ "done", sha("main") ], merged.last.values_at("outcome", "commit")
+      assert File.exist?(File.join(@clone, "#{strategy}.rb"))
+      assert_equal before, [ sha("export-csv"), git(workspace, "status", "--porcelain", "--branch"), File.read(File.join(workspace, "README.md")) ]
+    end
     stop_worker(worker)
-
-    assert_equal [ 12, 13 ], @api.finished.map { |request| request["id"] }
-    assert_operator position_of("/api/projects/1/requests/12/finish"), :<, position_of("/api/runner/merges/7/finish")
-    assert_operator position_of("/api/runner/merges/7/finish"), :<, position_of("/api/runner/changes/43/workspace")
-    assert_not File.exist?(File.join(workspaces_root, "TEST", "export-csv"))
+    assert_equal "active", @api.workspaces[42]["state"]
   end
 
   test "busy worker: the merge waits while a request runs, and is done after it" do

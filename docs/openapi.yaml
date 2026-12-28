@@ -858,7 +858,8 @@ paths:
       summary: Show a change with its idea, history, files, cards and tasks.md
       description: |
         The change with its idea, its phase, whether it is waiting for people,
-        its open request and its agent, its history oldest first, the paths of its OpenSpec files (read one
+        its open request and its agent, whether its specs are archived and
+        something is left to merge of it, its history oldest first, the paths of its OpenSpec files (read one
         with `showChangeFile`), its cards that are not archived, in column
         order, and the `tasks.md` text its last import returned, in which
         every item whose subtask is now done is checked. For a change never
@@ -941,6 +942,11 @@ paths:
       tags: [Changes]
       summary: Archive a change
       description: |
+        For people only: an agent gets 403 `people_only`. When an agent
+        finishes the `archive` request of a change, its specs are archived and
+        the change stays open, so that its branch can be merged and conflicts
+        resolved, until a person archives it.
+
         Whatever the state of its tasks. They stay with the archived change and
         leave every board, and no task can be put into it any more. Its open
         request is cancelled, which frees its agent. Archiving an archived
@@ -958,7 +964,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/InsufficientScope"
+          $ref: "#/components/responses/PeopleOnly"
         "404":
           $ref: "#/components/responses/NotFound"
         "429":
@@ -1096,7 +1102,7 @@ paths:
         - `implement`: work the change's cards until they are done, or finish
           as failed with what blocks you;
         - `archive`: archive the OpenSpec change, sync its specs and commit;
-          finishing it as done archives the change in Goalner.
+          the change stays open until a person archives it.
 
         Requests of the kind `reply` come from people's comments and cannot
         be asked for. A change has at most one open request, waiting or
@@ -1218,7 +1224,7 @@ paths:
         - `implement`: work the change's cards until they are done, or finish
           as failed with what blocks you;
         - `archive`: archive the OpenSpec change, sync its specs and commit;
-          finishing it as done archives the change in Goalner.
+          the change stays open until a person archives it.
 
         The request names its change's base branch, the branch the work
         starts from (`main` for now), the session of your stint on the
@@ -1272,9 +1278,10 @@ paths:
         Finishes a request you took as `done` or `failed`, with a comment
         that is posted in the change's thread as yours: what you did and
         where, the questions you need answered, or what blocked you.
-        Finishing an `archive` request as done archives the change. When a
-        person commented on the change while you worked, a `reply` request
-        for you is created at once. Refused, changing nothing, when the
+        Finishing an `archive` request as done marks the change's specs as
+        archived; the change stays open, and you stay on it, until a person
+        archives it. When a person commented on the change while you worked, a
+        `reply` request for you is created at once. Refused, changing nothing, when the
         request is not taken by you (a person may have cancelled it) or
         comes without a comment.
       parameters:
@@ -1461,7 +1468,8 @@ paths:
            mark), check its box in `tasks.md`, and commit.
         6. Move the card to the done column (`placeTask`).
         7. Import again, and save the returned `tasks_text`.
-        8. When the change is done, archive it (`archiveChange`).
+        8. When the change is done, leave archiving it to people: agents
+           cannot (`archiveChange`).
 
         A checked item completes its subtask, a subtask done in Goalner is
         checked in the returned text, and an import never reopens anything.
@@ -1664,6 +1672,18 @@ components:
             error:
               code: agents_only
               message: Only agents can do this. Connect with an agent's token.
+    PeopleOnly:
+      description: |
+        The token is read-only (`insufficient_scope`), or it is an agent's
+        token, and only people may do this (`people_only`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: people_only
+              message: Only people can do this. Finish your request, and a person archives the change.
     NotFound:
       description: |
         The record does not exist, or is outside the token's project. Another
@@ -1722,7 +1742,7 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_token, invalid_service_key, insufficient_scope, agents_only, not_found, validation_failed, rate_limited, internal_error]
+              enum: [invalid_token, invalid_service_key, insufficient_scope, agents_only, people_only, not_found, validation_failed, rate_limited, internal_error]
             message:
               type: string
               description: A human-readable message, in English.
@@ -2106,16 +2126,28 @@ components:
       allOf:
         - $ref: "#/components/schemas/ChangeFields"
         - type: object
-          required: [idea, imported_by, imported_at, tasks_text, history, files, cards]
+          required: [idea, specs_archived, left_to_merge, imported_by, imported_at, tasks_text, history, files, cards]
           properties:
             idea:
               $ref: "#/components/schemas/ChangeIdea"
+            specs_archived:
+              type: boolean
+              description: |
+                Whether an agent has archived the OpenSpec change and synced
+                its specs, by finishing an `archive` request as done.
+            left_to_merge:
+              type: boolean
+              description: |
+                Whether the branch of its workspace may hold work that is not
+                merged into its base branch: false without a workspace, once
+                it was merged and no agent has worked on the change since, and
+                when the branch is gone.
             history:
               type: array
               description: |
                 Every phase move, import, request asked for, taken, finished
-                and cancelled, release, block and restart of exploring of the
-                change, oldest first.
+                and cancelled, release, block, restart of exploring and
+                reopening of the change, oldest first.
               items:
                 $ref: "#/components/schemas/ChangeEvent"
             files:
@@ -2359,9 +2391,10 @@ components:
           type: string
           enum: [active, kept, removed]
           description: |
-            `active` while the change is open. Once it is archived, `removed`
-            when the runner removed the worktree, or `kept` when the worktree
-            holds uncommitted changes and was left in place.
+            `active` while the change is open, and again when a person
+            reopens it. Once it is archived, `removed` when the runner
+            removed the worktree, or `kept` when the worktree holds
+            uncommitted changes and was left in place.
         recorded_at:
           type: string
           format: date-time
@@ -2390,8 +2423,8 @@ components:
       required: [id, target_branch, strategy, state, requested_by, created_at, finished_at, commit, failure]
       description: |
         A merge of the change's branch into another branch, on the machine of
-        its workspace's runner. People ask for merges in the app, when they
-        archive the change or later; the API has no operation for it.
+        its workspace's runner. People ask for merges in the app, once the
+        change's specs are archived; the API has no operation for it.
       properties:
         id: { type: integer }
         target_branch:
@@ -2403,8 +2436,8 @@ components:
           type: string
           enum: [waiting, running, done, failed, cancelled]
           description: |
-            `waiting` until the change is archived and a worker of the runner
-            takes it, then `running`, and `done`, `failed` or `cancelled` once
+            `waiting` until a worker of the runner takes it, and while an
+            agent works on a request of the change, then `running`, and `done`, `failed` or `cancelled` once
             it has ended.
         requested_by:
           $ref: "#/components/schemas/UserCard"
@@ -2472,7 +2505,7 @@ components:
         - `implement`: work the change's cards until they are done, or finish
           as failed with what blocks;
         - `archive`: archive the OpenSpec change, sync its specs and commit;
-          finishing it as done archives the change in Goalner;
+          the change stays open until a person archives it;
         - `reply`: read the comments posted since the last finished request
           on the change, and answer or revise. Created by people's comments.
 
@@ -2483,12 +2516,13 @@ components:
       properties:
         kind:
           type: string
-          enum: [phase, import, request, release, block, restart, merge]
+          enum: [phase, import, request, release, block, restart, reopen, merge]
           description: |
             A move to another phase, an import, a step of a request, the
             release of the change's agent, a block because the agent's
             context is full, a person's restart of exploring by changing
-            the idea in Exploring, or a merge asked for or ended.
+            the idea in Exploring, a person's reopening of the archived
+            change, or a merge asked for or ended.
         actor:
           description: Who did it. For a merge that is done or failed, who asked for it.
           $ref: "#/components/schemas/UserCard"

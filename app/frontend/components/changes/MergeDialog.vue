@@ -9,7 +9,7 @@ import { useMeStore } from "../../stores/me.ts"
 import { useUiStore } from "../../stores/ui.ts"
 import { t } from "../../i18n/index.ts"
 
-// Asks into which branch to merge an archived change's branch, and whether to
+// Asks into which branch to merge a change's branch, and whether to
 // squash it (spec web-client, "Merge dialog" and "Squash checkbox"), and says
 // what will happen, by the strategy the choice and the box give
 // (change-final-step-buttons design.md, decisions 4 to 6). The squash

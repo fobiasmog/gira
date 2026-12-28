@@ -4,7 +4,7 @@ import { ApiError } from "../api/client.ts"
 import { changesApi } from "../api/changes.ts"
 import { tasksApi, type NewTask } from "../api/tasks.ts"
 import { columnsApi } from "../api/columns.ts"
-import type { Board, Change, ChangeReference, Column, Id, Label, TaskCard, UserCard } from "../api/types.ts"
+import type { Board, Change, ChangeDetail, ChangeReference, Column, Id, Label, TaskCard, UserCard } from "../api/types.ts"
 import { useProjectsStore } from "./projects.ts"
 
 const byPosition = (a: { position: number | null }, b: { position: number | null }) => (a.position ?? 0) - (b.position ?? 0)
@@ -190,6 +190,13 @@ export const useBoardStore = defineStore("board", () => {
     return archived
   }
 
+  // Back among the open changes, which are newest first.
+  async function reopenChange(changeId: Id): Promise<ChangeDetail> {
+    const reopened = await changesApi.reopen(requireProject(), changeId)
+    changes.value = [reopened, ...changes.value.filter((open) => open.id !== changeId)].sort((a, b) => b.id - a.id)
+    return reopened
+  }
+
   // Keeps the board in step with changes made elsewhere (task page, keyboard
   // moves): a card that left the board is removed.
   function upsertCard(card: TaskCard) {
@@ -209,7 +216,7 @@ export const useBoardStore = defineStore("board", () => {
 
   return {
     projectId, columns, tasks, members, labels, change, changes, missingChange, tasksByColumn, memberById, labelById,
-    tasksIn, load, moveTask, moveColumn, addColumn, renameColumn, deleteColumn, createTask, createChange, archiveChange,
+    tasksIn, load, moveTask, moveColumn, addColumn, renameColumn, deleteColumn, createTask, createChange, archiveChange, reopenChange,
     upsertCard, removeTask,
   }
 })

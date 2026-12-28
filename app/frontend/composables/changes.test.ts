@@ -1,10 +1,10 @@
 import { mock, test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, mergeOpen, mergeStatus, mergeStrategy, nextStep, nothingLeftToMerge, PHASE_GROUP_ORDER, phaseGroups, refresher, sessionRunning,
-  statusLine, threadEntries, typedChangeName, unfinished,
+  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, canResolve, mergeOpen, mergeStatus, mergeStrategy, nextStep, PHASE_GROUP_ORDER, phaseGroups, refresher,
+  sessionRunning, statusLine, threadEntries, typedChangeName, unfinished,
 } from "./changes.ts"
-import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, Merge, MergeFailureReason, MergeState, ProjectAgent, UserCard, Workspace } from "../api/types.ts"
+import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, Merge, MergeFailureReason, MergeState, ProjectAgent, UserCard } from "../api/types.ts"
 
 const columns = [{ id: 1, done: false }, { id: 2, done: false }, { id: 3, done: true }]
 
@@ -125,7 +125,7 @@ test("the thread newest first: a comment comes before a history line of the same
 
 test("the next step for each phase: explore, propose, implement twice, then archive", () => {
   assert.deepEqual(
-    (["idea", "exploring", "proposed", "implementing", "done"] as const).map((phase) => nextStep(phase)),
+    (["idea", "exploring", "proposed", "implementing", "done"] as const).map((phase) => nextStep({ phase, specs_archived: false })),
     [
       { kind: "explore", label: "startExploring" },
       { kind: "propose", label: "writeProposal" },
@@ -134,6 +134,11 @@ test("the next step for each phase: explore, propose, implement twice, then arch
       { kind: "archive", label: "archiveAndSync" },
     ],
   )
+})
+
+test("the next step once the specs are archived: none in Done, and implementing again when a card is not done", () => {
+  assert.equal(nextStep({ phase: "done", specs_archived: true }), null)
+  assert.deepEqual(nextStep({ phase: "implementing", specs_archived: true }), { kind: "implement", label: "continueImplementing" })
 })
 
 const member: UserCard = { id: 1, name: "Ann", email_address: "ann@example.com", avatar_url: null, agent: false, deleted: false }
@@ -270,7 +275,6 @@ test("the refresh: runs every interval while set running and the page is visible
 })
 
 const mergeIn = (state: MergeState, commit: string | null = null) => ({ state, commit }) as Merge
-const workspace = { branch: "export-csv" } as Workspace
 const ARCHIVED = "2026-12-16T09:00:00Z"
 
 test("merge strategy: squash for a ticked box from either choice, and otherwise the choice", () => {
@@ -278,41 +282,34 @@ test("merge strategy: squash for a ticked box from either choice, and otherwise 
   assert.deepEqual([mergeStrategy("rebase", true), mergeStrategy("rebase", false)], ["squash", "rebase"])
 })
 
-test("a merge can be asked for on an archived change with a workspace and no open merge", () => {
-  const archived = { archived_at: ARCHIVED, base_branch: "main", workspace }
-  assert.equal(canMerge({ ...archived, merge: null }), true)
-  assert.equal(canMerge({ ...archived, merge: mergeIn("cancelled") }), true)
+test("a merge can be asked for on an open change with archived specs, no open request or merge, and something left", () => {
+  const ready = { archived_at: null, specs_archived: true, left_to_merge: true, request: null, merge: null }
+  assert.equal(canMerge(ready), true)
+  for (const state of ["done", "failed", "cancelled"] as const) assert.equal(canMerge({ ...ready, merge: mergeIn(state) }), true, state)
 
-  assert.equal(canMerge({ ...archived, archived_at: null, merge: null }), false)
-  assert.equal(canMerge({ ...archived, workspace: null, merge: null }), false)
+  assert.equal(canMerge({ ...ready, archived_at: ARCHIVED }), false)
+  assert.equal(canMerge({ ...ready, specs_archived: false }), false)
+  assert.equal(canMerge({ ...ready, left_to_merge: false }), false)
+  assert.equal(canMerge({ ...ready, request: request({ kind: "reply" }) }), false)
   for (const state of ["waiting", "running"] as const) {
     assert.equal(mergeOpen({ merge: mergeIn(state) }), true)
-    assert.equal(canMerge({ ...archived, merge: mergeIn(state) }), false)
+    assert.equal(canMerge({ ...ready, merge: mergeIn(state) }), false)
   }
 })
 
-test("nothing is left to merge once the branch is in the base branch, or gone; then no merge can be asked for", () => {
-  const archived = { archived_at: ARCHIVED, base_branch: "main", workspace }
-  const done = (target_branch: string, commit: string | null) => ({ ...mergeIn("done", commit), target_branch })
-  const failed = (reason: MergeFailureReason, target_branch = "main") => ({ ...mergeIn("failed"), target_branch, failure: { reason, files: [], detail: null } })
+test("conflicts can be resolved on an open change whose latest merge failed with one, while no request is open", () => {
+  const failed = (reason: MergeFailureReason) => ({ ...mergeIn("failed"), failure: { reason, files: [], detail: null } })
+  const conflict = { archived_at: null, request: null, merge: failed("conflict") }
 
-  for (const merge of [done("main", "a1b2c3d"), done("main", null), failed("branch_missing"), failed("branch_missing", "release")]) {
-    assert.equal(nothingLeftToMerge({ base_branch: "main", merge }), true)
-    assert.equal(canMerge({ ...archived, merge }), false)
-  }
-
-  const others = (["conflict", "target_missing", "uncommitted", "target_in_use", "error"] as const).map((reason) => failed(reason))
-  for (const merge of [null, mergeIn("cancelled"), done("release", "a1b2c3d"), done("release", null), ...others]) {
-    assert.equal(nothingLeftToMerge({ base_branch: "main", merge }), false)
-    assert.equal(canMerge({ ...archived, merge }), true)
-  }
+  assert.equal(canResolve(conflict), true)
+  assert.equal(canResolve({ ...conflict, archived_at: ARCHIVED }), false)
+  assert.equal(canResolve({ ...conflict, request: request({ kind: "reply" }) }), false)
+  for (const merge of [null, mergeIn("waiting"), mergeIn("done", "a1b2c3d"), failed("uncommitted")]) assert.equal(canResolve({ ...conflict, merge }), false)
 })
 
-test("merge status: waiting for archiving before the change is archived, and nothing for a merge done without a commit", () => {
-  assert.equal(mergeStatus({ archived_at: null, merge: mergeIn("waiting") }), "archiving")
-  assert.equal(mergeStatus({ archived_at: ARCHIVED, merge: mergeIn("waiting") }), "waiting")
-  assert.equal(mergeStatus({ archived_at: ARCHIVED, merge: mergeIn("done", "a1b2c3d") }), "done")
-  assert.equal(mergeStatus({ archived_at: ARCHIVED, merge: mergeIn("done") }), "nothing")
-  assert.equal(mergeStatus({ archived_at: null, merge: mergeIn("cancelled") }), "cancelled")
-  assert.equal(mergeStatus({ archived_at: ARCHIVED, merge: null }), "none")
+test("merge status: the merge's state, nothing for one done without a commit, and none without a merge", () => {
+  for (const state of ["waiting", "running", "failed", "cancelled"] as const) assert.equal(mergeStatus({ merge: mergeIn(state) }), state)
+  assert.equal(mergeStatus({ merge: mergeIn("done", "a1b2c3d") }), "done")
+  assert.equal(mergeStatus({ merge: mergeIn("done") }), "nothing")
+  assert.equal(mergeStatus({ merge: null }), "none")
 })

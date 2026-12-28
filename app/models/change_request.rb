@@ -13,6 +13,11 @@
 # its agent's agents row first (agents-can-switch-between-changes design.md,
 # decision 2). Refusals raise ActiveRecord::RecordInvalid with the errors on
 # the request.
+#
+# An archive request done means that the change's specs are archived
+# (Change#specs_archived?). The change itself stays open, with its agent,
+# until a person archives it (merge-conflict-agent-communications design.md,
+# decision 1).
 class ChangeRequest < ApplicationRecord
   KINDS = %w[explore propose implement archive reply].freeze
   # Kinds people ask for; reply requests come from comments only.
@@ -163,10 +168,9 @@ class ChangeRequest < ApplicationRecord
   end
 
   # Finishes a request that by took as done or failed, posting comment as
-  # by's (spec change-requests, "Finish a request"; decision 7). An archive
-  # request done archives the change. Otherwise a person's comment posted
-  # since the request was taken gets a reply request, asked for by the
-  # author of the newest one.
+  # by's (spec change-requests, "Finish a request"; decision 7). A person's
+  # comment posted since the request was taken gets a reply request, asked
+  # for by the author of the newest one.
   def finish!(by:, outcome:, comment:)
     change.project.with_lock do
       reload
@@ -179,9 +183,7 @@ class ChangeRequest < ApplicationRecord
       # Finished first, then its comment, as the thread reads them.
       close!(outcome, by:)
       posted.save!
-      if kind == "archive" && outcome == "done"
-        change.archive!(by:)
-      elsif (late = change.comments.kept.by_people.where("comments.created_at > ?", taken_at).order(created_at: :desc, id: :desc).first)
+      if (late = change.comments.kept.by_people.where("comments.created_at > ?", taken_at).order(created_at: :desc, id: :desc).first)
         change.requests.create!(kind: "reply", requested_by: late.author)
       end
       self

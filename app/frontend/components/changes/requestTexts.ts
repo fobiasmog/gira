@@ -1,4 +1,4 @@
-import type { Change, ChangeEvent, ProjectAgent } from "../../api/types.ts"
+import type { Change, ChangeEvent, Merge, ProjectAgent } from "../../api/types.ts"
 import { agentState, mergeStatus, type StatusLine, type WorkAtHand } from "../../composables/changes.ts"
 import { language, t } from "../../i18n/index.ts"
 import { formatDateTime } from "../../i18n/format.ts"
@@ -51,7 +51,7 @@ function mergeFacts({ merge, workspace }: Pick<Change, "merge" | "workspace">) {
 }
 
 // Where the latest merge of a change stands.
-export function mergeText(change: Pick<Change, "archived_at" | "merge" | "workspace">): string {
+export function mergeText(change: Pick<Change, "merge" | "workspace">): string {
   return t(`changePage.mergeStates.${mergeStatus(change)}`, mergeFacts(change))
 }
 
@@ -59,6 +59,19 @@ export function mergeText(change: Pick<Change, "archived_at" | "merge" | "worksp
 export function mergeFailureText(change: Pick<Change, "merge" | "workspace">): string {
   const failure = change.merge?.failure
   return failure ? t(`changePage.mergeFailures.${failure.reason}`, mergeFacts(change)) : ""
+}
+
+// Conflicting files named in the comment below, which has a length limit.
+const FILES_NAMED = 30
+
+// The comment that asks the change's agent to resolve the conflicts of merge
+// (spec web-client, "Resolve conflicts from the change page"), as Markdown.
+export function resolveComment({ target_branch, strategy, failure }: Merge): string {
+  const files = failure?.files ?? []
+  const listed = files.slice(0, FILES_NAMED).map((file) => `- \`${file.slice(0, 200)}\``)
+  if (files.length > FILES_NAMED) listed.push(`- ${t("changePage.resolveMore", { count: files.length - FILES_NAMED })}`)
+  const asked = t("changePage.resolveComment", { target: target_branch, way: t(`changePage.resolveWays.${strategy}`) })
+  return listed.length ? `${asked}\n\n${t("changePage.mergeFiles")}:\n\n${listed.join("\n")}` : asked
 }
 
 function mergeLine(event: ChangeEvent, name: string): string {
@@ -80,6 +93,7 @@ export function historyText(event: ChangeEvent): string {
     case "release": return t("changePage.releaseLine", { name, agent: event.agent ? personName(event.agent) : "" })
     case "block": return t("changePage.blockLine", { name })
     case "restart": return t("changePage.restartLine", { name })
+    case "reopen": return t("changePage.reopenLine", { name })
     case "merge": return mergeLine(event, name)
     case "request": {
       const step = t(`changePage.requestSteps.${event.step!}`)

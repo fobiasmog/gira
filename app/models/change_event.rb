@@ -2,13 +2,15 @@
 # add-change-conversation design.md, decision 4): a move to another phase, an
 # import with the paths of the files it brought, tasks.md included, the
 # release of the change's agent, which it names, a block for the agent's
-# full context (add-change-requests design.md, decisions 4 and 13), or a
+# full context (add-change-requests design.md, decisions 4 and 13), a
 # person's restart of exploring by editing the idea
-# (restart-exploring-on-idea-edit design.md, decision 2). Who made it is its
+# (restart-exploring-on-idea-edit design.md, decision 2), or a person's
+# reopening of the archived change (merge-conflict-agent-communications
+# design.md, decision 6). Who made it is its
 # actor. Being reported in Done is never an event, and requests
 # are history of their own (ChangeRequest).
 class ChangeEvent < ApplicationRecord
-  KINDS = %w[phase import release block restart].freeze
+  KINDS = %w[phase import release block restart reopen].freeze
 
   belongs_to :change
   belongs_to :actor, class_name: "User"

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets people ask for the next step of a change in Goalner, and lets a pool of agents take those steps, one agent per change from its first step until it is archived, so that no step has to be started from a terminal and the agent that asked a question gets its answer. An agent whose context fills up stops, and the change waits for people.
+Lets people ask for the next step of a change in Goalner, and lets a pool of agents take those steps, one agent per change from its first step until a person archives the change, after its specs are archived and its branch is merged, so that no step has to be started from a terminal and the agent that asked a question gets its answer. An agent whose context fills up stops, and the change waits for people.
 
 ## Requirements
 
@@ -226,7 +226,7 @@ A request found in steps 2 to 4 SHALL be marked as taken by the agent, and in st
 - **THEN** the returned request names `export-csv`, its phase, the base branch `main`, the session of Fish's stint and the workspace on "laptop"
 
 ### Requirement: Finish a request
-The agent that took a request SHALL be able to finish it as done or failed, with a comment of 1 to 10,000 characters that SHALL be posted on the change as the agent's comment. Finishing SHALL be refused with a validation error, changing nothing, when the request is not taken, was taken by someone else, or comes without a comment. Finishing an archive request as done SHALL archive the change (spec `changes`, "Archive a change") after the comment is posted. Otherwise, when a person commented on the change after the request was taken, finishing SHALL create a reply request asked for by the author of the newest such comment.
+The agent that took a request SHALL be able to finish it as done or failed, with a comment of 1 to 10,000 characters that SHALL be posted on the change as the agent's comment. Finishing SHALL be refused with a validation error, changing nothing, when the request is not taken, was taken by someone else, or comes without a comment. Finishing an archive request as done SHALL leave the change open, with its agent on it and its specs archived (spec `changes`, "Specs of a change archived"). When a person commented on the change after the request was taken, finishing SHALL create a reply request asked for by the author of the newest such comment.
 
 #### Scenario: Questions
 - **WHEN** agent Fish finishes the explore request of `export-csv` as done with the comment "Two questions before I write the proposal: …"
@@ -242,7 +242,7 @@ The agent that took a request SHALL be able to finish it as done or failed, with
 
 #### Scenario: Archive
 - **WHEN** Fish finishes the archive request of `export-csv` as done with the comment "Archived the OpenSpec change and synced its specs."
-- **THEN** the comment is posted on `export-csv`, `export-csv` is archived, and Fish is free
+- **THEN** the comment is posted on `export-csv`, `export-csv` is open and waiting for people, its specs are archived, and Fish is still on it
 
 #### Scenario: Cancelled meanwhile
 - **WHEN** a member cancelled the request that Fish took, and Fish then finishes it

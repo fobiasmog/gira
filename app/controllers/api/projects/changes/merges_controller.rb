@@ -1,8 +1,8 @@
-# Asks to merge an archived change's branch (spec change-merges, "Ask for a
+# Asks to merge a change's branch (spec change-merges, "Ask for a
 # merge" and "Merges that cannot be done"; merge-to-main-button design.md,
-# decision 2; change-final-step-buttons design.md, decision 1): into
-# target_branch, by strategy (squash, merge or rebase). An open change is
-# refused: archiving comes first.
+# decision 2; merge-conflict-agent-communications design.md, decision 2):
+# into target_branch, by strategy (squash, merge or rebase). Archiving its
+# specs comes first, and archiving the change last.
 #
 # For members' sessions only (403 for API tokens): agents have none, so they
 # cannot merge their own work. Not in the API document, and so no MCP tool.

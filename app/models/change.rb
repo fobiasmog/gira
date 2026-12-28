@@ -21,7 +21,7 @@
 # changes, in any project, and has at most one request in progress among
 # them (spec change-requests, "Agent of a change" and "Request in progress";
 # agents-can-switch-between-changes design.md, decisions 1 and 2). Picking,
-# releasing, blocking and archiving run under the project's lock.
+# releasing, blocking, archiving and reopening run under the project's lock.
 #
 # A change has a base branch, main for every change for now, and at most one
 # workspace on one runner (Workspace). The agent on it has a session for its
@@ -29,8 +29,11 @@
 # ends with the stint (add-runners-and-workspaces design.md, decisions 3 and
 # 8).
 #
-# People can have the branch of its workspace merged, when they archive the
-# change or later (ChangeMerge); at most one of its merges is open.
+# Once its specs are archived (#specs_archived?), people can have the branch
+# of its workspace merged (ChangeMerge); at most one of its merges is open.
+# Then a person archives it; while something is left to merge of an archived
+# change (#left_to_merge?), a person can reopen it (#reopen!;
+# merge-conflict-agent-communications design.md, decisions 1, 3 and 6).
 #
 # A project's open ideas have one order that people set (spec changes,
 # "Order of ideas"; sorting-ideas-on-changes-page design.md, decision 1): a
@@ -268,6 +271,46 @@ class Change < ApplicationRecord
     end
   end
 
+  # Whether an agent has archived the OpenSpec change and synced its specs
+  # (spec changes, "Specs of a change archived"): an archive request of the
+  # change was finished as done.
+  def specs_archived?
+    requests.exists?(kind: "archive", state: "done")
+  end
+
+  # Whether the branch of its workspace may hold work that is not merged
+  # (spec change-merges, "Whether something is left to merge").
+  def left_to_merge?
+    workspace.present? && latest_merge&.nothing_left.nil?
+  end
+
+  # Under the project's lock, opens an archived change again as by (spec
+  # changes, "Reopen a change"), so that its branch can be worked on and
+  # merged: with the phase it had, no agent, and its workspace active on the
+  # same runner, whose worker creates the worktree again when it is gone. A
+  # change with nothing left to merge, or whose name an open change has
+  # taken, is a validation error. An open change is left as it is.
+  def reopen!(by:)
+    project.with_lock do
+      reload
+      next unless archived?
+
+      errors.clear
+      errors.add(:base, :nothing_to_reopen) unless left_to_merge?
+      errors.add(:base, :name_reopened, name:) if project.project_changes.kept.exists?(name:)
+      raise ActiveRecord::RecordInvalid, self if errors.any?
+
+      begin
+        @reopening = true
+        update!(archived_at: nil, agent: nil, agent_taken_at: nil, agent_blocked_at: nil, agent_session_id: nil)
+      ensure
+        @reopening = false
+      end
+      workspace.update!(state: "active")
+      events.create!(kind: "reopen", actor: by)
+    end
+  end
+
   # Under the project's lock, gives the agent on the change a session for
   # its stint when it has none (spec agent-workspaces, "Session of a
   # stint"), as for a change it was on before sessions existed.
@@ -399,9 +442,10 @@ class Change < ApplicationRecord
       errors.add(:idea, :fixed) unless editable
     end
 
-    # Archiving itself is the last update of a change.
+    # Archiving itself is the last update of a change, unless #reopen! opens
+    # it again.
     def archived_changes_are_read_only
-      errors.add(:base, :archived) if archived_at_in_database.present?
+      errors.add(:base, :archived) if archived_at_in_database.present? && !@reopening
     end
 
     # An agent of the change's project that is not deleted.

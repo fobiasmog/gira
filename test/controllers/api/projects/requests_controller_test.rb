@@ -213,14 +213,15 @@ class Api::Projects::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "reply", "waiting", users(:one) ], change.reload.open_request.then { |r| [ r.kind, r.state, r.requested_by ] }
   end
 
-  test "archive: the comment is posted, the change is archived, and Fish is free" do
+  test "archive: the comment is posted, the change stays open, and Fish can go on to another" do
     change = create_change("export-csv", phase: "implementing")
     ask(change, "archive")
 
     finish claim(fish)["id"], headers: fish, outcome: "done", comment: "Archived the OpenSpec change and synced its specs."
 
     assert_response :ok
-    assert change.reload.archived?
+    assert_not change.reload.archived?
+    assert change.specs_archived?
     assert_equal "Archived the OpenSpec change and synced its specs.", change.comments.sole.body
     ask(create_change("fix-login"), "explore")
     assert_equal "fix-login", claim(fish).dig("change", "name")

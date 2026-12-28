@@ -123,8 +123,10 @@ class GoalnerWorkerOutputTest < ActiveSupport::TestCase
     @api.output_hang = false
   end
 
-  test "after an archive request: removing the change's workspace is printed, and not sent" do
+  test "after an archived change's request: removing its workspace is printed, and not sent" do
     pid = run_one("finish", kind: "archive")
+    wait_until("the request to be finished") { @api.finished.any? }
+    @api.archive(42)
     wait_until("the workspace to be removed") { @api.workspaces[42]&.fetch("state") == "removed" }
     wait_until("the run's end in the output") { ended_line?(12) }
     assert_equal 0, stop_worker(pid)

@@ -469,6 +469,136 @@ class ChangeTest < ActiveSupport::TestCase
     assert_equal [ "proposed" ], change.events.map(&:phase)
   end
 
+  # Specs of a change archived
+
+  test "specs archived: once an archive request is done, whatever comes after it, and in no other state" do
+    change = create_change("export-csv")
+    assert_not change.specs_archived?
+    %w[failed cancelled waiting].each { |state| change.requests.create!(kind: "archive", state:, requested_by: users(:one)) }
+    change.requests.create!(kind: "implement", state: "done", requested_by: users(:one))
+    assert_not change.specs_archived?
+
+    archive_specs(change)
+    change.requests.create!(kind: "archive", state: "failed", requested_by: users(:one))
+
+    assert change.specs_archived?
+    assert_equal "idea", change.reload.phase
+  end
+
+  # Reopen a change
+
+  # export-csv, archived in Done with its specs archived and Fish on it, and
+  # with a workspace on laptop in state.
+  def archived_change(state: "active", failed: true)
+    fish = create_agent(@project, name: "Fish").user
+    @laptop ||= Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    change = create_change("export-csv")
+    create_task("Card", change:, status: statuses(:goal_done))
+    change.update!(phase: "implementing", agent: fish, agent_taken_at: Time.current, agent_session_id: SecureRandom.uuid)
+    archive_specs(change)
+    Workspace.create!(change:, runner: @laptop, path: "/w/export-csv", branch: "export-csv", base_branch: "main")
+    merge = { strategy: "squash", target_branch: "main", requested_by: users(:one), taken_at: Time.current, finished_at: Time.current }
+    change.merges.create!(**merge, **(failed ? { state: "failed", failure_reason: "conflict" } : { state: "done" }))
+    change.archive!(by: users(:one))
+    change.workspace.mark!(state) unless state == "active"
+    change
+  end
+
+  test "reopen after a conflict: open in Done with no agent, its specs still archived, and it takes comments and a merge" do
+    change = archived_change
+
+    change.reopen!(by: users(:two))
+
+    change = Change.find(change.id)
+    assert_not change.archived?
+    assert_equal [ "done", nil, nil, nil, nil ],
+      [ change.phase_reported, change.agent, change.agent_taken_at, change.agent_blocked_at, change.agent_session_id ]
+    assert change.specs_archived?
+    assert_equal [ 1, 1 ], [ change.tasks.count, change.merges.count ]
+    comment = change.comments.create!(author: users(:one), body: "Resolve the conflict.")
+    assert_equal "waiting", ChangeMerge.ask!(change:, strategy: "squash", target_branch: "main", by: users(:one)).state
+    assert_equal "reply", change.ask_reply_after(comment).kind
+    assert_equal [ [ "reopen", users(:two) ] ], change.events.map { |event| [ event.kind, event.actor ] }
+  end
+
+  test "reopened: any free agent of the runner takes the next request, with a new session and the earlier workspace" do
+    change = archived_change(state: "removed").tap { |each| each.reopen!(by: users(:one)) }
+    session = change.agent_session_id
+    heron = create_agent(@project, name: "Heron").user
+    change.requests.create!(kind: "reply", requested_by: users(:one))
+
+    assert_nil ChangeRequest.take!(project: @project, agent: heron, runner: Runner.issue(user: users(:one), name: "desktop").tap(&:save!))
+    taken = ChangeRequest.take!(project: @project, agent: heron, runner: @laptop).change
+
+    assert_equal [ heron, "/w/export-csv", "export-csv" ], [ taken.agent, taken.workspace.path, taken.workspace.branch ]
+    assert taken.agent_session_id.present?
+    assert_not_equal session, taken.agent_session_id
+  end
+
+  test "reopen: the workspace is active again, whether it was active, kept or removed, and no longer to remove" do
+    %w[active kept removed].each do |state|
+      change = archived_change(state:)
+      workspace = change.workspace
+
+      change.reopen!(by: users(:one))
+
+      assert_equal [ "active", "/w/export-csv", "export-csv", @laptop ], [ workspace.reload.state, workspace.path, workspace.branch, workspace.runner ], state
+      assert_empty @laptop.workspaces.to_remove
+      change.archive!
+      workspace.mark!("removed")
+    end
+  end
+
+  test "reopening an open change leaves it as it is, its agent included" do
+    change = archived_change.tap { |each| each.reopen!(by: users(:one)) }
+    fish = create_agent(@project, name: "Heron").user
+    change.pick_agent!(fish)
+
+    change.reopen!(by: users(:two))
+
+    assert_equal fish, change.reload.agent
+    assert_equal 1, change.events.count
+  end
+
+  test "merged, or never worked on: not reopened, and nothing changes" do
+    merged = archived_change(failed: false)
+    never = create_change("add-tags").tap(&:archive!)
+
+    [ merged, never ].each do |change|
+      error = assert_raises(ActiveRecord::RecordInvalid) { change.reopen!(by: users(:one)) }
+      assert error.record.errors.of_kind?(:base, :nothing_to_reopen)
+      assert_equal [ "У этого изменения нечего сливать, поэтому оно остаётся в архиве" ],
+        I18n.with_locale(:ru) { assert_raises(ActiveRecord::RecordInvalid) { change.reload.reopen!(by: users(:one)) }.record.errors[:base] }
+      assert change.reload.archived?
+      assert_empty change.events
+    end
+  end
+
+  test "name taken by an open change: not reopened, the error names it, and nothing changes" do
+    change = archived_change(state: "removed")
+    create_change("export-csv")
+
+    error = assert_raises(ActiveRecord::RecordInvalid) { change.reopen!(by: users(:one)) }
+
+    assert_equal [ "Another open change is named export-csv; archive it first" ], error.record.errors[:base]
+    assert change.reload.archived?
+    assert_equal "removed", change.workspace.state
+    assert_empty change.events
+  end
+
+  test "an idea that is reopened goes first in the order of ideas" do
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    old = create_change("old-idea")
+    Workspace.create!(change: old, runner: laptop, path: "/w/old-idea", branch: "old-idea", base_branch: "main")
+    old.archive!
+    newer = create_change("newer-idea")
+
+    old.reopen!(by: users(:one))
+
+    assert_equal [ old, newer ], @project.project_changes.ideas.to_a
+    assert_equal [ 0, 1 ], @project.project_changes.ideas.pluck(:position)
+  end
+
   # Change history
 
   test "phase moves are recorded with who made them and when, oldest first" do

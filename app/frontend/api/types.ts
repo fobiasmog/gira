@@ -271,10 +271,11 @@ export interface ChangeAgent {
 
 // One line of a change's history: a phase move, an import with the files it
 // brought, tasks.md included, a step of a request, the release of the
-// change's agent, a block because the agent's context is full, or a
-// person's restart of exploring by editing the idea.
+// change's agent, a block because the agent's context is full, a person's
+// restart of exploring by editing the idea, or a person's reopening of the
+// archived change.
 export interface ChangeEvent {
-  kind: "phase" | "import" | "request" | "release" | "block" | "restart" | "merge"
+  kind: "phase" | "import" | "request" | "release" | "block" | "restart" | "reopen" | "merge"
   // For a merge that is done or failed, who asked for it.
   actor: UserCard
   phase: ChosenPhase | null
@@ -302,6 +303,10 @@ export interface ChangeFile {
 // (null until the first).
 export interface ChangeDetail extends Change {
   idea: string | null
+  // Whether an agent has archived the OpenSpec change and synced its specs.
+  specs_archived: boolean
+  // Whether its branch may hold work that is not merged.
+  left_to_merge: boolean
   imported_by: UserCard | null
   imported_at: Timestamp | null
   tasks_text: string | null

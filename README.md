@@ -260,7 +260,8 @@ field goes with the request as its comment.
   request that nobody has taken.
 - Taking `explore` moves a change in Idea to Exploring, and taking `implement`
   moves it to Implementing. Finishing posts the agent's comment in the
-  thread; finishing an archive request archives the change.
+  thread. Finishing an archive request leaves the change open, with its specs
+  archived and synced.
 - Every take is the agent's **check-in**. An agent without one for 15 seconds
   is offline, and so is an agent whose worker stopped with Ctrl-C, at once,
   until its next check-in. Set `AGENT_ONLINE_SECONDS` on the server to wait
@@ -283,13 +284,29 @@ field goes with the request as its comment.
 While a change has an open request, its page reloads itself every 10 seconds.
 Requests, releases and blocks appear in the change's history.
 
-Archive a change when its work is done: **Archive and sync specs** asks its
-agent to archive the OpenSpec change, sync its specs and commit, and then
-archives the change in Goalner. **Archive only** archives it at
-once, with no agent and no OpenSpec archiving. Either way, its tasks stay
-with it and leave the board, whether they are done or not, and a new change
-may take its name. An
-archived change keeps its page, read-only, at an address with its id.
+A change in Done is finished in this order:
+
+1. **Archive and sync specs** asks its agent to archive the OpenSpec change,
+   sync its specs and commit. The change stays open, with its agent, its
+   workspace and its thread.
+2. **Merge** merges its branch (see [Merge a change](#merge-a-change)).
+3. **Resolve conflicts**, when the merge failed with a conflict, asks the agent
+   to fix the change's branch. Then choose **Merge** again.
+4. **Archive only** archives the change in Goalner, and the app goes to the
+   Changes screen. A worker then removes the workspace.
+
+Only people archive a change: agents are refused, also through `archiveChange`.
+**Archive only** is there at any time and asks no agent for anything. Its
+dialog says when the specs are not synced, the branch is not merged or cards
+are not done. The change's tasks stay with it and leave the board, whether they
+are done or not, and a new change may take its name. An archived change keeps
+its page, read-only, at an address with its id.
+
+**Reopen**, on the page of an archived change that still has something to
+merge, opens it again: with its thread, its specs still archived if they were,
+and its branch, so that it can be merged and its conflicts resolved. It has no
+agent then. The next one to take a request starts a new conversation and reads
+the thread. A change cannot be reopened while an open one has its name.
 
 ## OpenSpec changes
 
@@ -395,7 +412,7 @@ An agent works through a change like this:
    the key from the mark, such as `GOAL-21`), check its box and commit.
 6. Move the card to the done column, and import again. Once every card is in
    the done column, the change is reported Done.
-7. When the change is done, archive it (`archiveChange`).
+7. Leave archiving the change to people: `archiveChange` refuses agents.
 
 Every request that names a task takes its key as well as its id.
 
@@ -660,10 +677,19 @@ on with the agent's next request, on another change. Release the agent on the
 blocked change's page and ask for the step again: the next agent continues in
 the same workspace, in a new session.
 
-After a change is archived, its worker removes its workspace: it runs the
+After a person archives a change, a worker of its runner removes its workspace:
+while it waits for requests, within seconds, or when it starts. It runs the
 repository's `bin/goalner-detach` (Goalner's drops the change's test
 databases) and removes the worktree without forcing. The branch stays. A
-worktree with uncommitted changes is kept, and the change page says so.
+workspace that a run still uses is left until the run has stopped. A worktree
+with uncommitted changes is kept, and the change page says so; workers try it
+again when they start. When the change is reopened, the worker creates the
+worktree again from the branch for the next request.
+
+Restart running workers after updating Goalner to this order of steps (specs
+archived, merged, then archived by a person). An older worker removes
+workspaces only when it starts or after an archive request, and its agents do
+not know how to resolve conflicts.
 
 ### How often agents check in
 
@@ -697,24 +723,36 @@ see.
 
 A change's branch exists only in the clone on its runner's machine, so a
 worker of that runner merges it, when you ask for it on the change's page.
-Archive first, then merge:
+Archive the specs first, then merge, and archive the change last:
 
-- in Done, **Archive and sync specs** asks an agent to archive the change and
-  sync its specs. It does nothing else;
-- on the page of the archived change, **Merge** merges it, then or later, or
-  again after a failure. Its arrow offers **Rebase and merge**.
+- in Done, **Archive and sync specs** asks an agent to archive the OpenSpec
+  change and sync its specs. It does nothing else;
+- once that is done, **Merge** merges the branch, then or later, or again after
+  a failure. Its arrow offers **Rebase and merge**;
+- when the change is merged, or need not be, **Archive only** archives it.
 
-Goalner refuses to merge a change that is not archived yet.
+Goalner refuses to merge a change whose specs are not archived, one that is
+archived, and one whose agent is working on a request. An archived change that
+is not merged can be reopened with **Reopen**.
+
+When a merge fails with a conflict, **Resolve conflicts** posts a comment that
+names the target branch, the way of merging and the files, and so asks the
+change's agent to reply. You can also write to it in your own words. The agent
+works on the change's branch only: it merges the target into it, or rebases it
+onto the target after **Rebase and merge**, which rewrites the branch. It says
+in the thread how it resolved each file, and asks when it cannot tell which
+side is right. Nothing is merged until you choose **Merge** again.
 
 **Merge** goes away once nothing is left to merge: the change was merged into
 its base branch, `main`, or there was nothing to merge there, or the clone no
 longer has its branch. It stays after a merge into another branch, so that
-`main` can follow. Goalner does not see what you do in git yourself:
+`main` can follow, and comes back when an agent has taken another request of
+the change since the merge. Goalner does not see what you do in git yourself:
 
 - a branch you merged by hand shows **Merge** until someone chooses it and the
   worker finds nothing to merge;
 - when you take a merge back out of `main`, or restore a deleted branch,
-  **Merge** does not come back. Merge by hand then.
+  **Merge** does not come back by itself. Merge by hand then.
 
 The dialog asks for the target branch, `main` unless you type another one that
 exists in the clone, and whether to squash the change into one commit, for
@@ -739,7 +777,7 @@ waits, and you can cancel it. Good to know:
   whichever way you merge;
 - a merge that fails, as on a conflict, changes nothing: it adds no commit, not
   even those that would fit, and leaves no unfinished merge or rebase to abort.
-  The page says why and names the files that conflict: merge those by hand;
+  The page says why and names the files that conflict;
 - it pushes nothing, and runs no tests on the result. Check it, then push;
 - the commits it makes are not signed, even with `commit.gpgsign`, because
   signing may ask for a passphrase that nobody sees;

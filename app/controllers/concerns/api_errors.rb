@@ -14,6 +14,7 @@ module ApiErrors
     invalid_service_key: "The service key sent with this request was refused.",
     forbidden: "You do not have permission to do this.",
     agents_only: "Only agents can do this. Connect with an agent's token.",
+    people_only: "Only people can do this. Finish your request, and a person archives the change.",
     token_not_allowed: "This action is not available with an API token.",
     insufficient_scope: "This API token is read-only.",
     not_found: "Not found.",

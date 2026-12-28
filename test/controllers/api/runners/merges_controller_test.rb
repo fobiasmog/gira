@@ -12,7 +12,7 @@ class Api::Runners::MergesControllerTest < ActionDispatch::IntegrationTest
     @desktop = Runner.issue(user: users(:one), name: "desktop").tap(&:save!)
     @change = @project.project_changes.create!(name: "export-csv")
     Workspace.create!(change: @change, runner: @laptop, path: "/home/bob/goalner/workspaces/GOAL/export-csv", branch: "export-csv", base_branch: "main")
-    @change.archive!
+    archive_specs(@change)
     @merge = ChangeMerge.ask!(change: @change, strategy: "squash", target_branch: "main", by: users(:one))
   end
 

@@ -235,6 +235,8 @@ en:
             base:
               archived: Archived changes cannot be changed
               not_an_idea: Only open ideas have a place in the order of ideas
+              nothing_to_reopen: Nothing is left to merge of this change, so it stays archived
+              name_reopened: "Another open change is named %{name}; archive it first"
               before_or_after: Name either the idea to go before or the one to go after
             idea:
               fixed: is fixed once exploring starts; write in the thread instead
@@ -251,7 +253,9 @@ en:
         change_merge:
           attributes:
             base:
-              not_archived: "Archive the change first: only an archived change can be merged"
+              archived: "This change is archived: reopen it first"
+              specs_not_archived: "Archive and sync the specs first: the merge takes them along"
+              agent_at_work: An agent is working on this change; wait until it has finished
               open_merge: This change already has a merge that has not ended
               merged: "This change is already merged into %{branch}"
               branch_gone: The runner's clone no longer has this change's branch

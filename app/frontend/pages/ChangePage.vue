@@ -16,7 +16,7 @@ import ChangeWorkspace from "../components/changes/ChangeWorkspace.vue"
 import ChangeLog from "../components/changes/ChangeLog.vue"
 import ChangeMerge from "../components/changes/ChangeMerge.vue"
 import MergeDialog from "../components/changes/MergeDialog.vue"
-import { agentOption, historyText, statusText } from "../components/changes/requestTexts.ts"
+import { agentOption, historyText, resolveComment, statusText } from "../components/changes/requestTexts.ts"
 import { changesApi, type ChangeFields } from "../api/changes.ts"
 import { activeAgents, agentsApi } from "../api/agents.ts"
 import { tasksApi } from "../api/tasks.ts"
@@ -41,7 +41,7 @@ import { formatDate, formatDateTime } from "../i18n/format.ts"
 // import) and Log (the output of its requests). Phases move with the steps
 // agents take, and through the API; the page offers no phase menu. While a
 // request is open the page reloads the change, its thread and the agents. An
-// archived change's page is read-only.
+// archived change's page is read-only, but may offer to reopen it.
 const props = defineProps<{ projectId: number; changeRef: string }>()
 const route = useRoute()
 const router = useRouter()
@@ -142,7 +142,9 @@ async function refresh() {
 
 const agentsById = computed(() => new Map(agents.value.map((agent) => [agent.id, agent])))
 const status = computed(() => (change.value ? statusLine(change.value, agentsById.value) : null))
-const askable = computed(() => (change.value && canAskStep(change.value) ? nextStep(change.value.phase) : null))
+const askable = computed(() => (change.value && canAskStep(change.value) ? nextStep(change.value) : null))
+// In Done, with nothing more to ask an agent for as a step.
+const specsArchived = computed(() => change.value?.phase === "done" && change.value.specs_archived)
 const agentOn = computed(() => (change.value?.agent?.on ? change.value.agent.user : null))
 // The agent whose worker runs the change's session now, for the workspace's
 // note (spec web-client, "Note on a running session").
@@ -318,7 +320,7 @@ function jumpToNewest() {
 }
 
 const EVENT_ICONS: Record<ChangeEvent["kind"], IconName> = {
-  phase: "flag", import: "description", request: "robot", release: "logout", block: "close", restart: "undo", merge: "link",
+  phase: "flag", import: "description", request: "robot", release: "logout", block: "close", restart: "undo", reopen: "restore_from_trash", merge: "link",
 }
 
 const eventKey = (at: number, event: ChangeEvent) => `event-${at}-${event.kind}-${event.phase}-${event.step}-${event.state}`
@@ -431,26 +433,49 @@ function onTabKey(event: KeyboardEvent) {
 // While an agent works on a request, its output may grow.
 const live = computed(() => change.value?.request?.state === "taken")
 
-// Archive
+// Archive and reopen (spec web-client, "Changes screen after archiving" and
+// "Reopen from the change page"; merge-conflict-agent-communications
+// design.md, decision 8)
 
+// The changes screen takes the page's place in the browser's history, so
+// that going back does not lead to the page of the open change.
 async function archive() {
   const current = change.value!
-  // Opened by its id, the change keeps its address when archived, so the page
-  // has to load it again itself (double-archive-dialog design.md, decision 4).
-  const openedById = props.changeRef === String(current.id)
-  const archived = board.projectId === props.projectId
-    ? await board.archiveChange(current.id)
-    : await changesApi.archive(props.projectId, current.id)
+  if (board.projectId === props.projectId) await board.archiveChange(current.id)
+  else await changesApi.archive(props.projectId, current.id)
   ui.toast(t("changes.archived", { name: current.name }))
-  await router.replace(changeLocation(props.projectId, archived))
-  if (openedById) await load([props.projectId, props.changeRef])
+  await router.replace({ name: "changes", params: { pid: props.projectId } })
 }
 
-// Merging the change's branch (spec web-client, "Merge dialog" and "Merge an
-// archived change"; merge-to-main-button design.md, decision 9): once the
-// change is archived, from the merge panel. Archiving comes first, with the
-// plain "Archive and sync specs" (change-final-step-buttons design.md,
-// decisions 1 and 3).
+const reopening = ref(false)
+
+async function reopen() {
+  const current = change.value!
+  if (reopening.value) return
+  reopening.value = true
+  try {
+    const reopened = board.projectId === props.projectId
+      ? await board.reopenChange(current.id)
+      : await changesApi.reopen(props.projectId, current.id)
+    ui.toast(t("changePage.reopened", { name: reopened.name }))
+    const address = changeLocation(props.projectId, reopened)
+    // A change whose name is all digits keeps its address, by its id.
+    if (router.resolve(address).params.change === props.changeRef) await load([props.projectId, props.changeRef])
+    else await router.replace(address)
+  } catch (error) {
+    // A refusal says why: nothing is left to merge, or the name is taken.
+    const refusal = error instanceof ApiError && error.status === 422 ? error.fields.base?.[0] : undefined
+    if (refusal) ui.toast(refusal, "error")
+    else ui.fail(error)
+  } finally {
+    reopening.value = false
+  }
+}
+
+// Merging the change's branch (spec web-client, "Merge dialog" and "Merge a
+// change"; merge-to-main-button design.md, decision 9): once its specs are
+// archived, from the merge panel. Archiving the change comes last
+// (merge-conflict-agent-communications design.md, decisions 2 and 8).
 
 function openMergeDialog(choice: MergeChoice) {
   mergeChoice.value = choice
@@ -473,6 +498,26 @@ async function saveSquash(squash: boolean) {
     await me.update({ squash_merges: squash })
   } catch (error) {
     ui.fail(error)
+  }
+}
+
+// Asks the change's agent to resolve the conflicts of the latest merge, with
+// a comment of its own: the comment field keeps its text
+// (merge-conflict-agent-communications design.md, decision 4).
+const resolving = ref(false)
+
+async function resolveConflicts() {
+  const merge = change.value?.merge
+  if (!merge || resolving.value) return
+  resolving.value = true
+  try {
+    await changesApi.addComment(props.projectId, change.value!.id, resolveComment(merge), [])
+    ui.toast(t("changePage.resolveAsked"))
+    await reload()
+  } catch (error) {
+    ui.fail(error)
+  } finally {
+    resolving.value = false
   }
 }
 
@@ -526,9 +571,14 @@ async function cancelMerge() {
           <AppIcon name="archive" :size="20" />{{ t("changes.archive") }}
         </button>
       </div>
-      <p v-else class="notice row change-header__archived">
-        <AppIcon name="archive" :size="20" />{{ t("changePage.archivedNotice", { date: formatDate(language, change.archived_at!) }) }}
-      </p>
+      <div v-else class="change-header__actions">
+        <p class="notice row change-header__archived">
+          <AppIcon name="archive" :size="20" />{{ t("changePage.archivedNotice", { date: formatDate(language, change.archived_at!) }) }}
+        </p>
+        <button v-if="change.left_to_merge" type="button" class="button button--secondary" :disabled="reopening" @click="reopen">
+          {{ t("changePage.reopen") }}
+        </button>
+      </div>
     </header>
 
     <section v-if="isOpen" class="change-request panel" aria-labelledby="change-request">
@@ -547,6 +597,7 @@ async function cancelMerge() {
           </label>
           {{ t("changePage.willTakeIt") }}
         </p>
+        <p v-if="specsArchived" class="change-request__specs"><AppIcon name="check_circle" :size="18" />{{ t("changePage.specsArchived") }}</p>
       </div>
       <div class="change-request__actions">
         <template v-if="askable">
@@ -558,7 +609,14 @@ async function cancelMerge() {
       </div>
     </section>
 
-    <ChangeMerge v-if="change.merge || (!isOpen && change.workspace)" :change="change" @merge="openMergeDialog" @cancel="cancelMerge" />
+    <ChangeMerge
+      v-if="change.merge || (isOpen && change.specs_archived && change.workspace)"
+      :change="change"
+      :resolving="resolving"
+      @merge="openMergeDialog"
+      @cancel="cancelMerge"
+      @resolve="resolveConflicts"
+    />
 
     <ChangeWorkspace v-if="change.workspace" :workspace="change.workspace" :session="change.agent?.session_id" :running-by="sessionRunBy" />
 
@@ -736,9 +794,10 @@ async function cancelMerge() {
   padding: var(--space-3) var(--space-5);
 }
 
-.change-request__status { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 12rem; }
+.change-request__status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 12rem; }
 .change-request__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .change-request__pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.change-request__specs { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
 .change-request__pick select { inline-size: auto; max-inline-size: 20rem; }
 
 .change-header {

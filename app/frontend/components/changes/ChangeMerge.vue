@@ -2,18 +2,20 @@
 import { computed, ref } from "vue"
 import AppIcon from "../ui/AppIcon.vue"
 import SplitButton from "../ui/SplitButton.vue"
-import type { Change } from "../../api/types.ts"
-import { canMerge, MERGE_CHOICES, type MergeChoice } from "../../composables/changes.ts"
+import type { ChangeDetail } from "../../api/types.ts"
+import { canMerge, canResolve, MERGE_CHOICES, type MergeChoice } from "../../composables/changes.ts"
 import { t } from "../../i18n/index.ts"
 import { mergeFailureText, mergeText } from "./requestTexts.ts"
 
 // The latest merge of a change's branch (spec web-client, "State of a merge
 // on the change page", "Follow and cancel a merge on the change page" and
-// "Merge an archived change"): where it stands, why it failed with the files
-// that conflict and what git said, and its actions: cancelling one that
-// waits, and on an archived change asking for one.
-defineProps<{ change: Change }>()
-const emit = defineEmits<{ merge: [choice: MergeChoice]; cancel: [] }>()
+// "Merge a change"): where it stands, why it failed with the files that
+// conflict and what git said, and its actions: cancelling one that waits, and
+// on an open change whose specs are archived asking for one, or asking the
+// agent to resolve the conflicts of the last one (spec web-client, "Resolve
+// conflicts from the change page"). resolving: that is being asked for.
+defineProps<{ change: ChangeDetail; resolving: boolean }>()
+const emit = defineEmits<{ merge: [choice: MergeChoice]; cancel: []; resolve: [] }>()
 
 const choice = ref<MergeChoice>("merge")
 const choices = computed(() => MERGE_CHOICES.map((value) => ({ value, label: t(`changePage.mergeOnly.${value}`) })))
@@ -29,6 +31,9 @@ const choices = computed(() => MERGE_CHOICES.map((value) => ({ value, label: t(`
       </p>
       <button v-if="change.merge?.state === 'waiting'" type="button" class="button button--secondary" @click="emit('cancel')">
         {{ t("changePage.cancelMerge") }}
+      </button>
+      <button v-if="canResolve(change)" type="button" class="button button--secondary" :disabled="resolving" @click="emit('resolve')">
+        {{ t("changePage.resolveConflicts") }}
       </button>
       <SplitButton v-if="canMerge(change)" v-model="choice" :choices="choices" :menu-label="t('changePage.mergeWays')" @press="emit('merge', choice)" />
     </div>

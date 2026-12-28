@@ -34,6 +34,9 @@ export const changesApi = {
   // The idea, while the change is in Idea, and the phase.
   update: (projectId: Id, ref: Id | string, fields: ChangeFields) => api.patch<ChangeDetail>(one(projectId, ref), fields),
   archive: (projectId: Id, ref: Id | string) => api.post<Change>(`${one(projectId, ref)}/archival`),
+  // Opens an archived change that still has something to merge (spec changes,
+  // "Reopen a change").
+  reopen: (projectId: Id, ref: Id | string) => api.post<ChangeDetail>(`${one(projectId, ref)}/reopening`),
   // Moves an open idea just before or just after another open idea, by id
   // (spec changes, "Move an idea in the order").
   place: (projectId: Id, ref: Id | string, neighbour: IdeaNeighbour) => api.put<Change>(`${one(projectId, ref)}/placement`, neighbour),
@@ -41,7 +44,8 @@ export const changesApi = {
   askStep: (projectId: Id, ref: Id | string, kind: AskableKind, comment = "") =>
     api.post<ChangeRequest>(`${one(projectId, ref)}/requests`, comment.trim() ? { kind, comment } : { kind }),
   cancelRequest: (projectId: Id, requestId: Id) => api.post<ChangeRequest>(`/projects/${projectId}/requests/${requestId}/cancellation`),
-  // Asks to merge an archived change's branch (spec change-merges).
+  // Asks to merge the branch of a change whose specs are archived (spec
+  // change-merges).
   merge: (projectId: Id, ref: Id | string, fields: MergeFields) => api.post<Merge>(`${one(projectId, ref)}/merges`, fields),
   cancelMerge: (projectId: Id, mergeId: Id) => api.post<Merge>(`/projects/${projectId}/merges/${mergeId}/cancellation`),
   // The requests that have output, newest first (spec run-logs, "Read output").

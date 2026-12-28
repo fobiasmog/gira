@@ -770,7 +770,11 @@ class ChangePageTest < ApplicationSystemTestCase
     end
   end
 
-  test "archive from the page: the page shows the archived change by its id" do
+  # Changes screen after archiving
+
+  def changes_path = "/app/projects/#{@project.id}/changes"
+
+  test "archive from the page: the changes screen lists the change under the archived ones, with a message and no dialog" do
     change = @project.project_changes.create!(name: "fix-login")
     visit_change("fix-login")
 
@@ -778,17 +782,18 @@ class ChangePageTest < ApplicationSystemTestCase
     within("dialog[open]") { click_button "Archive only" }
 
     assert_text "“fix-login” was archived"
-    assert_current_path page_path(change.id)
-    assert_text "This change was archived on"
+    assert_current_path changes_path
     assert_no_open_dialog
+    assert_no_selector ".change", text: "fix-login"
+    find("summary", text: "Archived changes (1)").click
+    assert_selector ".archived-change", text: "fix-login"
     assert change.reload.archived?
   end
 
-  # The address stays the same, so nothing else makes the page load the change
-  # again (double-archive-dialog design.md, decision 4).
-  test "archive from the page opened by its id: it shows the archived change, its saved idea and the cancelled request" do
+  test "archive from the page opened by its id, with an idea being edited: going back does not show the change as open" do
     change = @project.project_changes.create!(name: "fix-login", idea: "People cannot sign in")
     ask(change, "explore")
+    visit changes_path
     visit_change(change.id)
     within(request_area) { assert_button "Cancel request" }
     click_button "Edit idea"
@@ -796,17 +801,90 @@ class ChangePageTest < ApplicationSystemTestCase
 
     click_button "Archive only"
     within("dialog[open]") { click_button "Archive only" }
+    assert_text "“fix-login” was archived"
+    assert_current_path changes_path
+    assert_equal [ true, "People cannot sign in" ], change.reload.then { |archived| [ archived.archived?, archived.idea ] }
 
+    go_back
+    # The browser may bring the screen back as it was; its next refresh puts it right.
+    using_wait_time(20) { assert_selector "summary", text: "Archived changes (1)" }
+    assert_no_selector ".change", text: "fix-login"
+    assert_no_button "Archive only"
+
+    visit_change(change.id)
     assert_text "This change was archived on"
-    assert_current_path page_path(change.id)
-    assert_no_open_dialog
     within(idea_section) { assert_text "People cannot sign in" }
     within(thread) { assert_text "User One cancelled" }
-    assert_no_field "Idea"
     assert_no_field "Comment"
     assert_no_button "Archive only"
     assert_no_button "Cancel request"
-    assert_equal [ true, "People cannot sign in" ], change.reload.then { |archived| [ archived.archived?, archived.idea ] }
+  end
+
+  test "archiving while the server cannot be reached: the dialog stays open with an error, and the change stays open" do
+    change = @project.project_changes.create!(name: "fix-login")
+    visit_change("fix-login")
+    execute_script(<<~JS)
+      const send = window.fetch
+      window.fetch = (url, options) => String(url).includes("/archival") ? Promise.reject(new TypeError("offline")) : send(url, options)
+    JS
+
+    click_button "Archive only"
+    within("dialog[open]") { click_button "Archive only" }
+
+    assert_selector ".toast", text: /connection|network|offline/i
+    assert_selector "dialog[open]", text: "Archive only: “fix-login”"
+    assert_current_path page_path("fix-login")
+    assert_not change.reload.archived?
+  end
+
+  # Archiving a change: what the dialog says
+
+  NOT_SYNCED = "No agent is asked: the OpenSpec change is not archived and its specs are not synced."
+
+  test "last step: with the specs archived and the branch merged, the dialog warns of nothing" do
+    change = ready_change
+    ask_merge(change)
+    finish_merge(outcome: "done", commit: MERGED)
+    visit_change "export-csv"
+
+    click_button "Archive only"
+
+    within("dialog[open]") do
+      assert_text "“export-csv” leaves the board, and its tasks stay with it."
+      assert_no_text NOT_SYNCED
+      assert_no_text "not merged"
+      click_button "Archive only"
+    end
+    assert_text "“export-csv” was archived"
+    assert change.reload.archived?
+  end
+
+  test "not merged: after a conflict the dialog says that the branch has work that is not merged, and the change can still be archived" do
+    change = failed_merge
+    visit_change "export-csv"
+
+    click_button "Archive only"
+
+    within("dialog[open]") do
+      assert_text "The branch export-csv has work that is not merged."
+      assert_text "Its worktree on laptop is removed, and the branch stays."
+      assert_no_text NOT_SYNCED
+      click_button "Archive only"
+    end
+    assert_text "“export-csv” was archived"
+    assert change.reload.archived?
+  end
+
+  test "specs not archived and not merged: the dialog says both" do
+    done_change
+    visit_change "export-csv"
+
+    click_button "Archive only"
+
+    within("dialog[open]") do
+      assert_text "The branch export-csv has work that is not merged."
+      assert_text NOT_SYNCED
+    end
   end
 
   # Confirmations on the change page (double-archive-dialog design.md,
@@ -1379,7 +1457,8 @@ class ChangePageTest < ApplicationSystemTestCase
 
   # Merging (spec web-client, "Merge dialog" to "Merges in the thread";
   # merge-to-main-button design.md, decision 9; change-final-step-buttons
-  # design.md, decisions 3 to 6)
+  # design.md, decisions 4 to 6; merge-conflict-agent-communications
+  # design.md, decisions 2 to 4 and 8)
 
   MERGED = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".freeze
 
@@ -1393,7 +1472,8 @@ class ChangePageTest < ApplicationSystemTestCase
     end
   end
 
-  def archived_change(name = "export-csv", **options) = done_change(name, **options).tap { |change| change.archive!(by: @user) }
+  # The same with its specs archived, so that it can be merged.
+  def ready_change(name = "export-csv", **options) = archive_specs(done_change(name, **options))
 
   def merge_area = find("section[aria-labelledby='change-merge']")
 
@@ -1430,7 +1510,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "choose to rebase: the button says so, and nothing is asked for; after a reload it says Merge again" do
-    change = archived_change
+    change = ready_change
     visit_change change.id
 
     within(merge_area) do
@@ -1449,7 +1529,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "the merge button's menu by keyboard: the arrow and the choices have names and visible focus" do
-    change = archived_change
+    change = ready_change
     visit_change change.id
     focused = -> { evaluate_script("[document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent.trim(), document.activeElement.matches(':focus-visible')]") }
 
@@ -1470,7 +1550,7 @@ class ChangePageTest < ApplicationSystemTestCase
   # Merge dialog; Squash checkbox
 
   test "the dialog of Merge names the branch, the runner and what happens, which follows the box" do
-    change = archived_change
+    change = ready_change
     visit_change change.id
     within(merge_area) { click_button "Merge", exact: true }
 
@@ -1490,11 +1570,11 @@ class ChangePageTest < ApplicationSystemTestCase
     assert_no_selector "dialog[open]"
     within(merge_area) { assert_selector "[role=status]", text: "Waiting for a worker on laptop to merge into main" }
     assert_equal [ [ "squash", "main", "waiting" ] ], merges_of(change)
-    assert_empty change.requests
+    assert_nil change.reload.open_request
   end
 
   test "another branch, and an invalid one: the dialog stays open with the error at the field, and nothing is asked for" do
-    change = archived_change
+    change = ready_change
     visit_change change.id
     within(merge_area) { click_button "Merge", exact: true }
 
@@ -1515,7 +1595,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "a refusal that belongs to no field is shown in the dialog, which stays open" do
-    change = archived_change
+    change = ready_change
     visit_change change.id
     within(merge_area) { click_button "Merge", exact: true }
     ask_merge(change, target_branch: "release")
@@ -1527,7 +1607,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "dialog cancelled: nothing is asked for, and an unchecked box is checked again" do
-    change = archived_change
+    change = ready_change
     visit_change change.id
     within(merge_area) { click_button "Merge", exact: true }
     within("dialog[open]") do
@@ -1543,7 +1623,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "rebase squashed: the dialog has the box, says one commit, and asks for squash; the saved choice stays on" do
-    change = archived_change
+    change = ready_change
     visit_change change.id
     choose_way "Ways to merge", "Rebase and merge"
     within(merge_area) { click_button "Rebase and merge" }
@@ -1561,8 +1641,8 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "one choice for both dialogs: unchecked in Rebase and merge and confirmed, it is unchecked for Merge of another change, and saved from there too" do
-    first = archived_change
-    second = archived_change("add-tags")
+    first = ready_change
+    second = ready_change("add-tags")
     visit_change first.id
     choose_way "Ways to merge", "Rebase and merge"
     within(merge_area) { click_button "Rebase and merge" }
@@ -1588,11 +1668,10 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "another change while the merge dialog is open: going back shows it with no dialog, and the button says Merge again" do
-    tags = archived_change("add-tags")
-    archived_change
+    tags = ready_change("add-tags")
+    ready_change
     visit_change tags.id
     click_link "Changes", match: :first
-    find("summary", text: "Archived changes").click
     click_link "export-csv"
     choose_way "Ways to merge", "Rebase and merge"
     within(merge_area) { click_button "Rebase and merge" }
@@ -1606,18 +1685,188 @@ class ChangePageTest < ApplicationSystemTestCase
     assert_empty ChangeMerge.all
   end
 
-  # Merge an archived change; State of a merge; Follow and cancel a merge
+  # Merge a change; State of a merge; Follow and cancel a merge
 
-  test "no workspace: an archived change offers no merge" do
-    change = archived_change("fix-login", workspace: false)
+  test "no workspace: no merge is offered" do
+    change = ready_change("fix-login", workspace: false)
     visit_change change.id
 
-    assert_text "This change was archived on"
+    within(request_area) { assert_text "Specs archived and synced" }
     assert_no_selector "section[aria-labelledby='change-merge']"
   end
 
+  test "agent at work: no merge is offered, and it is without reloading once Fish has finished the request" do
+    change = put_on(ready_change, @fish)
+    change.requests.create!(kind: "reply", requested_by: @user)
+    request = ChangeRequest.take!(project: @project, agent: @fish, runner: laptop)
+    visit_change "export-csv"
+    within(merge_area) do
+      assert_text "The branch export-csv has not been merged from here"
+      assert_no_merge_offered
+    end
+
+    request.finish!(by: @fish, outcome: "done", comment: "Fixed.")
+
+    using_wait_time(15) { within(merge_area) { assert_button "Merge", exact: true } }
+  end
+
+  test "worked on after merging: Merge is offered again" do
+    change = put_on(ready_change, @fish)
+    ask_merge(change)
+    finish_merge(outcome: "done", commit: MERGED)
+    visit_change "export-csv"
+    within(merge_area) { assert_no_merge_offered }
+
+    within(thread) do
+      fill_in "Comment", with: "Fix the typo."
+      click_button "Post comment"
+      assert_text "Fix the typo."
+    end
+    ChangeRequest.take!(project: @project, agent: @fish, runner: laptop).finish!(by: @fish, outcome: "done", comment: "Fixed.")
+
+    using_wait_time(15) do
+      within(merge_area) do
+        assert_button "Merge", exact: true
+        assert_selector "[role=status]", text: "Merged into main as a1b2c3d", exact_text: true
+      end
+    end
+  end
+
+  # Resolve conflicts from the change page
+
+  # export-csv, whose squashed merge into main failed for reason, with Fish
+  # on it.
+  def failed_merge(reason: "conflict", files: [ "app/models/task.rb" ], strategy: "squash")
+    put_on(ready_change, @fish).tap do |change|
+      ask_merge(change, strategy:)
+      finish_merge(outcome: "failed", reason:, files:)
+    end
+  end
+
+  test "resolve conflicts: a comment names main and the file, Fish is asked to reply, the draft stays, and once resolved Merge is offered and none was asked for" do
+    change = failed_merge
+    visit_change "export-csv"
+    within(thread) { fill_in "Comment", with: "A draft" }
+
+    within(merge_area) { click_button "Resolve conflicts" }
+
+    within(thread) do
+      assert_selector ".comment", text: "Merging this change into main (squashed into one commit) failed with a conflict."
+      assert_selector ".comment li", text: "app/models/task.rb"
+      assert_field "Comment", with: "A draft"
+    end
+    within(request_area) { assert_text "Queued for Fish" }
+    within(merge_area) do
+      assert_no_button "Resolve conflicts"
+      assert_no_merge_offered
+    end
+    assert_equal [ @user, "reply", "waiting" ], change.reload.open_request.then { |request| [ request.requested_by, request.kind, request.state ] }
+
+    ChangeRequest.take!(project: @project, agent: @fish, runner: laptop).finish!(by: @fish, outcome: "done", comment: "Kept both sides of task.rb.")
+
+    using_wait_time(15) do
+      within(thread) { assert_text "Kept both sides of task.rb." }
+      within(merge_area) { assert_button "Merge", exact: true }
+    end
+    assert_equal [ [ "squash", "main", "failed" ] ], merges_of(change)
+  end
+
+  test "resolve conflicts in Russian, of a rebase: the comment names the way of merging" do
+    @user.update!(lang: "ru")
+    change = failed_merge(strategy: "rebase")
+    visit page_path("export-csv")
+
+    within(merge_area) { click_button "Разрешить конфликты" }
+
+    assert_selector ".comment", text: "Слияние этого изменения в main («Перебазировать и слить») не удалось из-за конфликта."
+    assert_equal "reply", change.reload.open_request.kind
+  end
+
+  test "own words instead: the comment is posted, and Fish is asked to reply" do
+    change = failed_merge
+    visit_change "export-csv"
+
+    within(thread) do
+      fill_in "Comment", with: "Keep our version of the task model."
+      click_button "Post comment"
+      assert_selector ".comment", text: "Keep our version of the task model."
+    end
+
+    within(request_area) { assert_text "Queued for Fish" }
+    assert_equal "reply", change.reload.open_request.kind
+  end
+
+  test "another failure: Merge is offered, and no Resolve conflicts" do
+    failed_merge(reason: "uncommitted", files: [])
+    visit_change "export-csv"
+
+    within(merge_area) do
+      assert_button "Merge", exact: true
+      assert_no_button "Resolve conflicts"
+    end
+  end
+
+  # Reopen from the change page
+
+  test "reopen a change archived with a conflict: it is open, with Merge, Resolve conflicts and the comment field, and the thread says who reopened it" do
+    change = failed_merge
+    change.archive!(by: @user)
+    change.workspace.mark!("removed")
+    visit_change change.id
+    assert_text "This change was archived on"
+    within(merge_area) do
+      assert_text "export-csv conflicts with main."
+      assert_no_merge_offered
+      assert_no_button "Resolve conflicts"
+    end
+
+    click_button "Reopen"
+
+    assert_button "Archive only"
+    assert_current_path page_path("export-csv")
+    assert_no_button "Reopen"
+    within(merge_area) do
+      assert_button "Merge", exact: true
+      assert_button "Resolve conflicts"
+    end
+    within(request_area) { assert_select "Agent", selected: "Any free agent" }
+    within(thread) do
+      assert_field "Comment"
+      assert_text "User One reopened the change"
+    end
+    within(workspace_area) { assert_text "Active" }
+    click_link "Open board"
+    assert_selector "[aria-current=page]", text: "export-csv"
+  end
+
+  test "an archived change that was merged, or never had a workspace: no Reopen" do
+    merged = ready_change("add-tags")
+    ask_merge(merged)
+    finish_merge(outcome: "done", commit: MERGED)
+    [ merged, done_change("fix-login", workspace: false) ].each do |change|
+      change.archive!(by: @user)
+      visit_change change.id
+      assert_text "This change was archived on"
+      assert_no_button "Reopen"
+    end
+  end
+
+  test "reopen while another change has its name: an error message says so, and the archived change is still shown" do
+    change = failed_merge
+    change.archive!(by: @user)
+    @project.project_changes.create!(name: "export-csv")
+    visit_change change.id
+
+    click_button "Reopen"
+
+    assert_text "Another open change is named export-csv"
+    assert_text "This change was archived on"
+    assert_button "Reopen"
+    assert change.reload.archived?
+  end
+
   test "waiting for a worker, and cancel: the merge is cancelled, and Merge is offered again" do
-    change = archived_change
+    change = ready_change
     visit_change change.id
     within(merge_area) do
       assert_text "The branch export-csv has not been merged from here"
@@ -1637,7 +1886,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "conflict: the page explains it and lists the file, what git said shows as text, and the merge can be tried again" do
-    change = archived_change
+    change = ready_change
     ask_merge(change)
     finish_merge(outcome: "failed", reason: "conflict", files: [ "app/models/task.rb" ], detail: "a1b2c3d <b>Change</b> the task")
     visit_change change.id
@@ -1655,7 +1904,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "every failure reason is explained in both languages" do
-    change = archived_change
+    change = ready_change
     texts = {
       "en" => { "conflict" => "export-csv conflicts with main", "target_missing" => "The clone on laptop has no branch main", "branch_missing" => "no longer has the branch export-csv",
         "uncommitted" => "Uncommitted work is in the way where main is checked out on laptop", "target_in_use" => "main is checked out in the workspace of another change",
@@ -1694,7 +1943,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "merged: without reloading, the page shows the commit's first seven characters, and offers no other merge" do
-    visit_change archived_change.id
+    visit_change ready_change.id
 
     merge_on_page(outcome: "done", commit: MERGED)
 
@@ -1707,7 +1956,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "already merged by hand: the page says that main has everything, and offers no other merge" do
-    visit_change archived_change.id
+    visit_change ready_change.id
 
     merge_on_page(outcome: "done")
 
@@ -1720,7 +1969,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "branch gone: the page says so, and offers no other merge" do
-    change = archived_change
+    change = ready_change
     ask_merge(change, target_branch: "release")
     finish_merge(outcome: "failed", reason: "branch_missing")
     visit_change change.id
@@ -1732,7 +1981,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "merged into another branch: the page says so, and the change can be merged into main" do
-    change = archived_change
+    change = ready_change
     ask_merge(change, target_branch: "release")
     finish_merge(outcome: "done", commit: MERGED)
     visit_change change.id
@@ -1747,7 +1996,7 @@ class ChangePageTest < ApplicationSystemTestCase
   end
 
   test "merged while the dialog is open: the dialog says so and stays open, and no merge is asked for" do
-    change = archived_change
+    change = ready_change
     visit_change change.id
     within(merge_area) { click_button "Merge", exact: true }
     ask_merge(change)
@@ -1760,7 +2009,7 @@ class ChangePageTest < ApplicationSystemTestCase
     assert_equal [ [ "squash", "main", "done" ] ], merges_of(change)
   end
 
-  test "from archiving to merged: archiving opens no dialog; without reloading, the change is archived and offers Merge, and later is merged into main with the commit" do
+  test "from archiving to merged: archiving opens no dialog; without reloading, the page says the specs are archived and offers Merge, and later the merge into main with the commit" do
     change = put_on(done_change, @fish)
     visit_change "export-csv"
     click_button "Archive and sync specs"
@@ -1769,20 +2018,27 @@ class ChangePageTest < ApplicationSystemTestCase
 
     ChangeRequest.take!(project: @project, agent: @fish, runner: laptop).finish!(by: @fish, outcome: "done", comment: "Archived.")
     using_wait_time(15) do
-      assert_text "This change was archived on"
+      within(request_area) do
+        assert_text "Specs archived and synced"
+        assert_text "Fish is on this change"
+        assert_no_button "Archive and sync specs"
+      end
       within(merge_area) { assert_button "Merge", exact: true }
     end
+    assert_equal "Done", steps.find("[aria-current=step]").text.lines.first.strip
+    assert_button "Archive only"
+    assert_field "Comment"
     assert_empty change.merges
 
     merge_on_page(outcome: "done", commit: MERGED)
     using_wait_time(15) { within(merge_area) { assert_text "Merged into main as a1b2c3d" } }
-    assert change.reload.archived?
+    assert_not change.reload.archived?
   end
 
   # Merges in the thread
 
   test "merges in the thread: asked for and done with the commit, nothing to merge, failed, and cancelled" do
-    change = archived_change
+    change = ready_change
     ask_merge(change, target_branch: "release")
     finish_merge(outcome: "done", commit: MERGED)
     ask_merge(change, target_branch: "release")
@@ -1797,6 +2053,7 @@ class ChangePageTest < ApplicationSystemTestCase
       all(".thread-event > span").map { |line| line.text.split(" · ").first }
     end
     assert_equal [
+      "User One asked for archiving and syncing specs", "User One started archiving and syncing specs", "User One finished archiving and syncing specs",
       "User One asked to merge into release", "The branch was merged into release as a1b2c3d", "User One asked to merge into release", "There was nothing to merge into release",
       "User One asked to merge into stable", "Merging into stable, asked for by User One, failed", "User One asked to merge into main", "User Two cancelled merging into main"
     ], lines

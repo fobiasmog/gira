@@ -178,7 +178,7 @@ The project's list of agents (spec `change-requests`, "Check-ins") SHALL include
 - **THEN** Fish is listed with the runner "laptop", its owner Bob and 14:05
 
 ### Requirement: Merge endpoints of runners
-The endpoints by which a runner takes a merge and finishes it (spec `change-merges`, "Take a merge" and "Outcome of a merge") SHALL be runner endpoints too. Every rule of requirement "Runner authentication" SHALL apply to them. A runner SHALL need no lease of an agent to call them, since the agent of an archived change is free.
+The endpoints by which a runner takes a merge and finishes it (spec `change-merges`, "Take a merge" and "Outcome of a merge") SHALL be runner endpoints too. Every rule of requirement "Runner authentication" SHALL apply to them. A runner SHALL need no lease of an agent to call them, since a merge needs no agent and its change may have none.
 
 #### Scenario: Without a lease
 - **WHEN** "laptop" holds no lease, and takes a merge with its secret

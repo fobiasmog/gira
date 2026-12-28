@@ -14,6 +14,8 @@ class OpenapiErrorsContract < OpenapiContractTest
   FILE_RESPONSES = { "401" => "FileUnauthorized", "404" => "FileNotFound", "429" => "FileRateLimited" }.freeze
   # Operations for agents only, whose 403 is also agents_only.
   AGENTS_ONLY = %w[claimRequest reportContextFull].freeze
+  # Operations for people only, whose 403 is also people_only.
+  PEOPLE_ONLY = %w[archiveChange].freeze
 
   def error_code
     response.parsed_body.dig("error", "code")
@@ -154,6 +156,7 @@ class OpenapiErrorsContract < OpenapiContractTest
       expected << "422" if operation.definition["requestBody"]
       shared = operation.path.start_with?("/files/") ? FILE_RESPONSES : RESPONSES
       shared = shared.merge("403" => "AgentsOnly") if AGENTS_ONLY.include?(operation.id)
+      shared = shared.merge("403" => "PeopleOnly") if PEOPLE_ONLY.include?(operation.id)
 
       expected.filter_map do |status|
         reference = listed.dig(status, "$ref")
