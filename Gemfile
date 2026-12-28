@@ -44,7 +44,7 @@ gem "sentry-rails"
 # OAuth 2.1 authorization server for MCP clients (add-mcp-oauth design.md,
 # decision 1). Pinned: the hand-written CIMD, metadata, resource check and
 # localhost patch are written against this release [https://github.com/doorkeeper-gem/doorkeeper]
-gem "doorkeeper", "5.9.9"
+gem "doorkeeper", "5.9.10"
 
 # Signs MCP access tokens in the application, and verifies them in the MCP
 # server (decisions 2 and 9) [https://github.com/jwt/ruby-jwt]
