@@ -42,15 +42,20 @@ Scripts and integrations call the JSON API under `/api` with a personal API
 token. Create one in the app under **Settings → API tokens**. A token:
 
 - belongs to you and acts as you: tasks and comments it creates are yours;
-- reaches one project you are a member of, and no other;
+- reaches every project you are a member of, as it stands at each request:
+  projects you join later too, and no project you have left. Tokens created
+  when each token had a project of its own reach all your projects as well;
 - is read-only (GET and HEAD only) or read-write;
 - expires after 7, 30, 90 or 365 days (the API accepts 1 to 365);
 - is shown once, when it is created. Only a digest is stored, so a lost token
   cannot be recovered: revoke it and create a new one.
 
-Tokens are revoked when you revoke them, change or reset your password, leave
-or are removed from the project, or the project is archived. A revoked token
-never works again, even if you rejoin the project.
+Tokens are revoked when you revoke them, or change or reset your password. A
+revoked token never works again. Leaving a project, being removed from it or
+its archiving revokes no token: your tokens just stop reaching that project.
+
+Since a token reaches all your projects, a leaked read-write token can change
+any of them: revoke it at once, or change your password to revoke them all.
 
 Send the token in the `Authorization` header. A request with this header is
 authenticated by the token alone, needs no CSRF token, and ignores cookies.
@@ -62,7 +67,7 @@ curl -H "Authorization: Bearer glnr_..." http://localhost:3000/api/projects
 
 Endpoints available to tokens, all under `/api`:
 
-- `GET /me`; `GET /projects` (only the token's project); `GET /projects/:id`;
+- `GET /me`; `GET /projects` (the projects the token reaches); `GET /projects/:id`;
   `GET /projects/:id/board` (with `change_id` for a change's board, without it
   for the tasks in no change); `GET /projects/:id/statuses` (the board's
   columns); `GET /projects/:id/members`;
@@ -80,11 +85,17 @@ Endpoints available to tokens, all under `/api`:
   with `POST claim`, finishes it with `POST :request/finish` and reports a
   full context with `POST context_full`; anyone cancels one with
   `POST :request/cancellation`;
-- downloads of attachments and avatars from the `/files/...` URLs in responses.
+- downloads of attachments and avatars from the `/files/...` URLs in responses;
+- for a person's own token sent straight to the API only: creating a project
+  (`POST /projects`), listing the agents you can see (`GET /agents`) and adding
+  one to a project (`POST /projects/:id/agent_memberships`). Agents' tokens,
+  MCP connections and requests through the MCP server get 403
+  `personal_token_only`, and the MCP server offers no tools for them.
+  `bin/gira project init` uses them.
 
-Everything else (projects, members, invitations, changing columns, your
-account, tokens, teammates, statistics and announcements) answers a token with
-403.
+Everything else (renaming or archiving projects, members, invitations,
+changing columns, your account, tokens, editing or deleting agents,
+teammates, statistics and announcements) answers a token with 403.
 
 The full reference, with every parameter, body and response, is at
 **`/api/docs`** (for example http://localhost:3000/api/docs) for signed-in
@@ -100,7 +111,9 @@ Errors use the API's JSON envelope, `{ "error": { "code", "message" } }`:
 | 403 | `token_not_allowed` | The endpoint is not available to tokens. |
 | 403 | `insufficient_scope` | A read-only token tried to change something. |
 | 403 | `agents_only` | A person's token tried to take a request or report a full context. |
-| 404 | `not_found` | The record does not exist or is outside the token's project. |
+| 403 | `personal_token_only` | Only a person's own token, sent straight to the API, may do this: not an agent's token, an MCP connection, or a request through the MCP server. |
+| 403 | `people_only` | An agent's token tried to archive a change; only people do. |
+| 404 | `not_found` | The record does not exist or is outside the projects the token reaches. |
 | 429 | `rate_limited` | More than 300 requests in a minute with this token. |
 
 Create a task in the first column (use your project's id):
@@ -450,8 +463,11 @@ they are on disk, uncommitted ones included, and never uses git. It needs Ruby
 alone, not the app's bundle, and works the same with a local or a hosted
 Goalner.
 
-1. Create a read-write personal API token for the project in the app, under
-   **Settings → API tokens**. The token's project is where the changes go.
+1. Create a read-write personal API token in the app, under **Settings → API
+   tokens**. It reaches all your projects, so name the one the changes go to
+   with `--project <id>`. The id is in the project's address in the app
+   (`/app/projects/<id>`), and the command lists your projects with their ids
+   when you leave `--project` out.
 2. Put Goalner's address and the token in your environment, never in the
    repository:
 
@@ -477,9 +493,9 @@ Goalner.
 
    ```sh
    cd ~/dev/mynewthing
-   ~/dev/goalner/bin/sync-specs --dry-run     # what it would do; changes nothing
-   ~/dev/goalner/bin/sync-specs               # every change folder but archive/
-   ~/dev/goalner/bin/sync-specs export-csv    # only the folders named
+   ~/dev/goalner/bin/sync-specs --project 4 --dry-run   # what it would do; changes nothing
+   ~/dev/goalner/bin/sync-specs --project 4             # every change folder but archive/
+   ~/dev/goalner/bin/sync-specs export-csv --project 4  # only the folders named
    ```
 
    It prints a line for each folder and a summary:
@@ -535,7 +551,9 @@ that only it sees, which ends with the lease.
    shown once. Register each machine as its own runner. Two machines with one
    secret take each other's leases, and their workers stop.
 2. Prepare each project the machine works on. A Goalner project is one git
-   repository:
+   repository. For a new project, `bin/gira project init` does this step, the
+   next one's `--clone` and creating the project in Goalner at once (see
+   "Start a project with bin/gira" below). By hand:
    - clone the repository on the machine. Agents never push, so a clone of
      your own is enough;
    - run `openspec init` in it and commit that, if the repository has no
@@ -560,6 +578,9 @@ that only it sees, which ends with the lease.
    bin/goalner-worker register --clone MNT=~/dev/mynewthing
    ```
 
+   `bin/gira project init` adds the clone of the project it starts by itself
+   once the machine's runner is registered.
+
    A change whose agent runs on a machine with no clone of its project can
    never get a step. The project's **Changes** screen then names the change,
    its agent and the runner, with this command to copy, and the project's
@@ -569,6 +590,47 @@ that only it sees, which ends with the lease.
 
    `--workspaces <dir>` moves the workspaces, by default
    `~/goalner/workspaces`.
+
+### Start a project with bin/gira
+
+`bin/gira project init` starts a project in one go: the repository, OpenSpec,
+the project in Goalner, its agents and this machine's clone. Run it from a
+checkout of Goalner, with a read-write personal API token (**Settings → API
+tokens**), which reaches all your projects:
+
+```sh
+export GOALNER_URL=http://localhost:3000   # https://... for a Goalner on another machine
+export GOALNER_TOKEN=glnr_...
+bin/gira project init MNT ~/dev/mynewthing --agent Fish
+```
+
+It first checks the token, the agents' names, the folder and its `main`
+branch, the `openspec` command and the runner file, and changes nothing when
+one of them is wrong. Then it:
+
+1. creates the folder if needed, runs `git init -b main` in it when it has no
+   repository, and makes an empty first commit when it has none;
+2. runs `openspec init --tools claude --scope project` when `main` has no
+   `openspec/` folder, and commits to `main` only the files it created. Your
+   own uncommitted work stays as it was, and is named if `openspec init`
+   touched it;
+3. creates the project MNT, titled after the folder (`--title` names it
+   otherwise), or reuses yours with that short name;
+4. adds each agent named with `--agent` (by name in any letter case, or by
+   id; repeat it for several). Agents are created on a project's Agents
+   screen first;
+5. adds the folder as the clone of MNT to this machine's runner for
+   `GOALNER_URL`, or prints the `bin/goalner-worker register` command to run
+   when there is none;
+6. prints the command that starts each agent. A worker of theirs that is
+   already running must be restarted to see the new project.
+
+It prints a line for each step, saying whether it was done or already done,
+so running it again is safe and finishes what an earlier run left undone.
+Without PATH it asks before working on the current folder; `--yes` answers
+for a script. `bin/gira` lists its commands, and `bin/gira project init
+--help` shows the options. Like the worker, it needs Ruby alone, not the
+app's bundle.
 
 ### Start agents
 
@@ -819,10 +881,13 @@ workspace's runner does.
 
 AI assistants such as Claude can work with Goalner through the Model Context
 Protocol at `https://goalner.com/mcp`. The MCP server offers the token API as
-tools, one per JSON operation of `docs/openapi.yaml` (35 of them; file
-downloads are left out), named by their `operationId`: `listProjects`,
+tools, one per JSON operation of `docs/openapi.yaml` (41 of them), named by
+their `operationId`: `listProjects`,
 `showBoard`, `createTask` and so on. Read tools are marked read-only and
-deleting tools destructive, so clients can ask before using them.
+deleting tools destructive, so clients can ask before using them. File
+downloads are left out, and so are the operations the document marks
+`x-mcp: false`: creating a project, listing your agents and adding one to a
+project, which only your own API token sent straight to the API may do.
 
 A client connects in one of three ways:
 
@@ -830,8 +895,8 @@ A client connects in one of three ways:
   it. The connection reaches **all of your projects**, including ones you join
   later, read-only or read-write as you choose. This is how claude.ai, Claude
   Desktop and mobile, and Claude Code connect.
-- **A personal API token** in the `Authorization` header, for one project, as
-  below. Clients that cannot sign in use this.
+- **A personal API token** in the `Authorization` header, as below. It reaches
+  all of your projects too. Clients that cannot sign in use this.
 - **An agent's token** in the same header, issued for MCP on a project's
   Agents screen (see [Agents](#agents)). The client then acts as the agent.
 
@@ -866,7 +931,9 @@ read-only connection does not even list the tools that change data.
 
 ### With a personal API token
 
-Clients that cannot sign in send a token from **Settings → API tokens**:
+Clients that cannot sign in send a token from **Settings → API tokens**. It
+reaches all your projects, as a sign-in connection does, but it cannot create
+projects or add agents through MCP: those are not tools.
 
 ```sh
 export GOALNER_TOKEN=glnr_...

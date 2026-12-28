@@ -1,9 +1,11 @@
 require "test_helper"
 
-# What an API token reaches (spec api-tokens, "Token reach is limited to its
-# project", "Token access level", "Endpoints available to tokens" and "Token
-# lifetime and revocation"; spec security-baseline, "Deny by default"). two
-# is a member of goal and side and has tokens for both.
+# What an API token reaches (spec api-tokens, "Token reach", "Token access
+# level", "Endpoints available to tokens" and "Token lifetime and
+# revocation"; spec security-baseline, "Deny by default"). two is a member of
+# goal and side, one of goal only. Every personal token reaches all of its
+# owner's non-archived projects (easy-project-adding design.md, decision 1);
+# the project in a fixture's name is the one it was made for before.
 class ApiTokenAccessTest < ActionDispatch::IntegrationTest
   setup do
     @goal = projects(:goal)
@@ -22,50 +24,85 @@ class ApiTokenAccessTest < ActionDispatch::IntegrationTest
     project.tasks.create!(title: title, creator: users(:two), status: project.first_status)
   end
 
-  # Reach
+  # Reach (spec api-tokens, "Token reach")
 
-  test "another project of the owner: 404, as for a non-member" do
+  def project_short_names(value)
+    get api_projects_path, headers: bearer(value)
+    assert_response :success
+    response.parsed_body.map { |project| project["short_name"] }.sort
+  end
+
+  test "another project of the owner: its tasks are returned, and the token writes there" do
     task = create_task(@side)
 
     [ api_project_tasks_path(@side), api_project_task_path(@side, task), api_project_board_path(@side), api_project_path(@side) ].each do |path|
       get path, headers: bearer("glnr_two_goal_read_write")
+      assert_response :success, path
+    end
+    get api_project_tasks_path(@side), headers: bearer("glnr_two_goal_read_write")
+    assert_equal [ task.id ], response.parsed_body.map { |listed| listed["id"] }
+
+    assert_difference -> { @side.tasks.count } do
+      post api_project_tasks_path(@side), params: { title: "Elsewhere" }, headers: bearer("glnr_two_goal_read_write"), as: :json
+    end
+    assert_response :created
+  end
+
+  test "project list: every non-archived project of the owner, whatever project a token was made for" do
+    Project.create!(title: "Old", short_name: "OLD", owner: users(:two)).archive!
+
+    %w[glnr_two_goal_read glnr_two_goal_read_write glnr_two_side_read_write].each do |value|
+      assert_equal %w[GOAL SIDE], project_short_names(value), value
+    end
+    assert_equal %w[GOAL], project_short_names("glnr_one_goal_read_write")
+  end
+
+  test "project joined later: the project list contains it" do
+    ops = Project.create!(title: "Ops", short_name: "OPS", owner: users(:one))
+    Invitation.invite(project: ops, inviter: users(:one), email: users(:two).email_address)
+    ops.invitations.sole.accept!(users(:two))
+
+    assert_equal %w[GOAL OPS SIDE], project_short_names("glnr_two_goal_read")
+  end
+
+  test "project of others: 404, as for a non-member" do
+    task = create_task(@side)
+
+    [ api_project_tasks_path(@side), api_project_task_path(@side, task), api_project_board_path(@side), api_project_path(@side) ].each do |path|
+      get path, headers: bearer("glnr_one_goal_read_write")
       assert_response :not_found, path
     end
 
     assert_no_difference -> { @side.tasks.count } do
-      post api_project_tasks_path(@side), params: { title: "Elsewhere" }, headers: bearer("glnr_two_goal_read_write"), as: :json
+      post api_project_tasks_path(@side), params: { title: "Elsewhere" }, headers: bearer("glnr_one_goal_read_write"), as: :json
     end
     assert_response :not_found
   end
 
-  test "project list: only the token's project" do
-    get api_projects_path, headers: bearer("glnr_two_goal_read")
+  test "comment in a project the owner has left: 404 and the comment is unchanged" do
+    comment = create_task(@goal).comments.create!(author: users(:two), body: "Original")
+    @goal.remove_member!(users(:two))
 
-    assert_response :success
-    assert_equal [ @goal.id ], response.parsed_body.map { |project| project["id"] }
-  end
-
-  test "comment in another project: 404 and the comment is unchanged" do
-    comment = create_task(@side).comments.create!(author: users(:two), body: "Original")
-
-    patch api_comment_path(comment), params: { body: "Changed" }, headers: bearer("glnr_two_goal_read_write"), as: :json
+    patch api_comment_path(comment), params: { body: "Changed" }, headers: bearer("glnr_two_side_read_write"), as: :json
     assert_response :not_found
-    delete api_comment_path(comment), headers: bearer("glnr_two_goal_read_write")
+    delete api_comment_path(comment), headers: bearer("glnr_two_side_read_write")
     assert_response :not_found
 
     assert_equal "Original", comment.reload.body
     assert_nil comment.deleted_at
   end
 
-  test "a comment in the token's project can be edited" do
+  test "a comment in another project of the owner can be edited" do
     comment = create_task(@goal).comments.create!(author: users(:two), body: "Original")
 
-    patch api_comment_path(comment), params: { body: "Changed" }, headers: bearer("glnr_two_goal_read_write"), as: :json
+    patch api_comment_path(comment), params: { body: "Changed" }, headers: bearer("glnr_two_side_read_write"), as: :json
 
     assert_response :success
     assert_equal "Changed", comment.reload.body
   end
 
+  # Spec security-baseline, "Foreign id with a token": the token reaches side
+  # too, and a field that takes a record of goal still refuses one of side.
   test "foreign id with a token: a label and a change of another project of the owner are rejected" do
     task = create_task(@goal)
     label = @side.labels.create!(title: "theirs")
@@ -217,17 +254,77 @@ class ApiTokenAccessTest < ActionDispatch::IntegrationTest
     assert_equal [ 1, events, 0 ], [ change.requests.count, change.events.count, change.comments.count ]
   end
 
-  test "change thread of another project of the owner: 404" do
+  test "change thread of another project of the owner is reached, and of a project of others is a 404" do
     change = @side.project_changes.create!(name: "theirs")
     change.files.create!(path: "proposal.md", text: "secret")
 
     get api_project_change_comments_path(@side, change.id), headers: bearer("glnr_two_goal_read_write")
-    assert_response :not_found
+    assert_response :success
     get api_project_change_file_path(@side, change.id, path: "proposal.md"), headers: bearer("glnr_two_goal_read_write")
+    assert_equal [ 200, "secret" ], [ response.status, response.parsed_body["text"] ]
+
+    get api_project_change_comments_path(@side, change.id), headers: bearer("glnr_one_goal_read_write")
+    assert_response :not_found
+    get api_project_change_file_path(@side, change.id, path: "proposal.md"), headers: bearer("glnr_one_goal_read_write")
     assert_response :not_found
   end
 
   # Access level
+
+  # Endpoints for personal tokens only (spec api-tokens; easy-project-adding
+  # design.md, decision 2), through creating a project.
+
+  def create_project(value, headers: {})
+    post api_projects_path, params: { title: "New thing", short_name: "MNT" }, headers: bearer(value).merge(headers), as: :json
+  end
+
+  test "personal token creates a project: 201, owned by the token's owner, and reached at once" do
+    assert_difference -> { Project.count } do
+      create_project("glnr_two_goal_read_write")
+    end
+
+    assert_response :created
+    assert_equal users(:two), Project.find_by!(short_name: "MNT").owner
+    assert_includes project_short_names("glnr_two_goal_read_write"), "MNT"
+  end
+
+  test "agent, run and connection tokens: 403 personal_token_only, and no project" do
+    fish = create_agent(@goal, name: "Fish")
+    laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    tokens = [
+      issue_agent_token(fish, issuer: users(:one)),
+      issue_agent_token(fish, issuer: users(:one), access: :read),
+      AgentLease.lease!(agent: fish, runner: laptop).run_token_value,
+      create_connection_token(users(:two)).first.value
+    ]
+
+    tokens.each do |token|
+      assert_no_difference -> { Project.count } do
+        create_project(token)
+      end
+      assert_response :forbidden
+      assert_equal "personal_token_only", error_code
+    end
+  end
+
+  test "through the MCP server: a personal token with the service key gets 403 personal_token_only" do
+    [ Rails.configuration.x.oauth.service_key.to_s, "anything" ].each do |key|
+      assert_no_difference -> { Project.count } do
+        create_project("glnr_two_goal_read_write", headers: { ApiTokenAuthentication::SERVICE_KEY_HEADER => key })
+      end
+      assert_response :forbidden
+      assert_equal "personal_token_only", error_code
+    end
+  end
+
+  test "read-only personal token: 403 insufficient_scope, and no project" do
+    assert_no_difference -> { Project.count } do
+      create_project("glnr_two_goal_read")
+    end
+
+    assert_response :forbidden
+    assert_equal "insufficient_scope", error_code
+  end
 
   test "read-only token writes: 403 and nothing is created" do
     assert_no_difference -> { Task.count } do
@@ -293,10 +390,12 @@ class ApiTokenAccessTest < ActionDispatch::IntegrationTest
     assert_equal [ statuses(:goal_todo), statuses(:goal_work), statuses(:goal_done) ].map(&:id), response.parsed_body.map { |column| column["id"] }
   end
 
-  test "columns of another project of the owner: 404" do
-    get api_project_statuses_path(@side), headers: bearer("glnr_two_goal_read")
-
+  test "columns of another project: 404 for a project of others, returned for one of the owner's" do
+    get api_project_statuses_path(@side), headers: bearer("glnr_one_goal_read_write")
     assert_response :not_found
+
+    get api_project_statuses_path(@side), headers: bearer("glnr_two_goal_read")
+    assert_response :success
   end
 
   test "changing columns: a read-write token gets 403 and the columns are unchanged" do
@@ -349,40 +448,56 @@ class ApiTokenAccessTest < ActionDispatch::IntegrationTest
     assert_equal statuses(:goal_work), task.reload.status
   end
 
-  # Lifetime (spec api-tokens, "Token lifetime and revocation")
+  # Lifetime (spec api-tokens, "Token lifetime and revocation"): leaving a
+  # project, removal and archiving end no token; it stops reaching that
+  # project.
 
-  test "leaving and rejoining: the token stays revoked" do
-    @goal.remove_member!(users(:two))
-    get api_project_board_path(@goal), headers: bearer("glnr_two_goal_read_write")
-    assert_response :unauthorized
+  test "leaving and rejoining: 404 for the project after leaving, the others keep working, and it is reached again after rejoining" do
+    sign_in_as users(:two)
+    delete api_project_membership_path(@goal)
+    assert_response :no_content
+    sign_out
 
-    @goal.memberships.create!(user: users(:two))
     get api_project_board_path(@goal), headers: bearer("glnr_two_goal_read_write")
-    assert_response :unauthorized
+    assert_response :not_found
+    get api_project_board_path(@side), headers: bearer("glnr_two_goal_read_write")
+    assert_response :success
+
+    Invitation.invite(project: @goal, inviter: users(:one), email: users(:two).email_address)
+    @goal.invitations.pending.sole.accept!(users(:two))
+    get api_project_board_path(@goal), headers: bearer("glnr_two_goal_read_write")
+    assert_response :success
   end
 
-  test "removed by the owner: the token is revoked" do
+  test "removed by the owner: 404 for the project, and the others keep working" do
     sign_in_as users(:one)
     delete api_project_member_path(@goal, users(:two))
     assert_response :no_content
     sign_out
 
     get api_project_board_path(@goal), headers: bearer("glnr_two_goal_read")
-    assert_response :unauthorized
+    assert_response :not_found
+    get api_project_board_path(@side), headers: bearer("glnr_two_goal_read")
+    assert_response :success
   end
 
-  test "project archived: every member's tokens for it stop working" do
+  test "project archived: every member's tokens get 404 for it, and keep working for their other projects" do
     sign_in_as users(:one)
     delete api_project_path(@goal)
     assert_response :no_content
     sign_out
 
-    %w[glnr_two_goal_read_write glnr_two_goal_read glnr_one_goal_read_write].each do |value|
+    %w[glnr_two_goal_read_write glnr_two_goal_read glnr_two_side_read_write glnr_one_goal_read_write].each do |value|
       get api_project_board_path(@goal), headers: bearer(value)
-      assert_response :unauthorized, value
+      assert_response :not_found, value
     end
-    get api_project_board_path(@side), headers: bearer("glnr_two_side_read_write")
+    %w[glnr_two_goal_read_write glnr_two_goal_read glnr_two_side_read_write].each do |value|
+      get api_project_board_path(@side), headers: bearer(value)
+      assert_response :success, value
+    end
+    get api_me_path, headers: bearer("glnr_one_goal_read_write")
     assert_response :success
+    assert_equal [], project_short_names("glnr_one_goal_read_write")
   end
 
   test "password reset: the user's tokens stop working" do

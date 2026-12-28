@@ -321,11 +321,15 @@ The "New change" action, on the board and on the changes screen, SHALL open a di
 - **THEN** the agent field lists Fish as free
 
 ### Requirement: API tokens screen
-The settings SHALL include an API tokens screen that lists the user's tokens and creates one from a name, one of the user's projects, read-only or read-write access, an expiry of 7, 30, 90 or 365 days, and the current password. A new token's value SHALL be shown once, with a copy control and a warning that it will not be shown again. Revoking SHALL ask for confirmation. The screen SHALL link to the API documentation.
+The settings SHALL include an API tokens screen that lists the user's tokens and creates one from a name, read-only or read-write access, an expiry of 7, 30, 90 or 365 days, and the current password, saying that a token reaches all the user's projects. A new token's value SHALL be shown once, with a copy control and a warning that it will not be shown again. Revoking SHALL ask for confirmation. The screen SHALL link to the API documentation.
 
 #### Scenario: Create and copy
 - **WHEN** a user creates a token on the API tokens screen with their correct password
 - **THEN** the token's value is shown with a copy control and a warning that it will not be shown again, and the token appears in the list
+
+#### Scenario: No project
+- **WHEN** a user member of GOAL and TEST opens the API tokens screen
+- **THEN** the creation form has no project field, the list shows no project for any token, and the screen says that a token reaches all of the user's projects
 
 #### Scenario: Value not shown again
 - **WHEN** a user leaves the API tokens screen after creating a token and comes back

@@ -140,13 +140,11 @@ class Api::AgentsControllerTest < ActionDispatch::IntegrationTest
 
     tokens.each do |token|
       requests = [
-        -> { get api_agents_path, headers: bearer(token) },
         -> { patch api_agent_path(@fish.user_id), params: { name: "Mine" }, headers: bearer(token), as: :json },
         -> { delete api_agent_path(@fish.user_id), headers: bearer(token) },
         -> { post api_agent_restoration_path(@fish.user_id), headers: bearer(token) },
         -> { get api_agent_tokens_path(@fish.user_id), headers: bearer(token) },
-        -> { post api_agent_tokens_path(@fish.user_id), params: { name: "t", access: "read", channels: %w[api] }, headers: bearer(token), as: :json },
-        -> { post api_project_agent_memberships_path(@goal), params: { agent_id: owl.user_id }, headers: bearer(token), as: :json }
+        -> { post api_agent_tokens_path(@fish.user_id), params: { name: "t", access: "read", channels: %w[api] }, headers: bearer(token), as: :json }
       ]
 
       requests.each do |request|
@@ -215,5 +213,56 @@ class Api::AgentsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :no_content
     assert_equal deleted_at, @fish.reload.deleted_at
+  end
+
+  # Agents through a personal token (spec agents; spec api-tokens, "Endpoints
+  # for personal tokens only"; easy-project-adding design.md, decision 2)
+
+  test "personal token lists and adds agents: Fish is listed with GOAL, and joins MNT" do
+    sign_out
+    mnt = Project.create!(title: "New thing", short_name: "MNT", owner: users(:one))
+
+    get api_agents_path, headers: bearer("glnr_one_goal_read_write")
+
+    assert_response :success
+    fish = response.parsed_body.find { |agent| agent["id"] == @fish.user_id }
+    assert_equal [ "GOAL" ], fish["projects"].map { it["short_name"] }
+
+    post api_project_agent_memberships_path(mnt), params: { agent_id: @fish.user_id }, headers: bearer("glnr_one_goal_read_write"), as: :json
+
+    assert_response :created
+    assert mnt.member?(@fish.user)
+  end
+
+  test "other handling stays closed to a personal token" do
+    sign_out
+    mnt = Project.create!(title: "New thing", short_name: "MNT", owner: users(:one))
+    mnt.memberships.create!(user: @fish.user)
+
+    patch api_agent_path(@fish.user_id), params: { name: "Mine" }, headers: bearer("glnr_one_goal_read_write"), as: :json
+    assert_response :forbidden
+    delete api_project_member_path(mnt, @fish.user_id), headers: bearer("glnr_one_goal_read_write")
+    assert_response :forbidden
+    delete api_agent_path(@fish.user_id), headers: bearer("glnr_one_goal_read_write")
+    assert_response :forbidden
+
+    assert_equal "Fish", @fish.user.reload.name
+    assert mnt.member?(@fish.user)
+    assert_not @fish.reload.deleted?
+  end
+
+  test "agent cannot list or add agents: 403 personal_token_only, and Owl does not join" do
+    sign_out
+    owl = create_agent(@goal, name: "Owl")
+    token = issue_agent_token(@fish, issuer: users(:two))
+
+    get api_agents_path, headers: bearer(token)
+    assert_response :forbidden
+    assert_equal "personal_token_only", response.parsed_body.dig("error", "code")
+
+    post api_project_agent_memberships_path(@side), params: { agent_id: owl.user_id }, headers: bearer(token), as: :json
+    assert_response :forbidden
+    assert_equal "personal_token_only", response.parsed_body.dig("error", "code")
+    assert_not @side.member?(owl.user)
   end
 end

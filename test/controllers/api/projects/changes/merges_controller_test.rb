@@ -149,7 +149,7 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
     tokens = [
       AgentLease.lease!(agent: @agent, runner: @laptop).run_token_value,
       issue_agent_token(@agent, issuer: users(:one)),
-      users(:one).api_tokens.issue(name: "CI", access: "read_write", expires_in_days: 30, project: @project).tap(&:save!).value,
+      users(:one).api_tokens.issue(name: "CI", access: "read_write", expires_in_days: 30).tap(&:save!).value,
       create_connection_token(users(:one)).first.value
     ]
 

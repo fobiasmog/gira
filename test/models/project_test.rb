@@ -31,33 +31,35 @@ class ProjectTest < ActiveSupport::TestCase
     assert_equal [ 1, 2 ], [ project.next_task_number!, project.next_task_number! ]
   end
 
-  # API tokens (spec api-tokens, "Token lifetime and revocation"). two has
-  # tokens for goal and side; one has a token for goal.
+  # API tokens (spec api-tokens, "Token lifetime and revocation";
+  # easy-project-adding design.md, decision 1). Tokens name no project, so
+  # leaving, removal and archiving delete none: the tokens stop reaching the
+  # project through Current#projects (test/integration/api_token_access_test.rb).
 
-  test "a member leaving deletes only their tokens for that project" do
-    revoked = api_tokens(:two_goal_read_write, :two_goal_read)
-
-    projects(:goal).remove_member!(users(:two))
-
-    revoked.each { |token| assert_not ApiToken.exists?(token.id) }
-    assert ApiToken.exists?(api_tokens(:two_side_read_write).id), "the user's tokens for other projects are kept"
-    assert ApiToken.exists?(api_tokens(:one_goal_read_write).id), "other members' tokens are kept"
-  end
-
-  test "a member removed by the owner loses their tokens, which stay gone after rejoining" do
+  test "a member leaving or removed keeps their tokens, which stop reaching the project and reach it again after rejoining" do
     project = projects(:goal)
-    project.remove_member!(users(:two))
+
+    assert_no_difference -> { ApiToken.count } do
+      project.remove_member!(users(:two))
+    end
+    assert_equal %w[SIDE], projects_reached_by(api_tokens(:two_goal_read_write))
+
     project.memberships.create!(user: users(:two))
-
-    assert_not users(:two).api_tokens.where(project: project).exists?
-    assert ApiToken.exists?(api_tokens(:two_side_read_write).id)
-    assert ApiToken.exists?(api_tokens(:one_goal_read_write).id)
+    assert_equal %w[GOAL SIDE], projects_reached_by(api_tokens(:two_goal_read_write))
   end
 
-  test "archiving deletes every member's tokens for the project" do
-    projects(:goal).archive!
+  test "archiving keeps every member's tokens, which stop reaching the project" do
+    assert_no_difference -> { ApiToken.count } do
+      projects(:goal).archive!
+    end
 
-    assert_not projects(:goal).api_tokens.exists?
-    assert ApiToken.exists?(api_tokens(:two_side_read_write).id), "tokens for other projects are kept"
+    assert_equal %w[SIDE], projects_reached_by(api_tokens(:two_goal_read_write))
+    assert_empty projects_reached_by(api_tokens(:one_goal_read_write))
   end
+
+  private
+    # The short names of the projects a request with api_token reaches.
+    def projects_reached_by(api_token)
+      Current.set(api_token: api_token) { Current.projects.pluck(:short_name).sort }
+    end
 end

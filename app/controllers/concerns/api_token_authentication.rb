@@ -20,6 +20,12 @@
 #   "Run tokens"); one whose lease lapsed ends it now, and is unknown.
 # - A runner secret is no API token, so it is unknown here too: runners
 #   authenticate on their own endpoints only (RunnerAuthentication).
+# - An action opened with allow_personal_token_access accepts a personal
+#   token sent straight to the API, and no other token (spec api-tokens,
+#   "Endpoints for personal tokens only"; easy-project-adding design.md,
+#   decision 2): agent, run and connection tokens, and any request that
+#   carries the service key and so came through MCP, get 403
+#   personal_token_only, before the read-only check.
 #
 # Including controllers answer refusals in render_token_error(status, code).
 module ApiTokenAuthentication
@@ -32,6 +38,7 @@ module ApiTokenAuthentication
   # the token is known.
   included do
     class_attribute :token_actions, instance_writer: false, default: Set.new.freeze
+    class_attribute :personal_token_actions, instance_writer: false, default: Set.new.freeze
     skip_forgery_protection if: :bearer_token_request?
     rate_limit to: REQUESTS_PER_MINUTE, within: 1.minute, scope: "api_token_requests",
       by: -> { Current.api_token.id }, if: -> { Current.api_token },
@@ -42,6 +49,12 @@ module ApiTokenAuthentication
     # Opens actions to API tokens. Every other action answers a token with 403.
     def allow_token_access(only:)
       self.token_actions = (token_actions + Array(only).map(&:to_s)).freeze
+    end
+
+    # Opens actions to personal tokens sent straight to the API only.
+    def allow_personal_token_access(only:)
+      allow_token_access(only:)
+      self.personal_token_actions = (personal_token_actions + Array(only).map(&:to_s)).freeze
     end
   end
 
@@ -78,9 +91,17 @@ module ApiTokenAuthentication
 
       if !token_actions.include?(action_name)
         render_token_error :forbidden, :token_not_allowed
+      elsif personal_token_actions.include?(action_name) && !personal_token_straight_to_api?(api_token)
+        render_token_error :forbidden, :personal_token_only
       elsif api_token.read? && !(request.get? || request.head?)
         render_token_error :forbidden, :insufficient_scope
       end
+    end
+
+    # A request through the MCP server carries the service key, whatever its
+    # value here: one with the header did not come straight to the API.
+    def personal_token_straight_to_api?(api_token)
+      api_token.personal? && !request.headers.key?(SERVICE_KEY_HEADER)
     end
 
     # The error code that refuses api_token on this request's channel, if any.

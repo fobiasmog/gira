@@ -143,10 +143,21 @@ class McpToolCallsTest < McpIntegrationTest
     end
   end
 
+  # A personal token reaches every project of its owner (spec mcp-server,
+  # "Tool calls act as the token"; easy-project-adding design.md, decision 1).
   test "another project of the owner" do
-    create_task(@side)
+    task = create_task(@side)
 
     result = call_tool("listTasks", { project_id: @side.id })
+
+    assert_not result["isError"], text(result)
+    assert_includes JSON.parse(text(result)).map { it["id"] }, task.id
+  end
+
+  test "project of others" do
+    other = Project.create!(title: "Other", short_name: "OTHER", owner: users(:one))
+
+    result = call_tool("listTasks", { project_id: other.id })
 
     assert result["isError"]
     assert_equal "not_found: Not found.", text(result)

@@ -3,7 +3,6 @@ import type { ApiToken, ApiTokenAccess, Id, NewApiToken } from "./types.ts"
 
 export interface ApiTokenFields {
   name: string
-  project_id: Id
   access: ApiTokenAccess
   expires_in_days: number
   current_password: string

@@ -78,8 +78,18 @@ class FilesControllerTest < ActionDispatch::IntegrationTest
     assert_match(/\Aattachment; filename="shot.png"/, response.headers["Content-Disposition"])
   end
 
-  test "a token gets 404 for an attachment in another project of its owner" do
+  # A personal token reaches every project of its owner (spec api-tokens,
+  # "Token reach"; easy-project-adding design.md, decision 1).
+  test "a token downloads an attachment in another project of its owner" do
     get attachment_url(projects(:side)), headers: bearer
+
+    assert_response :success
+  end
+
+  test "a token gets 404 for an attachment in a project its owner does not belong to" do
+    other = Project.create!(title: "Other", short_name: "OTHER", owner: users(:one))
+
+    get attachment_url(other), headers: bearer
 
     assert_response :not_found
   end
@@ -93,14 +103,19 @@ class FilesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a token gets 404 for a teammate's avatar outside its project" do
+  test "a token downloads the avatar of a teammate in another project of its owner" do
     users(:stranger).send(:attach_default_avatar)
-    url = file_path(users(:stranger).avatar.blob.signed_id)
-    sign_in_as users(:two)
-    get url
-    assert_response :success, "precondition: the session sees the teammate's avatar"
 
-    get url, headers: bearer
+    get file_path(users(:stranger).avatar.blob.signed_id), headers: bearer
+
+    assert_response :success
+  end
+
+  test "a token gets 404 for the avatar of someone its owner shares no project with" do
+    users(:stranger).send(:attach_default_avatar)
+    projects(:side).remove_member!(users(:stranger))
+
+    get file_path(users(:stranger).avatar.blob.signed_id), headers: bearer
 
     assert_response :not_found
   end

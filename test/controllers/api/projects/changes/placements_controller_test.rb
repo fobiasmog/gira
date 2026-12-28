@@ -116,7 +116,7 @@ class Api::Projects::Changes::PlacementsControllerTest < ActionDispatch::Integra
   test "with a token: 403 for a personal token and an agent's, and the order unchanged" do
     agent = create_agent(@project, name: "Fish")
     tokens = [
-      users(:one).api_tokens.issue(name: "CI", access: "read_write", expires_in_days: 30, project: @project).tap(&:save!).value,
+      users(:one).api_tokens.issue(name: "CI", access: "read_write", expires_in_days: 30).tap(&:save!).value,
       issue_agent_token(agent, issuer: users(:one)),
       create_connection_token(users(:one)).first.value
     ]

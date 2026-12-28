@@ -86,7 +86,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_090000) do
 
   create_table "api_tokens", force: :cascade do |t|
     t.bigint "user_id", null: false
-    t.bigint "project_id"
     t.string "name", null: false
     t.string "access", null: false
     t.string "token_digest", null: false
@@ -103,10 +102,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_090000) do
     t.index ["expires_at"], name: "index_api_tokens_on_expires_at"
     t.index ["issuer_id"], name: "index_api_tokens_on_issuer_id"
     t.index ["oauth_access_token_id"], name: "index_api_tokens_on_oauth_access_token_id"
-    t.index ["project_id"], name: "index_api_tokens_on_project_id"
     t.index ["token_digest"], name: "index_api_tokens_on_token_digest", unique: true
     t.index ["user_id"], name: "index_api_tokens_on_user_id"
-    t.check_constraint "project_id IS NOT NULL AND oauth_access_token_id IS NULL AND issuer_id IS NULL AND channels IS NULL AND agent_lease_id IS NULL OR project_id IS NULL AND oauth_access_token_id IS NOT NULL AND issuer_id IS NULL AND channels IS NULL AND agent_lease_id IS NULL OR project_id IS NULL AND oauth_access_token_id IS NULL AND issuer_id IS NOT NULL AND channels IS NOT NULL AND (channels::text = ANY (ARRAY['api'::character varying::text, 'mcp'::character varying::text, 'api_mcp'::character varying::text]))", name: "api_tokens_kind"
+    t.check_constraint "oauth_access_token_id IS NULL AND issuer_id IS NULL AND channels IS NULL AND agent_lease_id IS NULL OR oauth_access_token_id IS NOT NULL AND issuer_id IS NULL AND channels IS NULL AND agent_lease_id IS NULL OR oauth_access_token_id IS NULL AND issuer_id IS NOT NULL AND channels IS NOT NULL AND (channels::text = ANY (ARRAY['api'::character varying, 'mcp'::character varying, 'api_mcp'::character varying]::text[]))", name: "api_tokens_kind"
   end
 
   create_table "change_events", force: :cascade do |t|
@@ -611,7 +609,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_090000) do
   add_foreign_key "announcement_dismissals", "users"
   add_foreign_key "api_tokens", "agent_leases"
   add_foreign_key "api_tokens", "oauth_access_tokens", on_delete: :cascade
-  add_foreign_key "api_tokens", "projects"
   add_foreign_key "api_tokens", "users"
   add_foreign_key "api_tokens", "users", column: "issuer_id"
   add_foreign_key "change_events", "changes"

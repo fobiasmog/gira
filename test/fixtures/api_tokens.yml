@@ -1,9 +1,12 @@
 # Values are "glnr_" followed by the fixture name, so tests can authenticate
-# with them; real values come from ApiToken.issue. two belongs to goal and side.
+# with them; real values come from ApiToken.issue. two belongs to goal and
+# side, one to goal. Each token reaches every non-archived project of its
+# user; the project in its name is the one it was made for when a token
+# reached one project, so they stand for tokens widened by the migration
+# (easy-project-adding design.md, decision 1).
 
 two_goal_read_write:
   user: two
-  project: goal
   name: CI
   access: read_write
   token_digest: <%= ApiToken.digest("glnr_two_goal_read_write") %>
@@ -12,7 +15,6 @@ two_goal_read_write:
 
 two_goal_read:
   user: two
-  project: goal
   name: Reports
   access: read
   token_digest: <%= ApiToken.digest("glnr_two_goal_read") %>
@@ -21,7 +23,6 @@ two_goal_read:
 
 two_side_read_write:
   user: two
-  project: side
   name: Side sync
   access: read_write
   token_digest: <%= ApiToken.digest("glnr_two_side_read_write") %>
@@ -30,7 +31,6 @@ two_side_read_write:
 
 one_goal_read_write:
   user: one
-  project: goal
   name: Bot
   access: read_write
   token_digest: <%= ApiToken.digest("glnr_one_goal_read_write") %>
@@ -39,7 +39,6 @@ one_goal_read_write:
 
 two_goal_expired:
   user: two
-  project: goal
   name: Old
   access: read_write
   token_digest: <%= ApiToken.digest("glnr_two_goal_expired") %>

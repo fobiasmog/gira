@@ -2,7 +2,7 @@ require "test_helper"
 
 class ApiTokenTest < ActiveSupport::TestCase
   def issue(**attributes)
-    ApiToken.issue(user: users(:two), project: projects(:goal), name: "CI", access: "read_write", expires_in_days: 90, **attributes)
+    ApiToken.issue(user: users(:two), name: "CI", access: "read_write", expires_in_days: 90, **attributes)
   end
 
   test "the value has the glnr_ prefix and 40 base58 characters" do
@@ -84,19 +84,23 @@ class ApiTokenTest < ActiveSupport::TestCase
     end
   end
 
-  test "the database requires exactly one of a project and an access token" do
-    _connection_token, access_token = create_connection_token(users(:two))
-    token = issue.tap(&:save!)
+  # A personal token is the row with no access token, issuer, channels or
+  # lease (easy-project-adding design.md, decision 1). With an access token
+  # it is a connection token, which may have none of the others.
+  test "the database refuses a connection token with an agent token's columns" do
+    connection_token, = create_connection_token(users(:two))
 
-    assert_raises(ActiveRecord::StatementInvalid) { token.update_column(:oauth_access_token_id, access_token.id) }
-    assert_raises(ActiveRecord::StatementInvalid) { ApiToken.where(id: token.id).update_all(project_id: nil) }
+    [ { issuer_id: users(:one).id }, { channels: "api" } ].each do |columns|
+      assert_raises(ActiveRecord::StatementInvalid, columns.inspect) do
+        ApiToken.transaction(requires_new: true) { connection_token.update_columns(columns) }
+      end
+    end
   end
 
   test "a connection token: named after the client, with the connection's access, expiring with its access token" do
     connection_token, access_token = create_connection_token(users(:two), scopes: "read")
 
     assert connection_token.connection?
-    assert_nil connection_token.project
     assert_equal [ "Claude", "read", users(:two) ], [ connection_token.name, connection_token.access, connection_token.user ]
     assert_in_delta access_token.expires_at, connection_token.expires_at, 1
     assert_equal "read_write", create_connection_token(users(:two)).first.access
@@ -121,9 +125,13 @@ class ApiTokenTest < ActiveSupport::TestCase
     assert_equal [ connection_token ], ApiToken.personal.of_connections.where(user: users(:two)).to_a
   end
 
-  test "a personal token still needs a project and an expiry" do
-    assert_not issue(project: nil).valid?
+  # Spec api-tokens, "Create a personal API token": no token is made for a
+  # project; Current#projects gives a personal token all of its user's.
+  test "a personal token needs an expiry and no project" do
+    assert issue.valid?
     assert_not issue(expires_in_days: nil).valid?
+    assert_not_includes ApiToken.column_names, "project_id"
+    assert_raises(ActiveModel::UnknownAttributeError) { issue(project: projects(:goal)) }
   end
 
   # Agent tokens (spec agents, "Issue agent tokens"; add-agents design.md, decision 5)
@@ -132,13 +140,12 @@ class ApiTokenTest < ActiveSupport::TestCase
     ApiToken.issue_for_agent(agent, issuer: users(:two), name: "runner", access: "read_write", channels: %w[api mcp], **attributes)
   end
 
-  test "an agent token belongs to the agent, names its issuer, has no project and expires in 100 years" do
+  test "an agent token belongs to the agent, names its issuer and expires in 100 years" do
     agent = create_agent(projects(:goal))
     token = issue_for_agent(agent).tap(&:save!)
 
     assert_equal agent.user, token.user
     assert_equal users(:two), token.issuer
-    assert_nil token.project_id
     assert_in_delta 100.years.from_now, token.expires_at, 1.minute
     assert_match(/\Aglnr_[1-9A-HJ-NP-Za-km-z]{40}\z/, token.value)
     assert token.agent?
@@ -261,7 +268,7 @@ class ApiTokenTest < ActiveSupport::TestCase
     token = issue_for_agent(agent).tap(&:save!)
 
     [
-      -> { token.update_columns(project_id: projects(:goal).id) },
+      -> { token.update_columns(issuer_id: nil) },
       -> { token.update_columns(expires_at: nil) },
       -> { token.update_columns(channels: nil) },
       -> { token.update_columns(channels: "ftp") },

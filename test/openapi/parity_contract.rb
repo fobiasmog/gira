@@ -41,6 +41,29 @@ class OpenapiParityContract < OpenapiContractTest
     assert_empty documented - opened, "documented but not opened to API tokens"
   end
 
+  # "METHOD /path/{param}" for every route to an action opened to personal
+  # tokens only (allow_personal_token_access).
+  def self.personal_token_operations
+    RouteTable.routes.flat_map do |route|
+      controller = "#{route.defaults[:controller]}_controller".camelize.safe_constantize
+      next [] unless controller.respond_to?(:personal_token_actions) && controller.personal_token_actions.include?(route.defaults[:action].to_s)
+
+      path = route.path.spec.to_s.delete_suffix("(.:format)").gsub(/:(\w+)/, '{\1}')
+      RouteTable.verbs(route).map { |verb| "#{merge_update_verbs(verb)} #{path}" }
+    end.uniq.sort
+  end
+
+  # Spec api-documentation, "Operations for personal tokens only".
+  test "x-mcp: false marks exactly the operations open to personal tokens only" do
+    marked = OpenapiContractTest.operations.select { |operation| operation.definition["x-mcp"] == false }
+      .map { |operation| "#{self.class.merge_update_verbs(operation.method)} #{operation.path}" }.uniq.sort
+    personal = self.class.personal_token_operations
+
+    assert_empty personal - marked, "open to personal tokens only, but not marked x-mcp: false"
+    assert_empty marked - personal, "marked x-mcp: false, but open to every token"
+    assert_equal [ "GET /api/agents", "POST /api/projects", "POST /api/projects/{project_id}/agent_memberships" ], marked
+  end
+
   test "the document is valid OpenAPI 3.1" do
     errors = JSONSchemer.openapi(OpenapiContractTest.document_data).validate.map { |error| error["error"] }
 

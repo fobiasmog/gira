@@ -68,7 +68,7 @@ class Api::Me::PasswordsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "API tokens revoked: every token of the user stops working and the current session stays signed in" do
-    tokens = [ api_tokens(:one_goal_read_write), @user.api_tokens.issue(project: projects(:goal), name: "Other", access: "read", expires_in_days: 7).tap(&:save!) ]
+    tokens = [ api_tokens(:one_goal_read_write), @user.api_tokens.issue(name: "Other", access: "read", expires_in_days: 7).tap(&:save!) ]
 
     patch api_me_password_path, params: { current_password: PASSWORD, password: "a brand new password" }, as: :json
 

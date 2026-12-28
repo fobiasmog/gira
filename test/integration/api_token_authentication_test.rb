@@ -162,12 +162,15 @@ class ApiTokenAuthenticationTest < ForgeryProtectedIntegrationTest
   # Every controller#action opened to API tokens. Opening another one must
   # change this list, so that it is reviewed.
   OPENED_TO_TOKENS = %w[
+    api/agents#index
     api/base#route_not_found
     api/comments#destroy
     api/comments#update
     api/me#show
+    api/projects#create
     api/projects#index
     api/projects#show
+    api/projects/agent_memberships#create
     api/projects/boards#show
     api/projects/changes#create
     api/projects/changes#index

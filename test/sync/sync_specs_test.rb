@@ -21,6 +21,16 @@ class SyncSpecsTest < ActiveSupport::TestCase
     assert_empty goalner.requests
   end
 
+  test "--help: the usage with --project, exit status 0, and no request" do
+    goalner = scripted
+
+    status, output = sync("--help", url: goalner.url)
+
+    assert_equal 0, status
+    assert_match(/\AUsage: bin\/sync-specs \[<change>\.\.\.\] \[--project <id>\] \[--dry-run\]$/, output)
+    assert_empty goalner.requests
+  end
+
   test "run inside a repository: the nearest openspec/changes/ at or above the current directory is used" do
     write_change("export-csv")
     nested = File.join(@repo, "app", "models")
@@ -233,7 +243,18 @@ class SyncSpecsTest < ActiveSupport::TestCase
 
   # The token's project
 
-  test "personal token: the command syncs into its project and says so" do
+  test "personal token: --project picks one of the projects the token reaches, and the command says so" do
+    projects(:side).update!(archived_at: nil)
+    write_change("export-csv")
+
+    status, output = sync("--dry-run", "--project", goal.id.to_s)
+
+    assert_equal 0, status, output
+    assert_match(/into GOAL at #{Regexp.escape(goalner_url)}\./, output)
+    assert_match(/^GOAL \(dry run\): 1 to import, 0 skipped, 0 refused$/, output)
+  end
+
+  test "one project reached: the command syncs into it without --project, and says so" do
     write_change("export-csv")
 
     status, output = sync("--dry-run")
@@ -256,15 +277,43 @@ class SyncSpecsTest < ActiveSupport::TestCase
     assert_nil open_change("export-csv")
   end
 
-  test "token of several projects: exit status 1 asking for a personal token, and nothing imported" do
+  test "token of several projects: exit status 1 listing them with their ids, and nothing imported" do
     write_change("export-csv")
-    connection = create_connection_token(users(:two)).first
+    projects(:side).update!(archived_at: nil)
 
-    status, output = sync(token: connection.value)
+    status, output = sync
 
     assert_equal 1, status
-    assert_match(/GOALNER_TOKEN reaches 2 projects, and bin\/sync-specs syncs into one: use a personal API token/, output)
+    assert_includes output, "GOALNER_TOKEN reaches 2 projects, and bin/sync-specs syncs into one. Choose one with --project <id>:"
+    assert_includes output, "  #{goal.id}  GOAL  Goalner\n"
+    assert_includes output, "  #{projects(:side).id}  SIDE  Side project\n"
     assert_nil open_change("export-csv")
+  end
+
+  test "project out of reach: exit status 1 listing the projects the token reaches, and nothing imported" do
+    write_change("export-csv")
+    missing = Project.maximum(:id) + 1
+
+    status, output = sync("--project", missing.to_s)
+
+    assert_equal 1, status
+    assert_includes output, "GOALNER_TOKEN reaches no project with the id #{missing}. Choose one with --project <id>:"
+    assert_includes output, "  #{goal.id}  GOAL  Goalner\n"
+    assert_nil open_change("export-csv")
+  end
+
+  test "invalid project id: exit status 1 saying --project takes an id, with the usage, and no request" do
+    goalner = scripted
+    write_change("export-csv")
+
+    [ "MNT", "0", "-3" ].each do |value|
+      status, output = sync("--project", value, url: goalner.url)
+
+      assert_equal 1, status, value
+      assert_match(/--project takes the project's id/, output)
+      assert_match(/Usage: bin\/sync-specs/, output)
+    end
+    assert_empty goalner.requests
   end
 
   # Changes already in Goalner

@@ -334,7 +334,6 @@ export type ApiTokenAccess = "read" | "read_write"
 export interface ApiToken {
   id: Id
   name: string
-  project: Pick<Project, "id" | "title" | "short_name">
   access: ApiTokenAccess
   last_characters: string
   expires_at: Timestamp

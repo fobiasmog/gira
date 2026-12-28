@@ -2,6 +2,9 @@
 class Api::ProjectsController < Api::BaseController
   include ProjectScoped
   allow_token_access only: %i[ index show ]
+  # A person's own token creates projects; agents and MCP clients cannot
+  # (spec api-tokens, "Endpoints for personal tokens only").
+  allow_personal_token_access only: :create
   skip_before_action :set_project, only: %i[ index create ]
   before_action :require_owner!, only: %i[ update destroy ]
 

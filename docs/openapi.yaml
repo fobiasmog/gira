@@ -7,11 +7,13 @@ info:
   version: "1"
   description: |
     The part of the Goalner API that personal API tokens can use: tasks,
-    comments, labels, changes and file downloads in the token's project.
+    comments, labels, changes and file downloads in the projects the token
+    reaches.
 
     Create a token in the app under Settings → API tokens, then send it in the
-    `Authorization: Bearer <token>` header. A token reaches one project, and
-    a read-only token may only send GET requests. Requests are limited to 300
+    `Authorization: Bearer <token>` header. A token reaches every project its
+    owner is a member of, as it stands at each request, and a read-only token
+    may only send GET requests. Requests are limited to 300
     a minute per token.
 
     An agent's token works the same way, as the agent. It is issued on a
@@ -51,7 +53,11 @@ tags:
   - name: Profile
     description: The token's owner.
   - name: Projects
-    description: The token's project, its board and its members.
+    description: The projects the token reaches, their boards and their members.
+  - name: Agents
+    description: |
+      The agents the token's owner can see, and adding one to a project. For
+      a person's own token, sent straight to the API: no MCP tools.
   - name: Tasks
     description: Tasks, their placement on the board, label and change.
   - name: Subtasks
@@ -92,10 +98,10 @@ paths:
       operationId: listProjects
       tags: [Projects]
       summary: List projects
-      description: With a token, only the token's project.
+      description: With a token, the projects it reaches, by title.
       responses:
         "200":
-          description: The token's project, in a list.
+          description: The projects the token reaches, in a list.
           content:
             application/json:
               schema:
@@ -104,6 +110,116 @@ paths:
                   $ref: "#/components/schemas/Project"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      operationId: createProject
+      tags: [Projects]
+      summary: Create a project
+      x-mcp: false
+      description: |
+        Creates a project with the default columns. The token's owner owns it
+        and is its only member, and the token reaches it at once.
+
+        Only a person's own read-write API token, sent straight to the API,
+        may create a project. Agent tokens, MCP connections and requests
+        through the MCP server get 403 `personal_token_only`, and this is no
+        MCP tool.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectCreate"
+      responses:
+        "201":
+          description: The new project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/PersonalTokenOnly"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/agents:
+    get:
+      operationId: listAgents
+      tags: [Agents]
+      summary: List the agents you can see
+      x-mcp: false
+      description: |
+        The agents, not deleted, that share a non-archived project with the
+        token's owner, by name, each with the projects they share. Add one to
+        another project with `addAgentToProject`.
+
+        Only a person's own API token, sent straight to the API, may list
+        them. Agent tokens, MCP connections and requests through the MCP
+        server get 403 `personal_token_only`, and this is no MCP tool.
+      responses:
+        "200":
+          description: The agents.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AgentListed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/PersonalTokenOnly"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/projects/{project_id}/agent_memberships:
+    post:
+      operationId: addAgentToProject
+      tags: [Agents]
+      summary: Add an agent to a project
+      x-mcp: false
+      description: |
+        Makes an agent the token's owner can see a member of the project at
+        once, without an invitation. An agent that already is one stays one.
+        A deleted agent, or one the owner cannot see, is a 404.
+
+        Only a person's own read-write API token, sent straight to the API,
+        may add an agent. Agent tokens, MCP connections and requests through
+        the MCP server get 403 `personal_token_only`, and this is no MCP tool.
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agent_id]
+              properties:
+                agent_id:
+                  type: integer
+                  description: The agent's id, as `listAgents` gives it.
+      responses:
+        "201":
+          description: The agent, now a member of the project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Agent"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/PersonalTokenOnly"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -670,7 +786,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: A comment by the token's owner, in the token's project.
+        description: A comment by the token's owner, in a project the token reaches.
         schema:
           type: integer
     patch:
@@ -1527,8 +1643,8 @@ paths:
       tags: [Files]
       summary: Download a file
       description: |
-        An attachment of a comment in the token's project, or the avatar of one
-        of its members. Use the `url` of an attachment or the `avatar_url` of a
+        An attachment of a comment in a project the token reaches, or the avatar
+        of one of its members. Use the `url` of an attachment or the `avatar_url` of a
         user as it is.
       parameters:
         - $ref: "#/components/parameters/SignedId"
@@ -1588,14 +1704,14 @@ components:
       name: project_id
       in: path
       required: true
-      description: The token's project.
+      description: A project the token reaches.
       schema:
         type: integer
     ProjectIdAsId:
       name: id
       in: path
       required: true
-      description: The token's project.
+      description: A project the token reaches.
       schema:
         type: integer
     TaskId:
@@ -1672,6 +1788,20 @@ components:
             error:
               code: agents_only
               message: Only agents can do this. Connect with an agent's token.
+    PersonalTokenOnly:
+      description: |
+        Only a person's own API token, sent straight to the API, may do this
+        (`personal_token_only`): not an agent's token, an MCP connection's, or
+        a request through the MCP server. A read-only personal token gets
+        `insufficient_scope` for a write.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: personal_token_only
+              message: Only a person's own API token, sent straight to the API, can do this.
     PeopleOnly:
       description: |
         The token is read-only (`insufficient_scope`), or it is an agent's
@@ -1686,8 +1816,8 @@ components:
               message: Only people can do this. Finish your request, and a person archives the change.
     NotFound:
       description: |
-        The record does not exist, or is outside the token's project. Another
-        project of the token's owner is answered the same way.
+        The record does not exist, or is outside the projects the token
+        reaches.
       content:
         application/json:
           schema:
@@ -1742,7 +1872,7 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_token, invalid_service_key, insufficient_scope, agents_only, people_only, not_found, validation_failed, rate_limited, internal_error]
+              enum: [invalid_token, invalid_service_key, insufficient_scope, agents_only, personal_token_only, people_only, not_found, validation_failed, rate_limited, internal_error]
             message:
               type: string
               description: A human-readable message, in English.
@@ -1810,6 +1940,69 @@ components:
             squash_merges:
               type: boolean
               description: Whether the user squashes a change into one commit when merging it in the app.
+      unevaluatedProperties: false
+
+    ProjectCreate:
+      type: object
+      additionalProperties: false
+      required: [title, short_name]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+        short_name:
+          type: string
+          pattern: "^[A-Z][A-Z0-9]{1,9}$"
+          description: 2 to 10 uppercase Latin letters and digits, starting with a letter.
+
+    AgentFields:
+      allOf:
+        - $ref: "#/components/schemas/UserCardFields"
+        - type: object
+          required: [created_by, created_at, deleted_at, model, instructions]
+          properties:
+            created_by:
+              $ref: "#/components/schemas/UserCard"
+            created_at:
+              type: string
+              format: date-time
+            deleted_at:
+              type: [string, "null"]
+              format: date-time
+            model:
+              type: [string, "null"]
+              description: The model its runs use, such as `opus`; null for the default.
+            instructions:
+              type: [string, "null"]
+              description: Instructions every run of the agent gets.
+
+    Agent:
+      description: An agent, as the people who handle it see it.
+      allOf:
+        - $ref: "#/components/schemas/AgentFields"
+      unevaluatedProperties: false
+
+    AgentListed:
+      description: An agent, with the projects it shares with the token's owner.
+      allOf:
+        - $ref: "#/components/schemas/AgentFields"
+        - type: object
+          required: [projects]
+          properties:
+            projects:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, title, short_name]
+                properties:
+                  id:
+                    type: integer
+                  title:
+                    type: string
+                  short_name:
+                    type: string
       unevaluatedProperties: false
 
     Project:

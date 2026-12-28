@@ -159,4 +159,14 @@ class Api::ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal one, count_queries.()
     assert_equal [ 0, 1, 1, 1, 1 ], response.parsed_body.map { |project| project["changes_missing_clone"] }.sort
   end
+
+  test "with a personal token: the project is created as in the app, with the token's owner as owner and only member" do
+    post api_projects_path, params: { title: "mynewthing", short_name: "MNT" }, headers: { "Authorization" => "Bearer glnr_two_goal_read_write" }, as: :json
+
+    assert_response :created
+    project = Project.find_by!(short_name: "MNT")
+    assert_equal [ "mynewthing", users(:two) ], [ project.title, project.owner ]
+    assert_equal [ users(:two) ], project.members.to_a
+    assert_equal Project::DEFAULT_COLUMNS, project.statuses.map(&:title)
+  end
 end

@@ -15,13 +15,14 @@ module GoalnerSync
     # A problem that would fail every import: the run stops at once.
     class Stop < StandardError; end
 
-    def initialize(api:, token:, url:, repository:, folders:, dry_run:, out:)
+    def initialize(api:, token:, url:, repository:, folders:, dry_run:, out:, project_id: nil)
       @api = api
       @token = token
       @url = url
       @repository = repository
       @folders = folders
       @dry_run = dry_run
+      @project_id = project_id
       @out = out
       @counts = Hash.new(0)
       @imported = []
@@ -42,15 +43,31 @@ module GoalnerSync
     end
 
     private
-      # The one project the token reaches (spec openspec-sync, "The token's
-      # project").
+      # The project --project names, or else the one project the token
+      # reaches (spec openspec-sync, "The token's project"). A personal token
+      # reaches every project of its owner, so naming one is usual.
       def project
         response = call(:get, "/api/projects")
         projects = response.json
         raise Stop, "Goalner answered HTTP #{response.status} when listing the token's projects." unless response.ok? && projects.is_a?(Array)
+
+        if @project_id
+          chosen = projects.find { |project| project["id"] == @project_id }
+          return chosen if chosen
+
+          raise Stop, "GOALNER_TOKEN reaches no project with the id #{@project_id}. #{choices(projects)}"
+        end
         return projects.first if projects.size == 1
 
-        raise Stop, "GOALNER_TOKEN reaches #{projects.size} projects, and bin/sync-specs syncs into one: use a personal API token, which is made for one project. #{TOKEN_HELP}"
+        raise Stop, "GOALNER_TOKEN reaches #{projects.size} projects, and bin/sync-specs syncs into one. #{choices(projects)}"
+      end
+
+      # The projects to choose from with --project, one per line.
+      def choices(projects)
+        return "It reaches no project at all. #{TOKEN_HELP}" if projects.empty?
+
+        lines = projects.map { |project| "  #{project['id']}  #{project['short_name']}  #{project['title']}" }
+        "Choose one with --project <id>:\n#{lines.join("\n")}"
       end
 
       # The names of the project's open changes.

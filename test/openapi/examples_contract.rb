@@ -19,6 +19,15 @@ class OpenapiExamplesContract < OpenapiContractTest
   EXAMPLES = {
     "showProfile" => -> { get api_me_path, headers: token },
     "listProjects" => -> { get api_projects_path, headers: token },
+    "createProject" => -> { post api_projects_path, params: { title: "New thing", short_name: "MNT" }, headers: token, as: :json },
+    "listAgents" => -> do
+      create_agent(@project, name: "Fish")
+      get api_agents_path, headers: token
+    end,
+    "addAgentToProject" => -> do
+      fish = create_agent(@project, name: "Fish")
+      post api_project_agent_memberships_path(projects(:side)), params: { agent_id: fish.user_id }, headers: token, as: :json
+    end,
     "showProject" => -> { get api_project_path(@project), headers: token },
     "showBoard" => -> { get api_project_board_path(@project), headers: token },
     "listColumns" => -> { get api_project_statuses_path(@project), headers: token },

@@ -1,0 +1,13 @@
+#!/usr/bin/env ruby
+# Goalner's command-line tool for people (spec gira-cli; easy-project-adding
+# design.md, decision 4): command groups, such as `project`, each with its
+# commands.
+#
+#   bin/gira
+#   GOALNER_URL=http://localhost:3000 GOALNER_TOKEN=glnr_... bin/gira project init MNT ~/dev/mynewthing --agent Fish
+#
+# Ruby's standard library only, so that it runs without the app's bundle,
+# from any folder.
+require_relative "../lib/gira/cli"
+
+exit Gira::Cli.new(ARGV).run

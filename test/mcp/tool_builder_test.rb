@@ -9,11 +9,13 @@ class McpToolBuilderTest < McpIntegrationTest
     "glnr_two_goal_read"
   end
 
-  # The operations whose success response is JSON or empty, read from the
-  # document independently of ToolBuilder.
+  # The operations whose success response is JSON or empty, and that are not
+  # marked `x-mcp: false`, read from the document independently of ToolBuilder.
   def json_operation_ids(document = DOCUMENT)
     document["paths"].values.flat_map do |item|
       item.slice("get", "post", "put", "patch", "delete").values.filter_map do |operation|
+        next if operation["x-mcp"] == false
+
         _status, success = operation["responses"].find { |status, _| status.start_with?("2") }
         operation["operationId"] if success["content"].nil? || success["content"].key?("application/json")
       end
@@ -35,6 +37,20 @@ class McpToolBuilderTest < McpIntegrationTest
     assert_equal 41, names.size
     assert_not_includes names, "downloadFile"
     assert_not_includes names, "downloadFilePreview"
+  end
+
+  # Spec mcp-server, "Tools follow the API document", "Operations for personal tokens only".
+  test "operations for personal tokens only: no tool, and a call naming one changes nothing" do
+    names = listed_tools.keys
+    %w[createProject listAgents addAgentToProject].each { |name| assert_not_includes names, name }
+
+    assert_no_difference -> { Project.count } do
+      response = mcp_request("tools/call", { name: "createProject", arguments: { title: "New thing", short_name: "MNT" } }, token: "glnr_two_goal_read_write")
+      body = JSON.parse(response.body)
+      assert(body["error"] || body.dig("result", "isError"), response.body)
+    end
+    # Authenticating the token is the only request made.
+    assert_empty api_requests - [ "GET /api/me" ]
   end
 
   test "create task tool: required and optional arguments, title and description" do

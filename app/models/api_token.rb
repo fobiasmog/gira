@@ -3,10 +3,12 @@
 # value is stored (design.md, decision 6): the value itself is readable from
 # #value on the object that issued it, to be shown once.
 #
-# - A personal token reaches one project, and its user manages it.
+# - A personal token reaches every non-archived project of its user, as
+#   they are at each request (Current#projects; easy-project-adding
+#   design.md, decision 1), and its user manages it.
 # - A connection token (add-mcp-oauth design.md, decision 8) is issued only
-#   to the MCP server, for an MCP connection's access token. It reaches all
-#   of its user's projects (Current#projects), expires with the access token,
+#   to the MCP server, for an MCP connection's access token. It reaches its
+#   user's projects as a personal token does, expires with the access token,
 #   and stops authenticating once that is revoked. It goes with its access
 #   token's row.
 # - An agent token (spec agents; add-agents design.md, decision 5) is issued
@@ -34,7 +36,6 @@ class ApiToken < ApplicationRecord
   CHANNEL_SETS = %w[api mcp api_mcp].freeze
 
   belongs_to :user
-  belongs_to :project, optional: true
   belongs_to :oauth_access_token, class_name: "Oauth::AccessToken", optional: true
   belongs_to :issuer, class_name: "User", optional: true
   belongs_to :agent_lease, optional: true
@@ -56,7 +57,6 @@ class ApiToken < ApplicationRecord
   attribute :expires_in_days, :integer
 
   validates :name, presence: true, length: { maximum: MAX_NAME_LENGTH }
-  validates :project, presence: true, if: :personal?
   validates :expires_in_days, numericality: { only_integer: true, in: 1..MAX_LIFETIME_DAYS }, on: :create, if: :personal?
   validates :channels, inclusion: { in: CHANNEL_SETS }, if: :agent?
   validate :agent_has_room_for_a_token, on: :create, if: -> { agent? && !run_token? }

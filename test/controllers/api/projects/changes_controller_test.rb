@@ -272,7 +272,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
 
   test "a person archives with their read-write token, whether or not the specs are archived or the branch is merged" do
     change = create_change("export-csv")
-    token = users(:one).api_tokens.issue(name: "CI", access: "read_write", expires_in_days: 30, project: @project).tap(&:save!).value
+    token = users(:one).api_tokens.issue(name: "CI", access: "read_write", expires_in_days: 30).tap(&:save!).value
     sign_out
 
     post api_project_change_archival_path(@project, "export-csv"), headers: bearer(token)

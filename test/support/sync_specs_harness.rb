@@ -24,6 +24,9 @@ module SyncSpecsHarness
 
   def self.included(base)
     base.setup do
+      # A personal token reaches every project of its owner (spec api-tokens,
+      # "Token reach"): SIDE is archived so that two's tokens reach GOAL alone.
+      projects(:side).archive!
       @tmp = File.realpath(Dir.mktmpdir("sync-specs"))
       @repo = File.join(@tmp, "repo")
       FileUtils.mkdir_p(File.join(@repo, "openspec", "changes", "archive"))

@@ -2,7 +2,10 @@ module GoalnerMcp
   # Builds one MCP tool per operation of docs/openapi.yaml whose success
   # response is JSON or empty (spec mcp-server, "Tools follow the API
   # document"; add-mcp-server design.md, decisions 4 and 5). The file
-  # downloads, which answer with bytes, are left out by that rule.
+  # downloads, which answer with bytes, are left out by that rule, and so
+  # are the operations marked `x-mcp: false`, which only a person's own
+  # token sent straight to the API may call (easy-project-adding design.md,
+  # decision 3).
   #
   # - Name: the operationId. Title: the summary. Description: the summary, the
   #   description, then the method and path.
@@ -50,6 +53,7 @@ module GoalnerMcp
       @document.fetch("paths").flat_map do |path, item|
         item.slice(*METHODS).filter_map do |method, definition|
           next unless json_or_empty?(definition)
+          next if definition["x-mcp"] == false
 
           Operation.new(
             id: definition.fetch("operationId"),

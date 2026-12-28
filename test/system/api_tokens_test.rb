@@ -11,7 +11,6 @@ class ApiTokensTest < ApplicationSystemTestCase
 
   def fill_in_token_form(name:, password:)
     fill_in "Name", with: name
-    select "Goalner", from: "Project"
     choose "Read and write"
     select "90 days", from: "Expires in"
     fill_in "Current password", with: password
@@ -33,11 +32,23 @@ class ApiTokensTest < ApplicationSystemTestCase
 
     within(".tokens") do
       assert_text "CI"
-      assert_text "Goalner · Read and write · ends in #{value.last(4)}"
+      assert_text "Read and write · ends in #{value.last(4)}"
     end
     token = @user.api_tokens.find_by!(name: "CI")
-    assert_equal [ projects(:goal), "read_write" ], [ token.project, token.access ]
+    assert_equal "read_write", token.access
     assert_in_delta 90.days.from_now, token.expires_at, 1.minute
+  end
+
+  test "no project: the form asks for none, the list shows none, and the screen says a token reaches all projects" do
+    api_tokens = @user.api_tokens.active.count
+    visit "/app/settings/api-tokens"
+
+    assert_text "in every project you are a member of"
+    assert_no_field "Project"
+    within(".tokens") do
+      assert_selector ".token", count: api_tokens
+      assert_no_text "Goalner ·"
+    end
   end
 
   test "value not shown again after leaving the screen" do
@@ -64,7 +75,6 @@ class ApiTokensTest < ApplicationSystemTestCase
     assert_invalid_field "Current password"
     assert_text "Current password is invalid"
     assert_field "Name", with: "CI"
-    assert_select "Project", selected: "Goalner"
     assert_checked_field "Read and write"
     assert_select "Expires in", selected: "90 days"
     assert_not @user.api_tokens.exists?(name: "CI")

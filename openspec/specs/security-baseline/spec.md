@@ -40,7 +40,7 @@ Every endpoint other than the landing page, authentication flows, invitation lan
 - **THEN** the request is rejected and nothing is changed
 
 #### Scenario: Foreign id with a token
-- **WHEN** a client using an API token for one project submits, as any field of a request, the id of a record from another project its owner belongs to
+- **WHEN** a client using a personal API token submits, in a request about GOAL, the id of a record from TEST, another project its owner belongs to, where the field takes a record of GOAL
 - **THEN** the request is rejected and nothing is changed
 
 #### Scenario: Token endpoint without a session

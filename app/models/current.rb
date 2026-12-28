@@ -10,9 +10,9 @@ class Current < ActiveSupport::CurrentAttributes
   end
 
   # The projects this request may reach: the user's non-archived projects,
-  # narrowed to the token's project when a personal token authenticated it.
-  # A connection token reaches them all (spec api-tokens, "Token reach is
-  # limited to its project").
+  # as they are at this request. A personal token and a connection token
+  # reach them all (spec api-tokens, "Token reach"; easy-project-adding
+  # design.md, decision 1).
   #
   # An agent token's user is the agent. It reaches the agent's projects that
   # its issuer belongs to as well, as they are at this request, so a token
@@ -20,14 +20,8 @@ class Current < ActiveSupport::CurrentAttributes
   # reach"; add-agents design.md, decision 6).
   def projects
     projects = user.projects.kept
-    return projects unless api_token
+    return projects unless api_token&.agent?
 
-    if api_token.personal?
-      projects.where(id: api_token.project_id)
-    elsif api_token.agent?
-      projects.where(id: api_token.issuer.projects.kept.select(:id))
-    else
-      projects
-    end
+    projects.where(id: api_token.issuer.projects.kept.select(:id))
   end
 end

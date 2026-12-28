@@ -1,6 +1,5 @@
-require "ipaddr"
 require "optparse"
-require "uri"
+require_relative "../goalner_worker/address"
 require_relative "../goalner_worker/api"
 require_relative "repository"
 require_relative "sync"
@@ -20,7 +19,7 @@ module GoalnerSync
   # working copy, the address, the token and the names.
   class Cli
     USAGE = <<~TEXT.freeze
-      Usage: bin/sync-specs [<change>...] [--dry-run]
+      Usage: bin/sync-specs [<change>...] [--project <id>] [--dry-run]
 
       Run it inside a project's repository. It imports into Goalner each change
       folder of openspec/changes/ that the project has no open change of (only
@@ -29,9 +28,13 @@ module GoalnerSync
 
         GOALNER_URL    Goalner's address: https://..., or http://localhost:<port>
                        for a Goalner on this machine
-        GOALNER_TOKEN  a read-write personal API token for the project, created
-                       in Goalner under Settings, API tokens
+        GOALNER_TOKEN  a read-write personal API token, created in Goalner under
+                       Settings, API tokens
+        --project <id> the id of the project to sync into, needed when the token
+                       reaches several projects (a personal token reaches all
+                       of yours); without it, the token's one project
         --dry-run      list what would be imported and skipped, and change nothing
+        --help         show this text
     TEXT
     USER_AGENT = "goalner-sync-specs".freeze
     TOKEN_HELP = "Create a read-write personal API token for the project in Goalner, under Settings, API tokens, " \
@@ -47,7 +50,12 @@ module GoalnerSync
 
     def run
       dry_run = false
-      names = OptionParser.new { |parser| parser.on("--dry-run") { dry_run = true } }.parse(@argv)
+      project_id = nil
+      names = OptionParser.new do |parser|
+        parser.on("--dry-run") { dry_run = true }
+        parser.on("-h", "--help") { return help }
+        parser.on("--project ID") { |value| project_id = project_id(value) }
+      end.parse(@argv)
       repository = Repository.find(@dir)
       raise Error, "No openspec/changes/ folder in #{@dir} or above it: run bin/sync-specs inside a project's repository.\n\n#{USAGE}" unless repository
 
@@ -56,7 +64,7 @@ module GoalnerSync
       raise Error, "GOALNER_TOKEN is not set. #{TOKEN_HELP}" if token.empty?
 
       folders = repository.select(names)
-      Sync.new(api: GoalnerWorker::Api.new(url, user_agent: USER_AGENT), token:, url:, repository:, folders:, dry_run:, out: @out).run
+      Sync.new(api: GoalnerWorker::Api.new(url, user_agent: USER_AGENT), token:, url:, repository:, folders:, dry_run:, project_id:, out: @out).run
     rescue OptionParser::ParseError => error
       @err.puts "#{error.message}\n\n#{USAGE}"
       1
@@ -66,33 +74,24 @@ module GoalnerSync
     end
 
     private
-      # Goalner's address without a trailing slash: https://, or http:// to
-      # this machine, so that the token never travels unencrypted to another
-      # one. Names are compared as written, never resolved.
-      def address(value)
-        value = value.to_s.strip
-        raise Error, "GOALNER_URL is not set: set it to Goalner's address, such as https://goalner.example.com, or http://localhost:3000 for a Goalner on this machine." if value.empty?
-
-        uri = begin
-          URI.parse(value)
-        rescue URI::InvalidURIError
-          nil
-        end
-        unless uri && %w[http https].include?(uri.scheme) && !uri.hostname.to_s.empty?
-          raise Error, "GOALNER_URL must start with https://, or with http:// for a Goalner on this machine (localhost, 127.0.0.1 or ::1), such as https://goalner.example.com."
-        end
-        return value.chomp("/") if uri.scheme == "https" || local?(uri.hostname)
-
-        raise Error, "GOALNER_URL reaches #{uri.hostname} over http://, so the token would travel unencrypted. A Goalner on another machine must be reached over https://; " \
-          "http:// is only for localhost, 127.0.0.1 and ::1."
+      def help
+        @out.puts USAGE
+        0
       end
 
-      def local?(host)
-        return true if host.casecmp?("localhost")
+      # The id --project gives (spec openspec-sync, "Run the command").
+      def project_id(value)
+        id = Integer(value, 10, exception: false)
+        raise Error, "--project takes the project's id, a positive whole number, such as --project 4.\n\n#{USAGE}" unless id&.positive?
 
-        IPAddr.new(host).loopback?
-      rescue IPAddr::InvalidAddressError
-        false
+        id
+      end
+
+      # Goalner's address without a trailing slash (GoalnerWorker::Address).
+      def address(value)
+        GoalnerWorker::Address.check!(value)
+      rescue GoalnerWorker::Address::Invalid => error
+        raise Error, error.message
       end
   end
 end

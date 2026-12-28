@@ -7,7 +7,7 @@ Lets users create shared projects that group a board, tasks, changes and labels,
 ## Requirements
 
 ### Requirement: Create a project
-The system SHALL let a signed-in user create a project with a title of 1 to 100 characters and a short name of 2 to 10 characters consisting of uppercase Latin letters and digits, starting with a letter. The creator SHALL become the project's owner and first member, and the project SHALL start with the default board columns.
+The system SHALL let a signed-in user create a project with a title of 1 to 100 characters and a short name of 2 to 10 characters consisting of uppercase Latin letters and digits, starting with a letter. A user SHALL also be able to do so with a read-write personal API token sent straight to the API (spec `api-tokens`, "Endpoints for personal tokens only"). The creator SHALL become the project's owner and first member, and the project SHALL start with the default board columns.
 
 #### Scenario: Valid project
 - **WHEN** a user creates a project titled "Goalner" with short name "GOAL"
@@ -16,6 +16,10 @@ The system SHALL let a signed-in user create a project with a title of 1 to 100 
 #### Scenario: Invalid short name
 - **WHEN** a user submits the short name "goal-1"
 - **THEN** creation is rejected with a validation error on the short name
+
+#### Scenario: With a personal token
+- **WHEN** Alice creates a project titled "mynewthing" with short name "MNT" through the API with her read-write personal token
+- **THEN** the project exists with Alice as its owner and only member and the default columns, exactly as if she had created it in the app
 
 ### Requirement: List and open projects
 The system SHALL list only the non-archived projects the user is a member of. Every project-scoped request for a project the user is not a member of, or that does not exist, SHALL respond with HTTP 404 and SHALL NOT reveal whether the project exists.

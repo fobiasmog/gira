@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue"
-import { storeToRefs } from "pinia"
+import { computed, ref } from "vue"
 import AppField from "../components/ui/AppField.vue"
 import AppIcon from "../components/ui/AppIcon.vue"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
@@ -8,7 +7,6 @@ import SettingsTabs from "../components/settings/SettingsTabs.vue"
 import { ApiError } from "../api/client.ts"
 import { apiTokensApi } from "../api/apiTokens.ts"
 import type { ApiToken, ApiTokenAccess, FieldErrors, Id, NewApiToken } from "../api/types.ts"
-import { useProjectsStore } from "../stores/projects.ts"
 import { useUiStore } from "../stores/ui.ts"
 import { language, t, tc } from "../i18n/index.ts"
 import { formatDate } from "../i18n/format.ts"
@@ -16,7 +14,6 @@ import { formatDate } from "../i18n/format.ts"
 const EXPIRY_DAYS = [7, 30, 90, 365]
 
 const ui = useUiStore()
-const { list: projects } = storeToRefs(useProjectsStore())
 
 const tokens = ref<ApiToken[]>([])
 const loaded = ref(false)
@@ -27,28 +24,23 @@ void ui.load(apiTokensApi.list()).then((result) => {
 })
 
 const name = ref("")
-const projectId = ref<Id | null>(null)
 const access = ref<ApiTokenAccess>("read")
 const expiresInDays = ref(30)
 const password = ref("")
 const errors = ref<FieldErrors>({})
 const busy = ref(false)
-// The projects may still be loading when the page opens.
-watch(projects, (list) => { projectId.value ??= list[0]?.id ?? null }, { immediate: true })
-const canCreate = computed(() => !busy.value && name.value.trim() !== "" && projectId.value !== null && password.value !== "")
+const canCreate = computed(() => !busy.value && name.value.trim() !== "" && password.value !== "")
 
 // The new token's value lives only here: leaving the page drops it.
 const created = ref<NewApiToken | null>(null)
 const valueInput = ref<HTMLInputElement>()
 
 async function create() {
-  if (projectId.value === null) return
   busy.value = true
   errors.value = {}
   try {
     const token = await apiTokensApi.create({
       name: name.value.trim(),
-      project_id: projectId.value,
       access: access.value,
       expires_in_days: expiresInDays.value,
       current_password: password.value,
@@ -124,13 +116,6 @@ const accessLabel = (value: ApiTokenAccess) => t(value === "read" ? "apiTokens.r
       <AppField :label="t('apiTokens.name')" :hint="t('apiTokens.nameHint')" :errors="errors.name">
         <template #default="{ control }"><input v-model="name" v-bind="control" class="input" maxlength="100" autocomplete="off"></template>
       </AppField>
-      <AppField :label="t('apiTokens.project')" :errors="errors.project_id">
-        <template #default="{ control }">
-          <select v-model="projectId" v-bind="control" class="input">
-            <option v-for="project in projects" :key="project.id" :value="project.id">{{ project.title }}</option>
-          </select>
-        </template>
-      </AppField>
       <fieldset class="field">
         <legend class="field__label">{{ t("apiTokens.access") }}</legend>
         <label class="row"><input v-model="access" type="radio" name="access" value="read">{{ t("apiTokens.read") }}</label>
@@ -157,7 +142,7 @@ const accessLabel = (value: ApiTokenAccess) => t(value === "read" ? "apiTokens.r
           <div class="grow">
             <p class="token__name break-word">{{ token.name }}</p>
             <p class="small muted">
-              {{ t("apiTokens.details", { project: token.project.title, access: accessLabel(token.access), last: token.last_characters }) }}
+              {{ t("apiTokens.details", { access: accessLabel(token.access), last: token.last_characters }) }}
             </p>
             <p class="small muted">
               {{ t("apiTokens.expires", { date: formatDate(language, token.expires_at) }) }} ·

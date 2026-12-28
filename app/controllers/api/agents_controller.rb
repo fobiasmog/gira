@@ -1,8 +1,11 @@
 # The agents the signed-in user can see: those they share a non-archived
-# project with (spec agents, "Who can see and handle an agent"). Not opened
-# to tokens, so neither a person's token nor an agent can handle agents.
+# project with (spec agents, "Who can see and handle an agent"). Only the
+# list is opened, and to a person's own token sent straight to the API
+# alone (spec agents, "Agents through a personal token"), so that
+# `bin/gira project init` finds agents by name; no token edits or deletes one.
 class Api::AgentsController < Api::BaseController
   include AgentScoped
+  allow_personal_token_access only: :index
   skip_before_action :set_agent, only: :index
 
   # The active ones, each with the projects the user shares with it: what the

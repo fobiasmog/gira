@@ -27,7 +27,7 @@ class McpProcessTest < ActiveSupport::TestCase
     puts JSON.generate(rails: defined?(Rails), active_record: defined?(ActiveRecord), responses: responses)
   RUBY
 
-  test "started without a database: tools and the token's project, through the API" do
+  test "started without a database: tools and the token's projects, through the API" do
     Capybara.server = :puma, { Silent: true }
     api = Capybara::Server.new(Rails.application).boot
 
@@ -45,6 +45,7 @@ class McpProcessTest < ActiveSupport::TestCase
     assert_not_empty list.dig("result", "tools")
     assert_equal 200, call_status, call
     projects = JSON.parse(call.dig("result", "content", 0, "text"))
-    assert_equal [ projects(:goal).id ], projects.map { it["id"] }
+    # A personal token reaches every project of its owner (spec api-tokens, "Token reach").
+    assert_equal [ projects(:goal).id, projects(:side).id ], projects.map { it["id"] }
   end
 end

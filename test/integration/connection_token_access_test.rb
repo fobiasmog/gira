@@ -108,7 +108,7 @@ class ConnectionTokenAccessTest < ActionDispatch::IntegrationTest
     assert_equal users(:two).api_tokens.active.count, response.parsed_body.size
 
     (ApiToken::MAX_ACTIVE_PER_USER - users(:two).api_tokens.active.count).times do |n|
-      ApiToken.issue(user: users(:two), project: @goal, name: "T#{n}", access: "read", expires_in_days: 30).save!
+      ApiToken.issue(user: users(:two), name: "T#{n}", access: "read", expires_in_days: 30).save!
     end
     assert_equal ApiToken::MAX_ACTIVE_PER_USER + 1, ApiToken.where(user: users(:two)).active.count
   end

@@ -61,8 +61,22 @@ class OpenapiErrorsContract < OpenapiContractTest
     assert_equal "agents_only", error_code
   end
 
-  test "404 not_found for another project of the token's owner" do
-    get api_project_board_path(projects(:side)), headers: bearer("glnr_two_goal_read")
+  test "403 personal_token_only for an agent's token creating a project, and for a personal token through MCP" do
+    fish = create_agent(projects(:goal))
+
+    post api_projects_path, params: { title: "New thing", short_name: "MNT" }, headers: bearer(issue_agent_token(fish, issuer: users(:two))), as: :json
+    assert_response :forbidden
+    assert_equal "personal_token_only", error_code
+
+    get api_agents_path, headers: bearer("glnr_two_goal_read").merge(ApiTokenAuthentication::SERVICE_KEY_HEADER => "key")
+    assert_response :forbidden
+    assert_equal "personal_token_only", error_code
+  end
+
+  test "404 not_found for a project the token's owner does not belong to" do
+    other = Project.create!(title: "Other", short_name: "OTHER", owner: users(:one))
+
+    get api_project_board_path(other), headers: bearer("glnr_two_goal_read")
 
     assert_response :not_found
     assert_equal "not_found", error_code
@@ -133,7 +147,8 @@ class OpenapiErrorsContract < OpenapiContractTest
   end
 
   test "file downloads: a bodiless 401, and the HTML 404 page" do
-    comment = projects(:side).tasks.create!(title: "t", creator: users(:two), status: statuses(:side_todo)).comments.new(author: users(:two), body: "file")
+    other = Project.create!(title: "Other", short_name: "OTHER", owner: users(:one))
+    comment = other.tasks.create!(title: "t", creator: users(:two), status: other.first_status).comments.new(author: users(:two), body: "file")
     comment.attach_uploads([ image_upload(format: "png") ])
     comment.save!
     url = file_path(comment.attachments.first.blob.signed_id)
@@ -150,12 +165,15 @@ class OpenapiErrorsContract < OpenapiContractTest
   test "every operation lists the error responses it can give" do
     problems = OpenapiContractTest.operations.flat_map do |operation|
       listed = operation.definition.fetch("responses")
+      # Operations for personal tokens only (x-mcp: false) answer other tokens 403, reads too.
+      personal_only = operation.definition["x-mcp"] == false
       expected = %w[401 429]
-      expected << "403" unless operation.method == "GET"
+      expected << "403" unless operation.method == "GET" && !personal_only
       expected << "404" if operation.path.include?("{")
       expected << "422" if operation.definition["requestBody"]
       shared = operation.path.start_with?("/files/") ? FILE_RESPONSES : RESPONSES
       shared = shared.merge("403" => "AgentsOnly") if AGENTS_ONLY.include?(operation.id)
+      shared = shared.merge("403" => "PersonalTokenOnly") if personal_only
       shared = shared.merge("403" => "PeopleOnly") if PEOPLE_ONLY.include?(operation.id)
 
       expected.filter_map do |status|
