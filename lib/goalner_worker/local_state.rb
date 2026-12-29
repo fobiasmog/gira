@@ -14,7 +14,7 @@ module GoalnerWorker
   # and, per runner, held the same way:
   # - merges.lock, while one of its workers on this machine merges
   #   (merge-to-main-button design.md, decision 7);
-  # - workspaces.lock, while one of them removes workspaces, and a lock file
+  # - workspaces.lock, while one of them removes or discards workspaces, and a lock file
   #   per workspace path, shared by the workers that work there, so that no
   #   other one removes it under them
   #   (merge-conflict-agent-communications design.md, decision 7).

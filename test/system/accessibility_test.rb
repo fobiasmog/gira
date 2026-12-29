@@ -127,6 +127,31 @@ class AccessibilityTest < ApplicationSystemTestCase
     page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
   end
 
+  # Spec web-client, "Confirm a reset" and "Change page after a reset".
+  test "resetting a change: the dialog and the held change's page name their controls, and the focus goes back, or to the change's name" do
+    fix_login = @project.project_changes.find_by!(name: "fix-login")
+    laptop = Runner.issue(user: @user, name: "laptop").tap(&:save!)
+    Workspace.create!(change: fix_login, runner: laptop, path: "/w/fix-login", branch: "fix-login", base_branch: "main")
+    sign_in @user.email_address, "correct horse battery"
+    visit "/app/projects/#{@project.id}/changes/fix-login"
+
+    click_button "Reset to idea"
+    assert_selector "dialog[open]", text: "This cannot be undone."
+    problems = evaluate_script(PROBLEMS).map { |problem| "Reset dialog: #{problem}" }
+    find("dialog[open]").send_keys(:escape)
+    assert_no_selector "dialog[open]"
+    assert_equal "Reset to idea", evaluate_script("document.activeElement.textContent.trim()")
+
+    click_button "Reset to idea"
+    within("dialog[open]") { click_button "Reset to idea" }
+    assert_text "laptop still has to remove the old workspace"
+    assert_no_selector "dialog[open]", visible: :all
+    assert_equal "fix-login", evaluate_script("document.activeElement.textContent.trim()")
+    problems += evaluate_script(PROBLEMS).map { |problem| "Page of a held change: #{problem}" }
+    assert_empty problems
+    assert_empty unfocusable_indicators(20), "the page of a held change has focusable elements without a visible focus indicator"
+  end
+
   # Spec web-client, "Missing clone on the changes screen" and "Project marked
   # for a missing clone".
   test "a change missing a clone: the notice and the marks name their controls, and each mark is a named “!” in an outlined badge" do

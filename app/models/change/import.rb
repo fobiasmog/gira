@@ -15,9 +15,10 @@
 # Proposed (add-change-conversation design.md, decisions 4 to 6).
 #
 # An import runs under the project's lock in one transaction, so it lands
-# completely or not at all. Refusals raise ActiveRecord::RecordInvalid,
-# naming the field and, for the text, the line; a re-import that carries no
-# mark at all raises KeysMissing.
+# completely or not at all. An agent's import into a reset change that is
+# held for its old workspace is refused (Change#keep_agents_off!). Refusals
+# raise ActiveRecord::RecordInvalid, naming the field and, for the text, the
+# line; a re-import that carries no mark at all raises KeysMissing.
 class Change::Import
   ARTIFACTS = %w[tasks proposal design specs].freeze
   # Artifacts stored as a file each, with the path they are stored at.
@@ -50,6 +51,7 @@ class Change::Import
     @project.with_lock do
       @change = @project.project_changes.kept.find_or_initialize_by(name: @name.to_s)
       created = @change.new_record?
+      @change.keep_agents_off!(@user) unless created
       validate_input!
       @text = Change::TasksText.new(@artifacts["tasks"])
       validate_text!

@@ -44,6 +44,7 @@ class Api::Projects::ChangesController < Api::BaseController
   def update
     change = @project.with_lock do
       @project.project_changes.find_by_ref!(params[:id]).tap do |change|
+        change.keep_agents_off!(Current.user)
         change.idea = idea_param if params.key?(:idea)
         change.agent_id = agent_param if params.key?(:agent)
         if restart?(change)

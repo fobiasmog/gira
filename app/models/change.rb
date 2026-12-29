@@ -35,6 +35,11 @@
 # change (#left_to_merge?), a person can reopen it (#reopen!;
 # merge-conflict-agent-communications design.md, decisions 1, 3 and 6).
 #
+# People can take an open change past Idea back to only its idea, which
+# deletes everything else it has (#reset!). Until the runner of its workspace
+# has discarded that, no step of the change starts, and agents cannot change
+# it (#keep_agents_off!; full-restart-button design.md, decisions 1 to 4).
+#
 # A project's open ideas have one order that people set (spec changes,
 # "Order of ideas"; sorting-ideas-on-changes-page design.md, decision 1): a
 # position from 0, and nil for every other change (#keep_order_of_ideas).
@@ -110,7 +115,7 @@ class Change < ApplicationRecord
 
   # The files of its requests' tool results go with the change, once its
   # rows are gone for good (add-tool-results-to-run-log design.md, decision
-  # 6). Nothing else deletes requests.
+  # 6). Besides this, only #reset! deletes requests.
   after_destroy_commit :remove_tool_results
 
   attribute :base_branch, default: BASE_BRANCH
@@ -279,9 +284,10 @@ class Change < ApplicationRecord
   end
 
   # Whether the branch of its workspace may hold work that is not merged
-  # (spec change-merges, "Whether something is left to merge").
+  # (spec change-merges, "Whether something is left to merge"). The branch of
+  # a workspace that is being discarded is about to be deleted.
   def left_to_merge?
-    workspace.present? && latest_merge&.nothing_left.nil?
+    workspace.present? && !workspace.discarding? && latest_merge&.nothing_left.nil?
   end
 
   # Under the project's lock, opens an archived change again as by (spec
@@ -328,6 +334,7 @@ class Change < ApplicationRecord
   def release_agent!(by:)
     project.with_lock do
       reload
+      keep_agents_off!(by)
       next if agent_id.nil?
 
       released = agent
@@ -366,6 +373,52 @@ class Change < ApplicationRecord
       end
       requests.create!(kind: "explore", requested_by: by, restart: true)
     end
+  end
+
+  # Under the project's lock, takes this open change past Idea back to only
+  # its idea (spec change-reset; full-restart-button design.md, decisions 1,
+  # 2 and 8). In one step, it deletes its merges, requests with their
+  # output, history, files, thread and every task, archived ones included,
+  # and ends the stint of its agent, which stays picked. Its workspace is
+  # left for its runner to discard. The change goes first among the ideas,
+  # and keeps its id, name, idea, base branch and creation time. Nothing
+  # records the reset. A change in Idea or an archived one is a validation
+  # error and changes nothing.
+  def reset!
+    project.with_lock do
+      reload
+      errors.clear
+      errors.add(:base, :archived) if archived?
+      errors.add(:base, :already_an_idea) if open_idea?
+      raise ActiveRecord::RecordInvalid, self if errors.any?
+
+      request_ids = requests.ids
+      [ merges, requests, events, files ].each(&:delete_all)
+      # One by one, for their attachments; subtasks before their cards.
+      comments.destroy_all
+      tasks.where.not(parent_id: nil).destroy_all
+      tasks.destroy_all
+      workspace.discard! if workspace&.active?
+      update!(phase: "idea", tasks_text: nil, imported_by: nil, imported_at: nil,
+        agent_taken_at: nil, agent_session_id: nil, agent_blocked_at: nil)
+      # By request rather than the change's directory, so that a request
+      # asked for since then keeps its file.
+      self.class.current_transaction.after_commit { ToolResultFile.remove_requests(id, request_ids) }
+      reload
+    end
+  end
+
+  # Refuses user, when it is an agent, while the workspace of this reset
+  # change is discarding, so that a run that is still being stopped leaves
+  # nothing on it (spec change-reset, "Agents kept off a held change";
+  # full-restart-button design.md, decision 4). Every path by which an agent
+  # changes a change calls it under the project's lock. Uncached: a request
+  # may have read the workspace before it had the lock.
+  def keep_agents_off!(user)
+    return unless user&.agent? && self.class.uncached { Workspace.discarding.exists?(change_id: id) }
+
+    errors.add(:base, :discarding)
+    raise ActiveRecord::RecordInvalid, self
   end
 
   # Under the project's lock, blocks the change of agent's request in

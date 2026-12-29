@@ -220,4 +220,77 @@ class Api::Runners::WorkspacesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :unprocessable_content
   end
+
+  # Discarding a workspace (full-restart-button design.md, decision 5)
+
+  def listed(runner = @laptop, **query)
+    get api_runner_workspaces_path(**query), headers: bearer(runner.secret)
+    assert_response :success
+    response.parsed_body
+  end
+
+  def reset
+    @change.reload.move_to!("exploring", by: @fish.user)
+    @change.reset!
+  end
+
+  def confirm(workspace, runner: @laptop) = delete(api_runner_workspace_path(workspace), headers: bearer(runner.secret))
+
+  test "to discard: listed for its runner only, with its change, and not among those to remove" do
+    lease
+    record
+    reset
+    workspace = @change.workspace
+
+    listed_one = listed(to_discard: true).sole
+    assert_equal [ workspace.id, PATH, "export-csv", "discarding" ], listed_one.values_at("id", "path", "branch", "state")
+    assert_equal({ "id" => @change.id, "name" => "export-csv", "project" => { "id" => @goal.id, "short_name" => "GOAL" } }, listed_one["change"])
+    assert_empty listed(@desktop, to_discard: true)
+    assert_empty listed(to_remove: true)
+
+    @change.archive!
+    assert_equal 1, listed(to_discard: true).size
+    assert_empty listed(to_remove: true)
+  end
+
+  test "confirmed: the change has no workspace, and confirming again is 404" do
+    lease
+    record
+    reset
+    workspace = @change.workspace
+
+    confirm(workspace)
+
+    assert_response :no_content
+    assert_nil @change.reload.workspace
+    assert_empty listed(to_discard: true)
+    confirm(workspace)
+    assert_response :not_found
+  end
+
+  test "confirming an active workspace: a validation error, and another runner's: 404" do
+    lease
+    record
+    workspace = @change.reload.workspace
+
+    confirm(workspace)
+    assert_response :unprocessable_content
+    assert workspace.reload.active?
+
+    reset
+    confirm(workspace, runner: @desktop)
+    assert_response :not_found
+    assert workspace.reload.discarding?
+  end
+
+  test "recording a workspace for a reset change: 404, and it keeps the discarding one" do
+    lease
+    record
+    reset
+
+    record
+
+    assert_response :not_found
+    assert @change.reload.workspace.discarding?
+  end
 end

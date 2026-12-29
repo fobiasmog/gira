@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue"
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
 import { storeToRefs } from "pinia"
 import { useRoute, useRouter } from "vue-router"
 import AppField from "../components/ui/AppField.vue"
@@ -10,6 +10,7 @@ import MarkdownView from "../components/MarkdownView.vue"
 import CommentItem from "../components/task/CommentItem.vue"
 import CommentForm from "../components/task/CommentForm.vue"
 import ArchiveChangeDialog from "../components/changes/ArchiveChangeDialog.vue"
+import ResetChangeDialog from "../components/changes/ResetChangeDialog.vue"
 import { phaseName } from "../components/changes/PhasePill.vue"
 import WaitingMarker from "../components/changes/WaitingMarker.vue"
 import WorkingMarker from "../components/changes/WorkingMarker.vue"
@@ -24,7 +25,7 @@ import { tasksApi } from "../api/tasks.ts"
 import { ApiError } from "../api/client.ts"
 import { type ChangeDetail, type ChangeEvent, type Comment, type MergeStrategy, type ProjectAgent } from "../api/types.ts"
 import {
-  agentAtWork, asksForReply, boardProgress, canAskStep, changeSteps, mergeOpen, nextStep, refresher, sessionRunning, statusLine, threadEntries, unfinished,
+  agentAtWork, asksForReply, boardProgress, canAskStep, changeSteps, discarding, mergeOpen, nextStep, refresher, sessionRunning, statusLine, threadEntries, unfinished,
   type MergeChoice, type StepView, type ThreadOrder,
 } from "../composables/changes.ts"
 import { boardLocation, changeLocation } from "../router/routes.ts"
@@ -63,9 +64,14 @@ const agents = ref<ProjectAgent[]>([])
 const missing = ref(false)
 const loaded = ref(false)
 const editingIdea = ref(false)
-// Whether the page's dialogs are open: restarting exploring, and archiving.
+// Whether the page's dialogs are open: restarting exploring, archiving, and
+// resetting.
 const confirmingRestart = ref(false)
 const archiving = ref(false)
+const resetting = ref(false)
+// How many times the change was reset from this page: an answer asked for
+// before a reset would bring back what it deleted, so it is dropped.
+const resets = ref(0)
 // The texts of the files shown so far, by path, and whether the file is
 // shown as its source.
 const fileTexts = ref(new Map<string, string>())
@@ -86,6 +92,7 @@ async function load([projectId, changeRef]: readonly [number, string]) {
   // they closed (double-archive-dialog design.md, decision 1).
   confirmingRestart.value = false
   archiving.value = false
+  resetting.value = false
   fileTexts.value = new Map()
   source.value = false
   mergeDialog.value = false
@@ -126,8 +133,10 @@ async function update(fields: ChangeFields): Promise<ChangeDetail> {
 }
 
 async function refresh() {
+  const before = resets.value
   try {
     const detail = await changesApi.show(props.projectId, change.value!.id)
+    if (resets.value !== before) return
     change.value = detail
     syncBoard(detail)
   } catch (error) {
@@ -193,11 +202,12 @@ async function askStep() {
 async function reload() {
   const current = change.value
   if (!current) return
+  const before = resets.value
   try {
     const [detail, thread, listed] = await Promise.all([
       changesApi.show(props.projectId, current.id), changesApi.comments(props.projectId, current.id), agentsApi.inProject(props.projectId),
     ])
-    if (change.value?.id !== current.id) return
+    if (change.value?.id !== current.id || resets.value !== before) return
     change.value = detail
     comments.value = thread
     agents.value = activeAgents(listed)
@@ -207,11 +217,11 @@ async function reload() {
   }
 }
 
-// While the change has an open request or an open merge, so that their
-// state, the agent's comments and the phase show up without reloading the
-// page.
+// While the change has an open request or an open merge, or its workspace is
+// being discarded, so that their state, the agent's comments and the phase
+// show up without reloading the page.
 const autoRefresh = refresher(reload)
-watch(() => Boolean(change.value && ((isOpen.value && change.value.request) || mergeOpen(change.value))), (open) => autoRefresh.set(open), { immediate: true })
+watch(() => Boolean(change.value && ((isOpen.value && change.value.request) || mergeOpen(change.value) || discarding(change.value))), (open) => autoRefresh.set(open), { immediate: true })
 onBeforeUnmount(() => autoRefresh.set(false))
 
 async function cancelRequest() {
@@ -377,8 +387,10 @@ watch(fileTabs, (paths) => {
 watch(selectedFile, async (path) => {
   const detail = change.value
   if (!detail || !path || path === TASKS_MD || fileTexts.value.has(path)) return
+  const before = resets.value
   try {
     const file = await changesApi.file(props.projectId, detail.id, path)
+    if (resets.value !== before) return
     fileTexts.value = new Map(fileTexts.value).set(path, file.text)
   } catch (error) {
     ui.fail(error)
@@ -480,6 +492,40 @@ async function reopen() {
   }
 }
 
+// Reset to idea (spec web-client, "Reset button on the change page" to
+// "Change page after a reset"; full-restart-button design.md, decision 10)
+
+const title = ref<HTMLElement>()
+const resettable = computed(() => isOpen.value && change.value?.phase !== "idea")
+
+// The page shows the change as it is then, with nothing left of the texts of
+// before; the log starts anew by its key.
+async function reset() {
+  const current = change.value!
+  const detail = await changesApi.reset(props.projectId, current.id)
+  ui.toast(t("changePage.resetDone", { name: current.name }))
+  if (change.value?.id === current.id) {
+    resets.value++
+    change.value = detail
+    comments.value = []
+    editingIdea.value = false
+    ideaDraft.value = ""
+    fileTexts.value = new Map()
+    source.value = false
+  }
+  // The deleted cards leave the board, and its tabs follow the change.
+  if (board.projectId === props.projectId) {
+    void ui.load(board.load(props.projectId, board.change ? { kind: "change", name: board.change.name } : OTHER_TAB))
+  }
+}
+
+// The button that opened the dialog is gone after a reset, so the focus goes
+// to the change's name.
+async function onResetClosed() {
+  await nextTick()
+  if (!resettable.value) title.value?.focus()
+}
+
 // Merging the change's branch (spec web-client, "Merge dialog" and "Merge a
 // change"; merge-to-main-button design.md, decision 9): once its specs are
 // archived, from the merge panel. Archiving the change comes last
@@ -551,7 +597,7 @@ async function cancelMerge() {
         <p class="small">
           <RouterLink :to="{ name: 'changes', params: { pid: projectId } }" class="row"><AppIcon name="chevron_left" :size="18" />{{ t("changes.title") }}</RouterLink>
         </p>
-        <h1 class="break-word">{{ change.name }}</h1>
+        <h1 ref="title" class="break-word" tabindex="-1">{{ change.name }}</h1>
         <ol role="list" class="phase-steps" :aria-label="t('changePage.phases')">
           <li
             v-for="step in steps"
@@ -576,6 +622,9 @@ async function cancelMerge() {
 
       <div v-if="isOpen" class="change-header__actions">
         <span v-if="change.waiting_for_people" class="waiting-status"><WaitingMarker />{{ t("changes.waiting") }}</span>
+        <button v-if="resettable" type="button" class="button button--text" @click="resetting = true">
+          <AppIcon name="undo" :size="20" />{{ t("changePage.reset") }}
+        </button>
         <button type="button" class="button button--text" @click="archiving = true">
           <AppIcon name="archive" :size="20" />{{ t("changes.archive") }}
         </button>
@@ -768,12 +817,13 @@ async function cancelMerge() {
       </div>
 
       <div v-show="tab === 'log'" :id="pagePanelId('log')" role="tabpanel" :aria-labelledby="pageTabId('log')" class="change-page__panel">
-        <ChangeLog :project-id="projectId" :change="change" :shown="tab === 'log'" />
+        <ChangeLog :key="resets" :project-id="projectId" :change="change" :shown="tab === 'log'" />
       </div>
     </div>
 
     <MergeDialog v-model:open="mergeDialog" :change="change" :choice="mergeChoice" :on-confirm="askMerge" />
     <ArchiveChangeDialog v-model:open="archiving" :change="change" :unfinished="unfinished(progress)" :on-confirm="archive" />
+    <ResetChangeDialog v-model:open="resetting" :change="change" :on-confirm="reset" @closed="onResetClosed" />
     <ConfirmDialog
       v-model:open="confirmingRestart"
       :title="t('changePage.restartTitle')"

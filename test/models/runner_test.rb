@@ -106,4 +106,20 @@ class RunnerTest < ActiveSupport::TestCase
       assert_operator runner.reload.last_contact_at, :>, first
     end
   end
+
+  # Spec agent-workspaces, "Discarding on a revoked runner"
+  test "revoke: its discarding workspaces go, and its active ones and those of other runners stay" do
+    laptop, desktop = create_runner, create_runner("desktop")
+    discarding, active, elsewhere = { "export-csv" => [ laptop, "discarding" ], "add-tags" => [ laptop, "active" ], "fix-login" => [ desktop, "discarding" ] }
+      .map do |name, (runner, state)|
+        change = @project.project_changes.create!(name:)
+        Workspace.create!(change:, runner:, path: "/home/bob/goalner/workspaces/GOAL/#{name}", branch: name, base_branch: "main", state:)
+      end
+
+    laptop.revoke!
+
+    assert_not Workspace.exists?(discarding.id)
+    assert active.reload.active?
+    assert elsewhere.reload.discarding?
+  end
 end

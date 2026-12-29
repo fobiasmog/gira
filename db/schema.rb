@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_090000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_220000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -596,7 +596,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_090000) do
     t.index ["change_id"], name: "index_workspaces_on_change_id", unique: true
     t.index ["runner_id"], name: "index_workspaces_on_runner_id"
     t.check_constraint "(head_commit IS NULL) = (checkpoint_at IS NULL) AND (uncommitted IS NULL) = (checkpoint_at IS NULL)", name: "workspaces_checkpoint"
-    t.check_constraint "state::text = ANY (ARRAY['active'::character varying::text, 'kept'::character varying::text, 'removed'::character varying::text])", name: "workspaces_state"
+    t.check_constraint "state::text = ANY (ARRAY['active'::character varying::text, 'kept'::character varying::text, 'removed'::character varying::text, 'discarding'::character varying::text])", name: "workspaces_state"
   end
 
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"

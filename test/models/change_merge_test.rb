@@ -539,4 +539,13 @@ class ChangeMergeTest < ActiveSupport::TestCase
     assert_refused(:commit_sha) { merge.reload.finish!(outcome: "done", commit: "main") }
     assert_equal "running", merge.reload.state
   end
+
+  # Spec agent-workspaces, "Discarding a workspace"
+  test "reset, then archived while its workspace is discarding: it cannot be merged" do
+    @change.workspace.discard!
+    @change.archive!(by: @member)
+
+    assert_refused(:base, :workspace_discarding) { ask }
+    assert_empty @change.merges
+  end
 end

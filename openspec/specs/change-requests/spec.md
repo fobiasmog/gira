@@ -441,3 +441,10 @@ When a runner releases an agent's live lease (spec `agent-runners`, "Renewing an
 #### Scenario: Lease already ended
 - **WHEN** Fish's lease of the runner "laptop" ended when "laptop" leased Fish again, Fish took a request of TEST with the new lease, and "laptop" then releases the ended lease
 - **THEN** Fish is listed in TEST as online
+
+### Requirement: Reset ends an agent's time on a change
+Besides archiving the change and releasing its agent (requirement "Agent of a change"), a reset (spec `change-reset`, "Agent of a reset change") SHALL end an agent's time on a change. The agent SHALL then be picked for the change, and members SHALL be able to pick another agent or clear the pick.
+
+#### Scenario: Another agent after a reset
+- **WHEN** Fish is on `export-csv`, and a member resets `export-csv` and then picks Heron for it
+- **THEN** Heron is picked for `export-csv`, and Fish is not on it

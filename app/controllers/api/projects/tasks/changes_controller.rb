@@ -8,7 +8,7 @@ class Api::Projects::Tasks::ChangesController < Api::BaseController
 
   def update
     task = @project.tasks.kept.find_by_ref!(params[:task_id])
-    task.update!(change_id: params[:change_id])
+    putting_into_change(params[:change_id]) { task.update!(change_id: params[:change_id]) }
     render json: TaskSerializer.new(task).card
   end
 end

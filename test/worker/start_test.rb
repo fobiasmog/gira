@@ -289,7 +289,8 @@ class GoalnerWorkerStartTest < ActiveSupport::TestCase
 
     assert_equal 0, stop_worker(pid)
     assert_equal 1, output_of(pid).scan("Goalner cannot be reached").size
-    assert_operator attempts, :<=, 8, "a 0.2 second wait doubling up to 0.4 makes at most about 6 attempts in 2 seconds"
+    assert_operator attempts, :<=, 9, "the round that finds it down asks for merges, workspaces to remove and to discard, and a request; " \
+      "then a 0.2 second wait doubling up to 0.4 makes 5 takes in 2 seconds"
   end
 
   test "lease lapsed while asleep: the worker leases the agent again and carries on, and a second loss within the window ends it" do

@@ -11,7 +11,7 @@ class Api::Projects::Tasks::SubtasksController < Api::BaseController
 
   def create
     subtask = @project.tasks.new(title: params.require(:title), parent: @parent, creator: Current.user)
-    subtask.save!
+    putting_into_change(@parent.change_id) { subtask.save! }
 
     render json: TaskSerializer.new(subtask).card, status: :created
   end

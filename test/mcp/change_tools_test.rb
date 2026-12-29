@@ -67,6 +67,11 @@ class McpChangeToolsTest < McpIntegrationTest
     assert_equal 1, body(call_tool("showChange", { project_id: project.id, id: "fix-login" }))["position"]
   end
 
+  # Spec change-reset, "Resetting needs a session".
+  test "no tool resets a change" do
+    assert_empty listed_tools.select { |name, tool| name.match?(/reset/i) || tool["description"].match?(%r{/changes/\S*/reset}) }
+  end
+
   test "a read-only connection sees only the reading tools" do
     names = listed_tools(token: read_only_connection).keys
 

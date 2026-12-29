@@ -162,4 +162,56 @@ class WorkspaceTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::RecordInvalid) { workspace.mark!("active") }
     assert workspace.reload.active?
   end
+
+  # Discarding a workspace (full-restart-button design.md, decisions 2 and 8)
+
+  test "discarding: left for its runner to discard, and not to remove, archived meanwhile or not" do
+    workspace = record
+    workspace.discard!
+
+    assert_equal "discarding", workspace.reload.state
+    assert_equal [ workspace ], @laptop.workspaces.discarding.to_a
+    assert_empty @desktop.workspaces.discarding
+    @change.archive!
+    assert_equal [ workspace ], @laptop.workspaces.discarding.to_a
+    assert_empty @laptop.workspaces.to_remove
+  end
+
+  test "discarding: no checkpoint, and it cannot be marked removed or kept, on an open or an archived change" do
+    workspace = record
+    workspace.discard!
+
+    assert_raises(ActiveRecord::RecordInvalid) { workspace.checkpoint!(head_commit: COMMIT, uncommitted: false) }
+    @change.archive!
+    error = assert_raises(ActiveRecord::RecordInvalid) { workspace.reload.mark!("removed") }
+    assert error.record.errors.of_kind?(:base, :discarding)
+    assert_equal "discarding", workspace.reload.state
+  end
+
+  test "discarded: the change has no workspace, and a new one can be recorded" do
+    workspace = record
+    workspace.discard!
+
+    workspace.discarded!
+
+    assert_nil @change.reload.workspace
+    assert record(@desktop).active?
+  end
+
+  test "discarded: refused for a workspace that is not discarding" do
+    workspace = record
+
+    error = assert_raises(ActiveRecord::RecordInvalid) { workspace.discarded! }
+    assert error.record.errors.of_kind?(:base, :not_discarding)
+    assert workspace.reload.active?
+  end
+
+  test "discarding on a revoked runner: the workspace is deleted at once" do
+    workspace = record
+    @laptop.revoke!
+
+    workspace.discard!
+
+    assert_nil @change.reload.workspace
+  end
 end

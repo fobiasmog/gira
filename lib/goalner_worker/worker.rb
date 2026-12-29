@@ -79,6 +79,8 @@ module GoalnerWorker
       @state = LocalState.new(env:, url: runner.url, agent_id:)
       @lost_leases = []
       @given_up = []
+      @undiscarded = []
+      @detached = []
     end
 
     def run
@@ -90,6 +92,7 @@ module GoalnerWorker
       trap_signals
       remove_finished_workspaces(starting: true)
       merge_changes
+      discard_reset_workspaces
       resume_taken_request
       wait_for_requests
     rescue Stopping
@@ -235,7 +238,7 @@ module GoalnerWorker
       # A round of takes every poll interval, in every project with a clone,
       # backing off while Goalner is down (spec agent-worker, "Waiting for a
       # request"), each after the merges that wait for the runner and the
-      # workspaces it has to remove.
+      # workspaces it has to remove or discard.
       def wait_for_requests
         @console.event("Waiting for requests")
         loop do
@@ -243,6 +246,7 @@ module GoalnerWorker
 
           merge_changes
           remove_finished_workspaces
+          discard_reset_workspaces
           outcome = take_round
           case outcome.first
           when :request then work(outcome[1], outcome[2])
@@ -752,6 +756,86 @@ module GoalnerWorker
           @console.event("Keeping the workspace at #{path}: #{output.strip}")
           "kept"
         end
+      end
+
+      # Discarding workspaces
+
+      # The runner's workspaces of reset changes (spec agent-worker, "Discard
+      # workspaces of reset changes"; full-restart-button design.md, decision
+      # 6): the worktree goes with everything in it, and so does the local
+      # branch, and then Goalner is told, which lets the change's next step
+      # start. As when removing, one worker of the runner at a time does this
+      # on this machine, so that none acts on a list that another has worked
+      # through, and a workspace that a worker still works in is left for a
+      # later round. So is one that cannot be discarded, whose reason is
+      # printed once. An older Goalner refuses the list, and has none; one
+      # that cannot be reached is reported by the next take.
+      def discard_reset_workspaces
+        return if @down_since
+
+        @state.removing do
+          response = @api.get("/api/runner/workspaces", token: @runner.secret, query: { to_discard: "true" })
+          next unless response.ok?
+
+          response.json.each do |workspace|
+            raise Stopping if stopping?
+
+            @state.removing_workspace(workspace["path"]) { discard(workspace) }
+          end
+        end
+      rescue Api::Unreachable
+        nil
+      end
+
+      def discard(workspace)
+        path, branch, name = *workspace.values_at("path", "branch"), workspace.dig("change", "name")
+        failure = discard_files(workspace)
+        if failure.nil?
+          response = @api.delete("/api/runner/workspaces/#{workspace['id']}", token: @runner.secret)
+          # Not found: its runner was revoked, or another worker confirmed it.
+          return @console.event("Discarded the workspace of #{name}, which was reset: #{path} and the branch #{branch} are gone") if response.ok? || response.status == 404
+
+          failure = "Goalner answered HTTP #{response.status}"
+        end
+        return if @undiscarded.include?([ workspace["id"], failure ])
+
+        @undiscarded << [ workspace["id"], failure ]
+        @console.event("Could not discard the workspace of #{name}, which was reset; trying again until it works, and no step of the change starts before:\n#{failure}")
+      end
+
+      # Removes the worktree of workspace and its local branch, or what is
+      # left of them. Returns nil, or why it cannot.
+      def discard_files(workspace)
+        path, branch, project = *workspace.values_at("path", "branch"), workspace.dig("change", "project", "short_name")
+        there = File.exist?(path) || File.symlink?(path)
+        clone = @runner.clones[project]&.then { |configured| File.expand_path(configured) } || (Git.main_worktree(path) if File.directory?(path))
+        return "This runner has no clone of #{project} any more. Register one: bin/goalner-worker register --clone #{project}=<path>" unless clone
+        return "#{clone} is no git repository." unless File.directory?(clone) && Git.common_directory(clone)
+
+        if there
+          return "#{path} is no worktree of #{clone}, so it may be someone else's work. Move it away." unless Git.linked_worktree?(clone, path)
+
+          detach(workspace)
+          output, ok = Git.run(clone, "worktree", "remove", "--force", "--force", path)
+        else
+          output, ok = Git.run(clone, "worktree", "prune")
+        end
+        return output.strip unless ok
+        return unless Git.branch?(clone, branch)
+
+        output, ok = Git.run(clone, "branch", "-D", "--", branch)
+        output.strip unless ok
+      end
+
+      # The detach hook of a workspace to discard, once in the life of this
+      # worker. It may fail because of the very work that is thrown away, so
+      # it stops nothing.
+      def detach(workspace)
+        return if @detached.include?(workspace["id"])
+
+        @detached << workspace["id"]
+        failure = run_hook(workspace["path"], "goalner-detach", workspace.fetch("change")) or return
+        @console.event("bin/goalner-detach failed in #{workspace['path']}, which is discarded all the same:\n#{failure}")
       end
 
       # Merging

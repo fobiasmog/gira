@@ -34,7 +34,7 @@ class Api::Projects::TasksController < Api::BaseController
   def create
     task = @project.tasks.new(task_params.merge(status_id: params[:status_id], label_id: params[:label_id], change_id: params[:change_id],
       creator: Current.user))
-    track_assignment(task) { task.save! }
+    track_assignment(task) { putting_into_change(task.change_id) { task.save! } }
 
     render json: TaskSerializer.new(task).detail, status: :created
   end

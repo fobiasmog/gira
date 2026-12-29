@@ -16,6 +16,12 @@ class ToolResultFile
     def remove(change_id)
       FileUtils.rm_rf(directory(change_id))
     end
+
+    # Removes the result files of requests of that change, by their ids, and
+    # leaves those of its other requests.
+    def remove_requests(change_id, request_ids)
+      FileUtils.rm_f(request_ids.map { |request_id| directory(change_id).join("#{request_id}.gz") })
+    end
   end
 
   attr_reader :path

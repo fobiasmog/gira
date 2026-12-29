@@ -1,7 +1,7 @@
 import { mock, test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, canResolve, changeSteps, mergeOpen, mergeStatus, mergeStrategy, nextStep, PAGE_STEPS,
+  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, canResolve, changeSteps, discarding, mergeOpen, mergeStatus, mergeStrategy, nextStep, PAGE_STEPS,
   PHASE_GROUP_ORDER, phaseGroups, refresher, sessionRunning, statusLine, stepUnderWay, threadEntries, typedChangeName, unfinished, type StepView,
 } from "./changes.ts"
 import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, Merge, MergeFailureReason, MergeState, ProjectAgent, UserCard } from "../api/types.ts"
@@ -381,6 +381,13 @@ test("a merge can be asked for on an open change with archived specs, no open re
     assert.equal(mergeOpen({ merge: mergeIn(state) }), true)
     assert.equal(canMerge({ ...ready, merge: mergeIn(state) }), false)
   }
+})
+
+test("discarding: only while the workspace of a reset change is still on its runner", () => {
+  const workspace = { state: "active" } as Workspace
+  assert.equal(discarding({ workspace: { ...workspace, state: "discarding" } }), true)
+  assert.equal(discarding({ workspace: { ...workspace, state: "active" } }), false)
+  assert.equal(discarding({ workspace: null }), false)
 })
 
 test("conflicts can be resolved on an open change whose latest merge failed with one, while no request is open", () => {

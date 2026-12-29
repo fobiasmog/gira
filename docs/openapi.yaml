@@ -2582,12 +2582,16 @@ components:
           description: The branch the change's branch was cut from.
         state:
           type: string
-          enum: [active, kept, removed]
+          enum: [active, kept, removed, discarding]
           description: |
             `active` while the change is open, and again when a person
             reopens it. Once it is archived, `removed` when the runner
             removed the worktree, or `kept` when the worktree holds
-            uncommitted changes and was left in place.
+            uncommitted changes and was left in place. `discarding` after a
+            person reset the change to its idea, until the runner has
+            deleted the worktree and the branch: no step of the change
+            starts meanwhile, agents cannot change it (422), and its
+            workspace is `null` afterwards.
         recorded_at:
           type: string
           format: date-time

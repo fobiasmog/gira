@@ -773,4 +773,189 @@ class ChangeTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::StatementInvalid) { ActiveRecord::Base.transaction(requires_new: true) { change.update_columns(archived_at: Time.current) } }
     assert_equal [ "idea", 0 ], change.reload.values_at(:phase, :position)
   end
+
+  # Reset to idea (spec change-reset; full-restart-button design.md, decision 1)
+
+  # export-csv in Implementing with one of everything: Fish on it and
+  # blocked, a workspace on @laptop, requests with output and tool results,
+  # an import, a merge, a thread, and cards, by hand and archived too, with
+  # comments and attachments.
+  def change_with_everything
+    fish = create_agent(@project, name: "Fish").user
+    @laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
+    change = @project.project_changes.create!(name: "export-csv", idea: "Tasks as CSV.")
+    text = "## 1. Model\n\n- [ ] 1.1 Rows\n"
+    Change::Import.new(project: @project, user: fish, name: "export-csv", artifacts: { "tasks" => text, "proposal" => "# Why" }).run!
+    finished = change.requests.create!(kind: "propose", state: "done", requested_by: users(:one), taken_by: fish, taken_at: 1.hour.ago, finished_by: fish, finished_at: Time.current)
+    ChangeRequest.ask!(change:, kind: "implement", by: users(:one))
+    @requests = [ finished, ChangeRequest.take!(project: @project, agent: fish) ]
+    @requests.each do |request|
+      request.add_output!(stream: "6f1c2d3e-0000-4000-8000-000000000001", lines: [ { seq: 1, text: "Session started" } ], results: [ { call_id: "toolu_1", text: "ok", error: false, cut: false } ])
+    end
+    change.reload.merges.create!(strategy: "squash", target_branch: "main", requested_by: users(:one), change_request: finished)
+    Workspace.record!(change:, runner: @laptop, path: "/home/bob/export-csv", branch: "export-csv")
+
+    by_hand = create_task("By hand", change:)
+    @project.tasks.create!(title: "Its subtask", parent: by_hand, creator: users(:one))
+    archived_subtask = @project.tasks.create!(title: "Archived subtask", parent: by_hand, creator: users(:one))
+    archived_subtask.archive!
+    archived = create_task("Archived card", change:)
+    @project.tasks.create!(title: "Subtask of the archived card", parent: archived, creator: users(:one))
+    archived.archive!
+    [ change.comments, by_hand.comments ].each do |comments|
+      comment = comments.create!(body: "See the file", author: users(:one))
+      comment.attachments.attach(io: StringIO.new("a,b"), filename: "rows.csv", content_type: "text/csv", identify: false)
+    end
+    change.comments.create!(body: "Deleted", author: fish).soft_delete!
+    Change.block_for_full_context!(project: @project, agent: fish)
+    [ change.reload, fish ]
+  end
+
+  test "reset: everything but the idea is deleted, and the change is an idea at the top" do
+    change, fish = change_with_everything
+    other = create_change("add-tags")
+    kept = change.attributes.slice("id", "name", "idea", "base_branch", "created_at", "agent_id")
+    task_ids = change.tasks.ids
+    assert_equal 7, task_ids.size
+    assert change.blocked?
+
+    change.reset!
+
+    change = Change.find(change.id)
+    assert_equal kept, change.attributes.slice(*kept.keys)
+    assert_equal fish, change.agent
+    assert_equal [ "idea", 0, nil, nil, nil, nil, nil, nil ],
+      change.values_at(:phase, :position, :tasks_text, :imported_by_id, :imported_at, :agent_taken_at, :agent_session_id, :agent_blocked_at)
+    assert_equal 1, other.reload.position
+    [ change.comments, change.events, change.files, change.merges, change.requests, change.tasks ].each { |records| assert_empty records.to_a }
+    assert_empty Task.where(id: task_ids)
+    assert_empty Comment.where(task_id: task_ids)
+    assert_empty ActiveStorage::Attachment.where(record_type: "Comment").where.not(record_id: Comment.select(:id))
+    assert_empty RequestOutputLine.where(change_request_id: @requests.map(&:id))
+    assert_equal "discarding", change.workspace.state
+    assert_not change.waiting_for_people?
+  end
+
+  test "reset: tasks of other changes and of none stay with their places, and numbers are not used again" do
+    change = create_change("export-csv")
+    change.move_to!("proposed", by: users(:one))
+    others = [ create_task("Labels", change: create_change("add-labels")), create_task("Loose") ]
+    newest = create_task("Newest", change:)
+    before = others.map { |task| task.reload.attributes }
+
+    change.reset!
+
+    assert_equal before, others.map { |task| task.reload.attributes }
+    assert_equal newest.number + 1, create_task("Next").number
+  end
+
+  test "reset: a change reported in Done, with no agent and no workspace" do
+    change = create_change("add-labels")
+    change.move_to!("implementing", by: users(:one))
+    create_task("Model", change:, status: statuses(:goal_done))
+    assert_equal "done", change.phase_reported
+
+    change.reset!
+
+    assert_equal [ "idea", nil, nil ], [ change.phase_reported, change.agent, change.workspace ]
+  end
+
+  test "reset: the idea can be edited afterwards without a request, and another agent picked" do
+    change, = change_with_everything
+    heron = create_agent(@project, name: "Heron").user
+    change.reset!
+
+    change.update!(idea: "Tasks as JSON.")
+    change.pick_agent!(heron)
+
+    assert_equal [ "Tasks as JSON.", heron, false ], [ change.reload.idea, change.agent, change.agent_on? ]
+    assert_empty change.requests
+  end
+
+  test "reset: refused for an idea and for an archived change, which stay as they are" do
+    idea = create_change("add-tags")
+    archived = create_change("fix-login")
+    archived.move_to!("proposed", by: users(:one))
+    create_task("Card", change: archived)
+    archived.archive!
+    archived_idea = create_change("old-idea").tap(&:archive!)
+
+    { idea => :already_an_idea, archived => :archived, archived_idea => :archived }.each do |change, error|
+      before = change.reload.attributes
+      raised = assert_raises(ActiveRecord::RecordInvalid) { change.reset! }
+      assert raised.record.errors.of_kind?(:base, error)
+      assert_equal before, change.reload.attributes
+    end
+    assert_equal [ 1, 1 ], [ archived.tasks.count, archived.events.count ]
+  end
+
+  test "reset: a workspace on a revoked runner is gone at once" do
+    change, = change_with_everything
+    @laptop.revoke!
+
+    change.reset!
+
+    assert_nil change.workspace
+  end
+
+  test "reset: the files of its requests' tool results are removed, and a late batch of output writes nothing" do
+    change, = change_with_everything
+    files = @requests.map { |request| ToolResultFile.new(request).path }
+    files.each { |file| assert_path_exists file }
+    later = ToolResultFile.directory(change.id).join("999999999.gz").tap { |file| file.write("of a new request") }
+
+    change.reset!
+
+    files.each { |file| assert_not file.exist? }
+    assert_path_exists later
+    assert_raises(ActiveRecord::RecordNotFound) do
+      @requests.last.add_output!(stream: "6f1c2d3e-0000-4000-8000-000000000001", lines: [ { seq: 2, text: "Late" } ], results: [ { call_id: "toolu_2", text: "late", error: false, cut: false } ])
+    end
+    files.each { |file| assert_not file.exist? }
+    assert_empty RequestOutputLine.where(change_request_id: @requests.map(&:id))
+  ensure
+    ToolResultFile.remove(change.id) if change
+  end
+
+  test "reset rolled back: the files of tool results and the records stay" do
+    change, = change_with_everything
+    ActiveRecord::Base.transaction(requires_new: true) do
+      change.reset!
+      raise ActiveRecord::Rollback
+    end
+
+    @requests.each { |request| assert_path_exists ToolResultFile.new(request).path }
+    assert_equal [ "implementing", 7, 2 ], [ change.reload.phase, change.tasks.count, change.requests.count ]
+  ensure
+    ToolResultFile.remove(change.id) if change
+  end
+
+  # Spec change-merges, "Whether something is left to merge" ("Archived while
+  # discarding"): reopening would make the workspace active while its runner
+  # deletes it.
+  test "reset, then archived while its workspace is discarding: nothing is left to merge, and it cannot be reopened" do
+    change, = change_with_everything
+    change.reset!
+    assert_not change.left_to_merge?
+    change.archive!(by: users(:one))
+
+    error = assert_raises(ActiveRecord::RecordInvalid) { change.reopen!(by: users(:one)) }
+
+    assert error.record.errors.of_kind?(:base, :nothing_to_reopen)
+    assert change.reload.archived?
+    assert change.workspace.discarding?
+  end
+
+  test "reset of a merged change: its merges and archived specs are gone, so it can go through every step again" do
+    change = create_change("add-labels")
+    change.move_to!("implementing", by: users(:one))
+    change.requests.create!(kind: "archive", state: "done", requested_by: users(:one), taken_at: 1.hour.ago, finished_at: 1.hour.ago)
+    change.merges.create!(strategy: "squash", target_branch: "main", requested_by: users(:one), state: "done", taken_at: Time.current, finished_at: Time.current)
+    assert change.specs_archived?
+
+    change.reset!
+
+    assert_not change.specs_archived?
+    assert_nil change.latest_merge
+  end
 end

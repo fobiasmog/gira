@@ -93,6 +93,8 @@ class ChangeMerge < ApplicationRecord
       merge.errors.add(:base, latest.nothing_left, branch: latest.target_branch) if latest&.nothing_left
       if change.workspace.nil?
         merge.errors.add(:base, :no_workspace)
+      elsif change.workspace.discarding?
+        merge.errors.add(:base, :workspace_discarding)
       elsif change.workspace.runner.revoked?
         merge.errors.add(:base, :runner_revoked)
       end

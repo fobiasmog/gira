@@ -328,6 +328,16 @@ and its branch, so that it can be merged and its conflicts resolved. It has no
 agent then. The next one to take a request starts a new conversation and reads
 the thread. A change cannot be reopened while an open one has its name.
 
+When an attempt went wrong, **Reset to idea** on the change's page starts it
+over. It deletes the thread, the history, the requests with their run logs, the
+OpenSpec files and all of the change's cards, finished and hand-made ones
+included, for good: nothing can be undone, and nothing records who reset it.
+The change goes back to Idea, first among the ideas, with its name, its idea
+and its agent, which stays picked. Any open change past Idea can be reset, by
+people signed in to the app only; API tokens and MCP clients cannot. If the
+change had a workspace, its runner then deletes the worktree and the branch
+(see [After a reset](#after-a-reset)).
+
 ## OpenSpec changes
 
 Agents that plan with [OpenSpec](https://github.com/Fission-AI/OpenSpec) fill
@@ -760,6 +770,30 @@ archived, merged, then archived by a person). An older worker removes
 workspaces only when it starts or after an archive request, and its agents do
 not know how to resolve conflicts.
 
+### After a reset
+
+**Reset to idea** stops a run of the change within 5 seconds, as a cancel does.
+Then a worker of the runner that holds the workspace discards it: it runs
+`bin/goalner-detach`, whose failure it prints and ignores, removes the worktree
+with its uncommitted files, and deletes the local branch with its commits.
+Branches you pushed stay on the remote. The next step starts on a new branch
+from `main`, in a new Claude Code session that knows nothing of the old one.
+
+Until that is done, the change is **held**: its page names the runner, a step
+you ask for waits, and agents cannot change it, so that a run that is still
+stopping leaves nothing behind. You can edit the idea and comment meanwhile.
+When a change stays held:
+
+- no worker of that runner is running: start any of its agents there;
+- the worker prints that it could not discard the workspace, and why, once:
+  something else is at the worktree's path, or the branch is checked out in
+  another working copy. Move it away or check out another branch; the worker
+  tries again every 5 seconds while it waits for requests;
+- the machine is gone for good: revoke its runner on the Runners screen, which
+  lets go of the change at once. Files on that machine stay as they are;
+- the worker is older than this feature. Workers started before the server was
+  updated never discard anything: update their checkout and restart them.
+
 ### How often agents check in
 
 Every take of a request is the agent's check-in, and Goalner shows an agent as
@@ -868,7 +902,7 @@ Changing your password leaves runners as they are. If a runner's secret may
 have leaked, **Rotate secret** on the Runners screen: the old secret and the
 runner's leases stop at once, and its workspaces stay. Register the machine
 again with the new `--token`, and start its agents again. Revoke a runner
-whose machine is gone for good.
+whose machine is gone for good; reset changes that waited for it go on.
 
 Manual agent tokens still work for interactive sessions, but they get no
 request of a change whose workspace is active: only the worker of that

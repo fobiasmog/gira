@@ -238,6 +238,8 @@ en:
               nothing_to_reopen: Nothing is left to merge of this change, so it stays archived
               name_reopened: "Another open change is named %{name}; archive it first"
               before_or_after: Name either the idea to go before or the one to go after
+              already_an_idea: Only an open change past the phase Idea can be reset
+              discarding: This change was reset, and its runner has not removed the old workspace yet; agents cannot change it until then
             idea:
               fixed: is fixed once exploring starts; write in the thread instead
               restart_alone: restarts exploring in Exploring, so it cannot change together with the phase or the agent
@@ -260,6 +262,7 @@ en:
               merged: "This change is already merged into %{branch}"
               branch_gone: The runner's clone no longer has this change's branch
               no_workspace: No runner has worked on this change, so there is no branch to merge
+              workspace_discarding: The change was reset, and its branch is being deleted
               runner_revoked: The runner that has this change's branch was revoked
               not_running: The merge is not running
             target_branch:
@@ -296,6 +299,8 @@ en:
             base:
               not_active: The workspace is not active
               change_open: The change is open; its workspace is removed or kept only once the change is archived
+              not_discarding: The workspace is not being discarded
+              discarding: The workspace is being discarded; it cannot be removed or kept
             path:
               fixed: is fixed once the workspace is recorded
             branch:

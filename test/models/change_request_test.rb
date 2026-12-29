@@ -1096,4 +1096,75 @@ class ChangeRequestTest < ActiveSupport::TestCase
 
     assert_equal explore, take(@fish)
   end
+
+  # Held until the workspace of a reset change is gone (spec change-reset;
+  # full-restart-button design.md, decision 3)
+
+  # export-csv, reset while Fish was on it, with a workspace on laptop, and
+  # an explore request asked for since.
+  def reset_and_asked
+    change = create_change("export-csv")
+    implement_taken_by_fish(change)
+    @laptop ||= Runner.issue(user: @member, name: "laptop").tap(&:save!)
+    Workspace.create!(change:, runner: @laptop, path: "/home/bob/goalner/workspaces/GOAL/export-csv", branch: "export-csv", base_branch: "main")
+    @session = change.reload.agent_session_id
+    change.reset!
+    [ change, ask(change, "explore") ]
+  end
+
+  test "discarding workspace: no take returns the change's request, with its own runner, another one or none" do
+    _, request = reset_and_asked
+    desktop = Runner.issue(user: @member, name: "desktop").tap(&:save!)
+
+    [ @laptop, desktop, nil ].each { |runner| assert_nil ChangeRequest.take!(project: @project, agent: @fish, runner:) }
+    assert_equal "waiting", request.reload.state
+  end
+
+  test "discarding workspace: the agent still gets requests of other changes" do
+    reset_and_asked
+    other = ask(create_change("add-tags"), "explore")
+
+    assert_equal other, ChangeRequest.take!(project: @project, agent: @fish, runner: @laptop)
+  end
+
+  test "workspace discarded: Fish gets the explore request, with a new session and no restart mark" do
+    change, request = reset_and_asked
+    change.workspace.discarded!
+
+    taken = ChangeRequest.take!(project: @project, agent: @fish, runner: @laptop)
+
+    assert_equal request, taken
+    assert_not taken.restart
+    assert_nil taken.change.workspace
+    assert taken.change.agent_session_id
+    assert_not_equal @session, taken.change.agent_session_id
+  end
+
+  test "runner revoked while discarding: the waiting request can be taken through another runner" do
+    _, request = reset_and_asked
+    @laptop.revoke!
+    desktop = Runner.issue(user: @member, name: "desktop").tap(&:save!)
+
+    assert_equal request, ChangeRequest.take!(project: @project, agent: @fish, runner: desktop)
+  end
+
+  test "reset without a workspace: the picked agent's next take returns the request" do
+    change = create_change("add-tags")
+    implement_taken_by_fish(change)
+    change.reset!
+    request = ask(change, "explore")
+
+    assert_nil take(@heron)
+    assert_equal request, take(@fish)
+  end
+
+  test "finishing a request deleted by a reset: not found, and no comment is posted" do
+    change = create_change("export-csv")
+    request = implement_taken_by_fish(change)
+    change.reset!
+
+    assert_raises(ActiveRecord::RecordNotFound) { request.finish!(by: @fish, outcome: "done", comment: "Built.") }
+    assert_empty change.comments.reload
+    assert_equal "idea", change.reload.phase
+  end
 end

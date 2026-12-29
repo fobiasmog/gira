@@ -64,6 +64,7 @@ Rails.application.routes.draw do
       put "changes/:change_id/workspace", to: "workspaces#record", as: :change_workspace
       get "workspaces", to: "workspaces#index", as: :workspaces
       patch "workspaces/:id", to: "workspaces#update", as: :workspace
+      delete "workspaces/:id", to: "workspaces#destroy"
       post "requests/:id/output", to: "request_outputs#create", as: :request_output
       post "merges/claim", to: "merges#claim", as: :merge_claim
       post "merges/:id/finish", to: "merges#finish", as: :merge_finish
@@ -115,6 +116,8 @@ Rails.application.routes.draw do
             resource :reopening, only: :create
             # Session only, and not in the API document: the order of ideas.
             resource :placement, only: :update
+            # Session only, and not in the API document: back to only the idea.
+            resource :reset, only: :create
             resources :tasks, only: :index
             resource :file, only: :show
             resources :comments, only: %i[index create]

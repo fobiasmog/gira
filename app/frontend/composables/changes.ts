@@ -139,6 +139,13 @@ export function mergeOpen(change: Pick<Change, "merge">): boolean {
   return change.merge?.state === "waiting" || change.merge?.state === "running"
 }
 
+// Whether the change was reset and its runner still has to remove the old
+// worktree and branch (spec web-client, "Workspace being discarded on the
+// change page").
+export function discarding(change: Pick<Change, "workspace">): boolean {
+  return change.workspace?.state === "discarding"
+}
+
 // Whether a merge can be asked for: of an open change whose specs are
 // archived, with no request or merge open and something left to merge, which
 // the server says (Change#left_to_merge?).

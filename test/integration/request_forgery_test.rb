@@ -25,6 +25,7 @@ class RequestForgeryTest < ForgeryProtectedIntegrationTest
     "api/runners/leases#destroy",
     "api/runners/workspaces#record",
     "api/runners/workspaces#update",
+    "api/runners/workspaces#destroy",
     "api/runners/request_outputs#create",
     "api/runners/merges#claim",
     "api/runners/merges#finish"

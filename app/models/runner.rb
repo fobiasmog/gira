@@ -62,11 +62,17 @@ class Runner < ApplicationRecord
     end
   end
 
-  # Ends the runner and every lease of it, for good.
+  # Ends the runner and every lease of it, for good, and lets go of the
+  # workspaces it still had to discard, so that a lost machine holds no reset
+  # change (spec agent-workspaces, "Discarding on a revoked runner"). The
+  # row's lock keeps a reset at the same time from adding one
+  # (Workspace#discard!).
   def revoke!
     transaction do
+      lock!
       update!(revoked_at: Time.current) unless revoked?
       end_leases!
+      workspaces.discarding.delete_all
     end
   end
 

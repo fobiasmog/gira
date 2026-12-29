@@ -160,8 +160,9 @@ export interface Change extends ChangeReference {
 
 // The workspace of a change (spec agent-workspaces): a git worktree on one
 // runner's machine. Active while the change is open; once it is archived,
-// removed, or kept because it holds uncommitted changes.
-export type WorkspaceState = "active" | "kept" | "removed"
+// removed, or kept because it holds uncommitted changes. Discarding after a
+// reset, until its runner has removed the worktree and the branch.
+export type WorkspaceState = "active" | "kept" | "removed" | "discarding"
 
 export interface Workspace {
   id: Id

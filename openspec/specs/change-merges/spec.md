@@ -168,7 +168,7 @@ Once an agent has taken a request of the change since a runner took its latest m
 - **THEN** `export-csv` has a new waiting merge into `main`
 
 ### Requirement: Whether something is left to merge
-Opening a change (spec `changes`) SHALL say whether something is left to merge of it: it has a workspace, and its latest merge left something (requirement "Nothing left to merge") or an agent has worked on it since (requirement "Work after a merge").
+Opening a change (spec `changes`) SHALL say whether something is left to merge of it: it has a workspace, and its latest merge left something (requirement "Nothing left to merge") or an agent has worked on it since (requirement "Work after a merge"). Nothing is left to merge while its workspace is discarding (spec `agent-workspaces`, "Discarding a workspace").
 
 #### Scenario: Failed with a conflict
 - **WHEN** a member opens `export-csv`, whose latest merge failed with a conflict
@@ -181,3 +181,7 @@ Opening a change (spec `changes`) SHALL say whether something is left to merge o
 #### Scenario: No workspace
 - **WHEN** a member opens `add-tags`, which never had a workspace
 - **THEN** the response says that nothing is left to merge
+
+#### Scenario: Archived while discarding
+- **WHEN** a member resets `export-csv`, archives it while its workspace is discarding, and reopens it
+- **THEN** reopening is refused with a validation error, since nothing is left to merge, and the workspace stays discarding

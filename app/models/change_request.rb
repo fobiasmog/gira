@@ -48,7 +48,7 @@ class ChangeRequest < ApplicationRecord
   # Deleted with the request by the foreign key.
   has_many :output_lines, -> { order(:id) }, class_name: "RequestOutputLine", inverse_of: :change_request, dependent: nil
   # Deleted with the request by the foreign key, and their file with its
-  # change (Change#remove_tool_results).
+  # change (Change#remove_tool_results) or by its reset (Change#reset!).
   has_many :tool_results, class_name: "RequestToolResult", inverse_of: :change_request, dependent: nil
 
   scope :unfinished, -> { where(state: OPEN_STATES) }
@@ -73,10 +73,12 @@ class ChangeRequest < ApplicationRecord
     # Asks for a step of change as by (spec change-requests, "Ask for a
     # step"), with an optional comment posted as by's, which asks for no
     # reply. A waiting reply request gives way to it; any other open request,
-    # or an archived change, refuses it.
+    # or an archived change, refuses it. While the workspace of a reset
+    # change is discarding, a person's request waits, and an agent's is
+    # refused.
     def ask!(change:, kind:, by:, comment: nil)
       change.project.with_lock do
-        change.reload
+        change.reload.keep_agents_off!(by)
         request = new(change:, kind: kind.to_s, requested_by: by)
         request.errors.add(:kind, :inclusion) unless ASKABLE_KINDS.include?(request.kind)
         request.errors.add(:base, :change_archived) if change.archived?
@@ -116,7 +118,8 @@ class ChangeRequest < ApplicationRecord
     # lease the take is made with, or nil for any other token: no step
     # returns a request of a change whose workspace is active on another
     # runner, or on any runner for nil (add-runners-and-workspaces design.md,
-    # decision 3), and step 2 skips such changes. clones is the ids of the
+    # decision 3), or is discarding on any runner (full-restart-button
+    # design.md, decision 3), and step 2 skips such changes. clones is the ids of the
     # projects the run token's lease named clones of, or nil when they are
     # unknown, for any other token or a lease that named none: a change
     # missing a clone never holds the agent back (spec change-requests,
@@ -132,7 +135,7 @@ class ChangeRequest < ApplicationRecord
         Agent.lock.find_by!(user_id: agent.id)
         project.with_lock do
           project.memberships.where(user_id: agent.id).update_all(checked_in_at: Time.current)
-          elsewhere = Workspace.held_elsewhere(runner).select(:change_id)
+          elsewhere = Workspace.held_from(runner).select(:change_id)
 
           if (current = in_progress_for(agent).order(:taken_at, :id).first)
             next if current.change.project_id != project.id || elsewhere.exists?(change_id: current.change_id)

@@ -7,7 +7,10 @@
 # - update: a checkpoint (head_commit, uncommitted), or a state (removed,
 #   kept) once the change is archived. Another runner's workspace is a 404.
 # - index: with ?to_remove=true, the runner's active or kept workspaces of
-#   archived changes.
+#   archived changes; with ?to_discard=true, its workspaces of reset changes
+#   (full-restart-button design.md, decision 5).
+# - destroy: confirms that a workspace of a reset change is discarded, so
+#   that the change has none. Refused in any other state.
 class Api::Runners::WorkspacesController < Api::Runners::BaseController
   def record
     change = Change.kept.find(params[:change_id])
@@ -29,10 +32,21 @@ class Api::Runners::WorkspacesController < Api::Runners::BaseController
   end
 
   def index
-    raise ActionController::ParameterMissing, :to_remove unless params[:to_remove] == "true"
+    listed = if params[:to_discard] == "true"
+      Current.runner.workspaces.discarding
+    elsif params[:to_remove] == "true"
+      Current.runner.workspaces.to_remove
+    else
+      raise ActionController::ParameterMissing, :to_remove
+    end
 
-    workspaces = Current.runner.workspaces.to_remove.includes(:runner, change: :project).order(:id)
+    workspaces = listed.includes(:runner, change: :project).order(:id)
     render json: workspaces.map { |workspace| WorkspaceSerializer.new(workspace).with_change }
+  end
+
+  def destroy
+    Current.runner.workspaces.find(params[:id]).discarded!
+    head :no_content
   end
 
   private

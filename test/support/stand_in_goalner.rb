@@ -35,6 +35,9 @@ class StandInGoalner
   # merges answers #merge_refusal, a status.
   attr_reader :merges, :merged
   attr_accessor :merging, :merge_refusal
+  # Whether this Goalner is one from before changes could be reset, which
+  # refuses to list workspaces to discard.
+  attr_accessor :discards_unknown
   # The agents the runner can run, when a test lists others than the one agent.
   attr_accessor :agent_list
 
@@ -118,6 +121,19 @@ class StandInGoalner
   # Calls to the output endpoint, answered or not.
   def output_calls = calls("POST", %r{\A/api/runner/requests/\d+/output\z})
 
+  # A person resets the change with change_id: its requests are gone, its
+  # workspace, if any, is left to discard, and its next stint has session.
+  def reset(change_id = 42, session: "99999999-2222-4333-8444-555555555555")
+    synchronize do
+      @taken = nil if @taken&.dig("change", "id") == change_id
+      @waiting.reject! { |request| request.dig("change", "id") == change_id }
+      @workspaces[change_id]&.store("state", "discarding")
+      @sessions[change_id] = session
+      @earlier_takes = 0
+      @reset_requests = (@reset_requests || []) | @requests.filter_map { |request| request[:path][%r{\A/api/runner/requests/(\d+)/output}, 1]&.to_i }
+    end
+  end
+
   private
     def serve(client)
       method, target = client.gets.to_s.split(" ")
@@ -155,6 +171,8 @@ class StandInGoalner
       in [ "DELETE", %r{\A/api/runner/leases/(\d+)\z} ] then release(Integer($1))
       in [ "PUT", %r{\A/api/runner/changes/(\d+)/workspace\z} ] then record(Integer($1), params)
       in [ "PATCH", %r{\A/api/runner/workspaces/(\d+)\z} ] then report(Integer($1), params)
+      in [ "GET", "/api/runner/workspaces" ] if query == "to_discard=true" then to_discard
+      in [ "DELETE", %r{\A/api/runner/workspaces/(\d+)\z} ] then discarded(Integer($1))
       in [ "GET", "/api/runner/workspaces" ] then [ 200, @workspaces.values.select { |workspace| workspace["to_remove"] && %w[active kept].include?(workspace["state"]) } ]
       in [ "POST", %r{\A/api/projects/(\d+)/requests/claim\z} ] then claim
       in [ "POST", %r{\A/api/projects/(\d+)/requests/(\d+)/finish\z} ] then finish(Integer($2), params)
@@ -201,7 +219,7 @@ class StandInGoalner
       return [ @claim_status, { "error" => {} } ] if @claim_status
 
       if @taken.nil? || @taken.equal?(@blocked)
-        following = @waiting.find { |request| !blocked?(request) }
+        following = @waiting.find { |request| !blocked?(request) && !held?(request) }
         @taken = @waiting.delete(following) if following
       end
       in_progress = @taken unless @taken.equal?(@blocked)
@@ -215,6 +233,24 @@ class StandInGoalner
     end
 
     def blocked?(request) = !@blocked.nil? && request.dig("change", "id") == @blocked.dig("change", "id")
+
+    # Its change was reset, and its workspace is not discarded yet.
+    def held?(request) = @workspaces[request.dig("change", "id")]&.fetch("state") == "discarding"
+
+    def to_discard
+      return [ 422, { "error" => { "code" => "validation_failed" } } ] if @discards_unknown
+
+      [ 200, @workspaces.values.select { |workspace| workspace["state"] == "discarding" } ]
+    end
+
+    def discarded(id)
+      change_id, workspace = @workspaces.find { |_, each| each["id"] == id }
+      return [ 404, { "error" => { "code" => "not_found" } } ] unless workspace
+      return [ 422, { "error" => { "code" => "validation_failed" } } ] unless workspace["state"] == "discarding"
+
+      @workspaces.delete(change_id)
+      [ 204, nil ]
+    end
 
     def claim_merge
       @merging ||= @merges.find { |merge| merge["after"].nil? || @finished.any? { |request| request["id"] == merge["after"] } }
@@ -256,7 +292,7 @@ class StandInGoalner
         return [ 200, existing ]
       end
       @workspaces[change_id] = { "id" => change_id + 1000, "runner" => { "name" => "laptop" }, "path" => params["path"], "branch" => params["branch"],
-        "base_branch" => "main", "state" => "active", "checkpoint" => nil, "change" => { "id" => change_id, "name" => params["branch"] } }
+        "base_branch" => "main", "state" => "active", "checkpoint" => nil, "change" => { "id" => change_id, "name" => params["branch"], "project" => PROJECT } }
       [ 200, @workspaces[change_id] ]
     end
 
@@ -288,6 +324,7 @@ class StandInGoalner
     def add_output(id, params)
       @output_batches << { "request_id" => id, "stream" => params["stream"], "lines" => params["lines"], "results" => params["results"], "at" => Process.clock_gettime(Process::CLOCK_MONOTONIC) }
       return [ @output_refusal, { "error" => { "code" => "not_found" } } ] if @output_refusal
+      return [ 404, { "error" => { "code" => "not_found" } } ] if @reset_requests&.include?(id)
 
       kept = @output_lines[id]
       fresh = params["lines"].reject { |line| kept.any? { |each| each.values_at("stream", "seq") == [ params["stream"], line["seq"] ] } }

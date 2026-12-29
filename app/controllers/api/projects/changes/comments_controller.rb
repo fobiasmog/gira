@@ -19,6 +19,7 @@ class Api::Projects::Changes::CommentsController < Api::BaseController
   def create
     @project.with_lock do
       @change.reload
+      @change.keep_agents_off!(Current.user)
       raise ActiveRecord::RecordInvalid, @change.tap { |c| c.errors.add(:base, :archived) } if @change.archived?
 
       post_comment(@change.comments) { |comment| @change.ask_reply_after(comment) }

@@ -12,7 +12,9 @@ import { formatDateTime } from "../../i18n/format.ts"
 // has a session, the command that resumes it, to copy, with a note while
 // runningBy's worker runs it (spec web-client, "Session on the change page"
 // and "Note on a running session"; show-session-id design.md, decisions 2,
-// 3 and 5).
+// 3 and 5). While it is being discarded after a reset, it says that its
+// runner still has to remove it instead of its state, checkpoint and session
+// (spec web-client, "Workspace being discarded on the change page").
 const props = defineProps<{ workspace: Workspace; session?: string | null; runningBy?: string | null }>()
 const ui = useUiStore()
 
@@ -54,12 +56,15 @@ function selectCommand() {
 <template>
   <section class="change-workspace panel" aria-labelledby="change-workspace">
     <h2 id="change-workspace" class="change-workspace__title">{{ t("changePage.workspace", { runner: workspace.runner.name }) }}</h2>
-    <p class="small change-workspace__facts">
+    <p v-if="workspace.state === 'discarding'" class="small" role="status">
+      {{ t("changePage.workspaceDiscarding", { runner: workspace.runner.name, branch: workspace.branch }) }}
+    </p>
+    <p v-else class="small change-workspace__facts">
       <span>{{ t("changePage.workspaceBranch", { branch: workspace.branch }) }}</span>
       <span class="change-workspace__state" :class="`change-workspace__state--${workspace.state}`">{{ state }}</span>
       <span>{{ checkpoint }}</span>
     </p>
-    <p v-if="command" class="small change-workspace__session">
+    <p v-if="command && workspace.state !== 'discarding'" class="small change-workspace__session">
       <span>{{ t("changePage.sessionId") }}</span>
       <code ref="commandText" class="change-workspace__command">{{ command }}</code>
       <button type="button" class="button button--text" @click="copyCommand">{{ t("changePage.copyCommand") }}</button>

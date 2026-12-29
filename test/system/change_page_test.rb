@@ -1611,6 +1611,211 @@ class ChangePageTest < ApplicationSystemTestCase
     end
   end
 
+  # Reset to idea (spec web-client, "Reset button on the change page" to
+  # "Workspace being discarded on the change page"; full-restart-button
+  # design.md, decision 10)
+
+  # export-csv in Implementing with an imported proposal, a comment, a
+  # workspace on laptop, a card added by hand, and an implement request that
+  # Fish took and prints lines for.
+  def change_at_work
+    change = import(proposal: PROPOSAL)
+    change.update_columns(idea: "CSV for weekly reports")
+    Workspace.create!(change:, runner: laptop, path: "/w/export-csv", branch: "export-csv", base_branch: "main")
+    change.comments.create!(author: @user, body: "Mind the header row")
+    @project.tasks.create!(title: "Added by hand", creator: @user, change:, status: statuses(:goal_todo))
+    ask(change, "implement")
+    request = ChangeRequest.take!(project: @project, agent: @fish, runner: laptop)
+    print_lines(request, "Starting session for the implement request")
+    check_in(@fish)
+    change.reload
+  end
+
+  def confirm_reset = within("dialog[open]") { click_button "Reset to idea" }
+
+  test "reset offered: next to Archive only past Idea, and neither on an idea nor on an archived change" do
+    import
+    @project.project_changes.create!(name: "add-tags")
+    archived = @project.project_changes.create!(name: "fix-login", phase: "proposed").tap(&:archive!)
+
+    visit_change "export-csv"
+    assert_selector ".change-header__actions button", text: "Reset to idea"
+    assert_selector ".change-header__actions button", text: "Archive only"
+
+    visit_change "add-tags"
+    assert_button "Archive only"
+    assert_no_button "Reset to idea"
+
+    visit_change archived.id
+    assert_text "This change was archived on"
+    assert_no_button "Reset to idea"
+  end
+
+  test "the reset dialog says what is lost, and cancelling changes nothing" do
+    change = change_at_work
+    visit_change "export-csv"
+
+    click_button "Reset to idea"
+    within("dialog[open]") do
+      assert_text "Reset to idea: “export-csv”"
+      assert_text "only its name, its idea and the picked agent stay"
+      assert_text "the thread, the history, the run logs and the OpenSpec files"
+      assert_text "2 cards, with their subtasks and comments"
+      assert_text "the branch export-csv on laptop with its commits, and its worktree with uncommitted files"
+      assert_text "The work of Fish stops."
+      assert_text "This cannot be undone."
+      click_button "Cancel"
+    end
+
+    assert_no_open_dialog
+    assert_equal [ "implementing", 1, 4 ], [ change.reload.phase, change.comments.count, change.tasks.count ]
+  end
+
+  test "the reset dialog of a change with no cards, workspace or agent at work names none" do
+    @project.project_changes.create!(name: "fix-login", phase: "exploring")
+    visit_change "fix-login"
+
+    click_button "Reset to idea"
+
+    within("dialog[open]") do
+      assert_text "This cannot be undone."
+      assert_no_text "card"
+      assert_no_text "branch"
+      assert_no_text "stops"
+    end
+  end
+
+  test "reset confirmed: without reloading, the page shows only the idea, nothing of the files, the log or the draft is left, and the board has no cards" do
+    change = change_at_work
+    visit_change "export-csv"
+    show_tab "Log"
+    within(log) { assert_text "Starting session for the implement request" }
+    show_tab "OpenSpec"
+    within(files) do
+      find("[role=tab]", text: "proposal.md").click
+      assert_text "People want CSV."
+    end
+    execute_script("window.__samePage = true")
+
+    click_button "Reset to idea"
+    confirm_reset
+
+    assert_text "“export-csv” was reset to its idea"
+    assert_no_open_dialog
+    within(steps) { assert_selector "[aria-current=step]", text: "Idea" }
+    within(files) { assert_text "Nothing has been imported yet." }
+    assert_no_text "People want CSV."
+    assert_no_button "Reset to idea"
+    assert_no_button "Cancel request"
+    show_tab "Log"
+    within(log) do
+      assert_text "No agent has worked on this change"
+      assert_no_text "Starting session"
+    end
+    show_tab "Thread"
+    within(idea_section) do
+      assert_text "CSV for weekly reports"
+      assert_button "Edit idea"
+    end
+    within(thread) { assert_text "No comments yet" }
+    within(request_area) { assert_button "Start exploring" }
+    assert_equal [ "idea", 0, 0 ], [ change.reload.phase, change.tasks.count, change.comments.count ]
+
+    click_link "Open board"
+    assert_selector ".board, [aria-label]", text: "To Do"
+    assert_no_text "Added by hand"
+    assert_no_text "1. Export"
+    assert evaluate_script("window.__samePage")
+  end
+
+  test "an unsaved idea in Exploring is gone after a reset: the saved one is shown and edited" do
+    explored_by_fish
+    visit_change "export-csv"
+    click_button "Edit idea"
+    find_field("Idea").set("Never saved")
+
+    click_button "Reset to idea"
+    confirm_reset
+
+    assert_no_open_dialog
+    assert_no_field "Idea"
+    within(idea_section) { assert_text "CSV for weekly reports" }
+    click_button "Edit idea"
+    assert_field "Idea", with: "CSV for weekly reports"
+  end
+
+  test "reset fails: the error is shown, the dialog stays open, and the page is as it was" do
+    change = @project.project_changes.create!(name: "fix-login", phase: "proposed")
+    visit_change "fix-login"
+    click_button "Reset to idea"
+    assert_selector "dialog[open]", text: "This cannot be undone."
+    change.reload.archive!
+
+    confirm_reset
+
+    assert_selector ".toast--error"
+    assert_selector "dialog[open]", text: "Reset to idea: “fix-login”"
+    assert_equal "proposed", change.reload.phase
+  end
+
+  test "another change while the reset dialog is open: its page shows no dialog, and nothing is reset" do
+    changes = %w[add-labels fix-login].map { |name| @project.project_changes.create!(name:, phase: "proposed") }
+    visit_after("add-labels", "fix-login")
+    click_button "Reset to idea"
+    assert_selector "dialog[open]", text: "Reset to idea: “fix-login”"
+
+    go_back_to("add-labels")
+
+    assert_no_open_dialog
+    assert_equal %w[proposed proposed], changes.map { |change| change.reload.phase }
+  end
+
+  test "workspace being discarded: the page names the runner and offers no session, and shows no workspace soon after laptop has discarded it" do
+    change = change_at_work
+    change.reset!
+    visit_change "export-csv"
+
+    within(workspace_area) do
+      assert_text "laptop still has to remove the old workspace: its worktree, and the branch export-csv. The next step starts after that."
+      assert_text "A worker of laptop has to be running for it."
+      assert_no_text "Session id"
+      assert_no_text "Active"
+    end
+    execute_script("window.__samePage = true")
+
+    change.workspace.discarded!
+
+    assert_no_selector "section[aria-labelledby='change-workspace']", wait: 15
+    assert evaluate_script("window.__samePage")
+  end
+
+  test "archived while its workspace is being discarded: neither a merge nor reopening is offered" do
+    change = change_with_workspace("fix-login")
+    change.move_to!("proposed", by: @user)
+    change.reset!
+    change.archive!(by: @user)
+
+    visit_change change.id
+
+    within(workspace_area) { assert_text "laptop still has to remove the old workspace" }
+    assert_no_selector "section[aria-labelledby='change-merge']"
+    assert_no_button "Reopen"
+  end
+
+  test "the reset dialog in Russian" do
+    @user.update!(lang: "ru")
+    change_at_work
+    visit_change "export-csv", "Обсуждение"
+
+    click_button "Сбросить до идеи"
+
+    within("dialog[open]") do
+      assert_text "2 карточки с подзадачами и комментариями"
+      assert_text "ветка export-csv на раннере laptop"
+      assert_text "Отменить это нельзя."
+    end
+  end
+
   # Merging (spec web-client, "Merge dialog" to "Merges in the thread";
   # merge-to-main-button design.md, decision 9; change-final-step-buttons
   # design.md, decisions 4 to 6; merge-conflict-agent-communications

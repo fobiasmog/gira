@@ -34,6 +34,8 @@ export const changesApi = {
   // The idea, while the change is in Idea, and the phase.
   update: (projectId: Id, ref: Id | string, fields: ChangeFields) => api.patch<ChangeDetail>(one(projectId, ref), fields),
   archive: (projectId: Id, ref: Id | string) => api.post<Change>(`${one(projectId, ref)}/archival`),
+  // Back to only its idea, for good (spec change-reset).
+  reset: (projectId: Id, ref: Id | string) => api.post<ChangeDetail>(`${one(projectId, ref)}/reset`),
   // Opens an archived change that still has something to merge (spec changes,
   // "Reopen a change").
   reopen: (projectId: Id, ref: Id | string) => api.post<ChangeDetail>(`${one(projectId, ref)}/reopening`),
