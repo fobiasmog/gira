@@ -651,9 +651,14 @@ module GoalnerWorker
       end
 
       # The request as JSON, after the worker's instructions on a session's
-      # first run, and with the notes at the end.
+      # first run, and with the notes at the end. The prompt that creates an
+      # implement request's session begins with the command of the skill that
+      # implements the change: Claude Code expands it only at the very start
+      # (spec agent-worker, "Implement in a new conversation";
+      # implement-with-new-context design.md, decision 4).
       def prompt(request, project, first:, notes:)
         parts = []
+        parts << "/openspec-apply-change #{request.dig('change', 'name')}" if first && request["kind"] == "implement"
         parts << File.read(File.join(__dir__, "instructions.md")) if first
         parts << "## Your request\n\nYou are #{@agent['name']} (user id #{@agent['id']}). The worker took this request for you " \
           "in project #{project['short_name']} (id #{project['id']}). Do its step, then finish it with `finishRequest`.\n\n" \
@@ -677,10 +682,13 @@ module GoalnerWorker
       # The notes for a run that creates its session: a restarted request's
       # (restart-exploring-on-idea-edit design.md, decision 5), which starts
       # over and so never lost a context; otherwise a lost context's, when
-      # the stint had earlier runs. A continued session needs neither: the
-      # restarted note was in its first prompt.
+      # the stint had earlier runs. An implement request starts a new session
+      # by design, so it lost none (implement-with-new-context design.md,
+      # decision 5). A continued session needs neither: the restarted note
+      # was in its first prompt.
       def new_session_notes(request, project, change)
         return [ :restarted ] if request["restart"]
+        return [] if request["kind"] == "implement"
 
         earlier_requests_in_stint?(project, change) ? [ :context_lost ] : []
       end

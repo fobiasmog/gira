@@ -706,7 +706,13 @@ comes, it:
    (auto mode, the `PreCompact` hook, and a rule against reading the runner
    file). The first run of an agent's stint on a change creates its Claude
    Code session; later runs continue it with `--resume`, so the agent keeps
-   the change's questions and answers. The run finishes the request itself.
+   the change's questions and answers. An implement request starts a new
+   session instead, so that implementing begins with an empty context: its
+   first prompt is `/openspec-apply-change <change>`, followed by the worker's
+   instructions and the request, and the agent works from the change's
+   OpenSpec files and thread. Asking for implementing again starts a new
+   session again; replies and archiving after it continue the implementing
+   one. The run finishes the request itself.
    The change page shows `claude --resume <session id>` in the workspace
    panel, below the branch, with **Copy command**: run it in the workspace
    to read or continue the agent's conversation yourself, once no request is
@@ -752,7 +758,8 @@ alike, up to 5,000 per request. The change page and the changes screen show
 the latest one of the agent's current stint as a meter (see "Requests and
 the agent pool").
 
-Whatever interrupts a run, the same request continues in the same session:
+Whatever interrupts a run, the same request continues in the same session, an
+implement request in the one it started:
 
 - **Ctrl-C** stops the run and releases the agent; its request stays taken.
   `bin/goalner-worker Fish` later continues it. A worker that was killed can be

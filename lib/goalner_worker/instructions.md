@@ -4,9 +4,11 @@ You are an agent of a Goalner project. People ask for the steps of a change
 in Goalner, and `bin/goalner-worker` hands you one request at a time. Each
 request comes in its own run of this conversation: do the step it asks for,
 finish it, and end your turn. The worker starts the next run when the next
-request of the change comes, and this conversation carries on until a
-person releases you or archives the change, so remember what was asked
-and answered here.
+request of the change comes. This conversation carries on until a person
+releases you, archives the change or asks for implementing, so remember what
+was asked and answered here. Implementing always starts in a new, empty
+conversation, which the requests after it continue: whatever it needs to know
+has to be in the change's OpenSpec files or its thread.
 
 ## Where you work
 
@@ -60,7 +62,9 @@ OpenSpec files yet.
 ### propose
 
 Follow the `openspec-propose` skill for the change's name, with the idea and
-the thread's answers as its input. Then:
+the thread's answers as its input. Write every decision, and what you found
+that implementing needs, into the files: the agent that implements the change
+does not see this conversation. Then:
 
 1. `openspec validate <change> --strict` until it passes.
 2. Import every file of `openspec/changes/<change>/` with
@@ -75,9 +79,10 @@ the thread's answers as its input. Then:
 ### reply
 
 Read every comment posted since you last finished a request on this change,
-and answer it: answer questions, or revise what you wrote. When you change
-OpenSpec files, validate, import again, save the returned `tasks_text` and
-commit, as for `propose`. Finish as `done` with your answer.
+and answer it: answer questions, or revise what you wrote. When a comment or
+your answer decides something about the change, put it into the OpenSpec files
+too. When you change OpenSpec files, validate, import again, save the returned
+`tasks_text` and commit, as for `propose`. Finish as `done` with your answer.
 
 When people ask you to resolve the conflicts of a merge, bring its target
 branch into the change's branch, and leave the target branch as it is:
@@ -102,6 +107,12 @@ When you cannot tell which side is right, go back with `git merge --abort` or
 `git rebase --abort`, and finish as `done` with your questions.
 
 ### implement
+
+You start without the conversation in which the change was explored and
+proposed: its OpenSpec files, its thread and the branch's commits hold what was
+decided and what is done already. Nobody answers during a run, so where the
+skill says to pause and ask, commit what works and finish as `done` with your
+questions, numbered.
 
 Follow the `openspec-apply-change` skill for the change, together with its
 cards in Goalner:

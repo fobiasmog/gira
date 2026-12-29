@@ -27,7 +27,8 @@
 # workspace on one runner (Workspace). The agent on it has a session for its
 # stint, a UUID that the worker continues the stint's conversation by; it
 # ends with the stint (add-runners-and-workspaces design.md, decisions 3 and
-# 8).
+# 8), and taking an implement request replaces it
+# (implement-with-new-context design.md, decision 1).
 #
 # Once its specs are archived (#specs_archived?), people can have the branch
 # of its workspace merged (ChangeMerge); at most one of its merges is open.

@@ -5,7 +5,9 @@ require "support/goalner_worker_harness"
 # run", "Heartbeat and stopping a run", "After a run", "Requests of several
 # changes" and "Full context during a run"; add-runners-and-workspaces
 # design.md, decision 5; restart-exploring-on-idea-edit design.md, decision
-# 5; agents-can-switch-between-changes design.md, decision 8).
+# 5; agents-can-switch-between-changes design.md, decision 8), and
+# "Implement in a new conversation" (implement-with-new-context design.md,
+# decisions 4 and 5).
 class GoalnerWorkerRunTest < ActiveSupport::TestCase
   include GoalnerWorkerHarness
 
@@ -15,6 +17,8 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
   # The sessions of Fish's stints on two other changes.
   ADD_TAGS = "22222222-3333-4444-9555-666666666666".freeze
   RENAME_LABELS = "33333333-4444-4555-a666-777777777777".freeze
+  # The session Goalner gives Fish's stint when it takes an implement request.
+  IMPLEMENTING = "44444444-5555-4666-b777-888888888888".freeze
   RESTARTED_NOTE = /A person edited the change's idea, and exploring started over in this new conversation/
   CONTEXT_LOST_NOTE = /Your earlier conversation on this change was lost/
 
@@ -154,6 +158,81 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
     assert_match(/Your previous run of this request was interrupted/, prompt_of(resumed))
     assert_no_match RESTARTED_NOTE, prompt_of(resumed)
     assert_no_match CONTEXT_LOST_NOTE, prompt_of(resumed)
+  end
+
+  # Implement in a new conversation
+
+  # Has the worker finish an explore request, then hands it an implement
+  # request, for which Goalner names a new session.
+  def explore_then_implement(*implementing)
+    modes("finish", *implementing)
+    give_request(12)
+    pid = start_worker(agent_id.to_s)
+    wait_until("the explore request to be finished") { @api.finished.size == 1 }
+    @api.synchronize do
+      @api.session_id = IMPLEMENTING
+      # The stint had earlier takes: for another kind, the missing transcript would read as a lost context.
+      @api.earlier_takes = 1
+      @api.waiting << StandInGoalner.request(13, kind: "implement")
+    end
+    pid
+  end
+
+  test "implement after exploring: a new session whose prompt begins with the skill's command, then the instructions and the request, without a note" do
+    @api.agent = @api.agent.merge("instructions" => "Keep commits small.")
+    pid = explore_then_implement("finish")
+    wait_until("the implement request to be finished") { @api.finished.size == 2 }
+    assert_equal 0, stop_worker(pid)
+
+    explored, implemented = fake_calls
+    assert_equal [ SESSION, nil ], [ option(explored, "--session-id"), option(explored, "--resume") ]
+    assert_equal [ IMPLEMENTING, nil ], [ option(implemented, "--session-id"), option(implemented, "--resume") ]
+    prompt = prompt_of(implemented)
+    assert prompt.start_with?("/openspec-apply-change export-csv\n\n#{INSTRUCTIONS}")
+    assert_equal [ 13, "implement" ], JSON.parse(prompt[/```json\n(.*?)\n```/m, 1]).values_at("id", "kind")
+    assert_no_match(/## Notes/, prompt)
+    assert_equal [ "Keep commits small." ] * 2, [ explored, implemented ].map { |call| option(call, "--append-system-prompt") }
+  end
+
+  test "interrupted implementing: the next worker resumes the implement request's session with the interrupted note and without the command" do
+    pid = explore_then_implement("hang", "finish")
+    wait_until("the implement run") { fake_calls.size == 2 && Dir.glob(File.join(@tmp, "claude", "projects", "*", "#{IMPLEMENTING}.jsonl")).any? }
+    assert_equal 0, stop_worker(pid)
+
+    pid = start_worker(agent_id.to_s)
+    wait_until("the implement request to be finished") { @api.finished.size == 2 }
+    assert_equal 0, stop_worker(pid)
+
+    resumed = fake_calls.last
+    assert_equal [ IMPLEMENTING, nil ], [ option(resumed, "--resume"), option(resumed, "--session-id") ]
+    assert_match(/Your previous run of this request was interrupted/, prompt_of(resumed))
+    assert_not_includes prompt_of(resumed), "/openspec-apply-change"
+  end
+
+  test "reply after implementing: resumes the implement request's session, without the command" do
+    pid = explore_then_implement("finish", "finish")
+    wait_until("the implement request to be finished") { @api.finished.size == 2 }
+    give_request(14, kind: "reply")
+    wait_until("the reply request to be finished") { @api.finished.size == 3 }
+    assert_equal 0, stop_worker(pid)
+
+    reply = fake_calls.last
+    assert_equal [ IMPLEMENTING, nil ], [ option(reply, "--resume"), option(reply, "--session-id") ]
+    assert_not_includes prompt_of(reply), "/openspec-apply-change"
+  end
+
+  test "other steps: a prompt that creates a session for another kind does not begin with the command" do
+    %w[explore propose reply archive].each_with_index do |kind, index|
+      @api.session_id = "55555555-6666-4777-8888-99999999999#{index}"
+      give_request(20 + index, kind:)
+      pid = start_worker(agent_id.to_s)
+      wait_until("the #{kind} request to be finished") { @api.finished.size == index + 1 }
+      assert_equal 0, stop_worker(pid)
+
+      call = fake_calls.last
+      assert_equal @api.session_id, option(call, "--session-id"), kind
+      assert prompt_of(call).start_with?(INSTRUCTIONS), kind
+    end
   end
 
   test "the log and the terminal: full output under log/agents, and a short form with the run's text, its tool calls, its duration and cost" do

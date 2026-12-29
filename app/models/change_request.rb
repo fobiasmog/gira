@@ -246,13 +246,17 @@ class ChangeRequest < ApplicationRecord
   # the agent is on the change from now on, with a new session for its
   # stint, which begins at the very time the request is taken, so that the
   # request counts as the stint's (context-window-tracking design.md,
-  # decision 6). Taking an explore request moves a change in Idea to
-  # Exploring, and an implement request moves its change to Implementing.
+  # decision 6). An implement request always gives the stint a new session,
+  # so that implementing starts in an empty conversation, while the stint
+  # goes on (spec agent-workspaces, "Session of a stint";
+  # implement-with-new-context design.md, decisions 1 to 3). Taking an
+  # explore request moves a change in Idea to Exploring, and an implement
+  # request moves its change to Implementing.
   def taken_by!(agent)
     now = Time.current
     update!(state: "taken", taken_by: agent, taken_at: now)
     if change.agent_on?
-      change.update!(agent_session_id: SecureRandom.uuid) if change.agent_session_id.nil?
+      change.update!(agent_session_id: SecureRandom.uuid) if kind == "implement" || change.agent_session_id.nil?
     else
       change.update!(agent:, agent_taken_at: now, agent_session_id: SecureRandom.uuid)
     end

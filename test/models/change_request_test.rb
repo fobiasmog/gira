@@ -956,6 +956,58 @@ class ChangeRequestTest < ActiveSupport::TestCase
     assert_not_equal fish_session, change.agent_session_id
   end
 
+  test "implement: a new session, in the same stint" do
+    change = create_change("export-csv")
+    ask(change, "explore")
+    take(@fish).finish!(by: @fish, outcome: "done", comment: "Proposed.")
+    session, since = change.reload.values_at(:agent_session_id, :agent_taken_at)
+
+    travel 5.minutes do
+      ask(change, "implement")
+      request = take(@fish)
+      assert_match UUID_V4, request.change.agent_session_id
+      assert_not_equal session, request.change.agent_session_id
+    end
+    assert_equal [ @fish, since ], change.reload.values_at(:agent, :agent_taken_at)
+  end
+
+  test "reply after implementing: the session of the implement request" do
+    change = create_change("export-csv")
+    ask(change, "implement")
+    request = take(@fish)
+    session = request.change.agent_session_id
+    request.finish!(by: @fish, outcome: "done", comment: "Built.")
+
+    change.requests.create!(kind: "reply", requested_by: @member)
+    reply = take(@fish)
+    assert_equal [ "reply", session ], [ reply.kind, reply.change.agent_session_id ]
+  end
+
+  test "implement asked for again after a failure: a new session again" do
+    change = create_change("export-csv")
+    ask(change, "implement")
+    request = take(@fish)
+    session = request.change.agent_session_id
+    request.finish!(by: @fish, outcome: "failed", comment: "Blocked.")
+
+    ask(change, "implement")
+    assert_not_equal session, take(@fish).change.agent_session_id
+  end
+
+  test "a taken implement request returned again: the same session" do
+    change = create_change("export-csv")
+    ask(change, "explore")
+    take(@fish).finish!(by: @fish, outcome: "done", comment: "Proposed.")
+    ask(change, "implement")
+    request = take(@fish)
+    session = request.change.agent_session_id
+
+    again = take(@fish)
+    assert_equal [ request, session ], [ again, again.change.agent_session_id ]
+    change.reload.give_session!
+    assert_equal session, change.reload.agent_session_id
+  end
+
   test "archived: the stint's session ends" do
     change = create_change("export-csv")
     ask(change, "explore")

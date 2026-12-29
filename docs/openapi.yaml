@@ -1345,7 +1345,8 @@ paths:
         The request names its change's base branch, the branch the work
         starts from (`main` for now), the session of your stint on the
         change, a UUID that stays the same for every request until you are
-        released or the change is archived, and the change's workspace: the
+        released or the change is archived, except that taking an
+        `implement` request gives you a new one, and the change's workspace: the
         working copy on one runner's machine where every agent of the change
         works, or `null` before one is recorded. A change whose workspace is
         active is given only to the run tokens of that runner, which
@@ -2458,12 +2459,12 @@ components:
           format: uuid
           description: |
             The Claude Code session of the agent's stint on the change: its
-            worker runs every request of the stint in this session, which
+            worker runs the requests of the stint in this session, which
             `claude --resume <session_id>` in the change's workspace
             continues. `null` while the agent is only picked, or is on the
             change without a session yet. Releasing the agent or archiving
-            the change ends the session; restarting exploring begins a new
-            one.
+            the change ends the session; restarting exploring, or taking an
+            `implement` request, begins a new one.
         missing_clone:
           description: |
             The runner the open change is missing a clone on: the agent runs
@@ -2576,9 +2577,9 @@ components:
                   description: |
                     The session of your stint on the change: the same for every
                     request you take on it, until you are released, the change
-                    is archived, or a person restarts exploring on it, which
-                    gives you a new one. The next agent on the change gets
-                    another.
+                    is archived, a person restarts exploring on it, or you
+                    take an `implement` request; the last two give you a new
+                    one. The next agent on the change gets another.
                 workspace:
                   description: The change's workspace; `null` until a runner records one.
                   oneOf:
