@@ -1,21 +1,27 @@
 # The output of requests, as the calling runner's workers send it (spec
-# run-logs, "Send output"; add-change-run-log design.md, decisions 4 and 6).
+# run-logs, "Send output"; spec context-usage, "Send context readings" and
+# "Malformed readings"; add-change-run-log design.md, decisions 4 and 6;
+# context-window-tracking design.md, decision 4).
 #
 # create: a batch { stream:, lines: [{ seq:, text:, call_id: }], results:
-# [{ call_id:, text:, error:, cut: }] } for a request taken by an agent the
+# [{ call_id:, text:, error:, cut: }], readings: [{ seq:, read_at:,
+# provider:, model:, effort:, tokens:, window: }] } for a request taken by an agent the
 # runner holds a live lease of, whatever the state of the request and of its
 # change, so that lines printed after the request was finished, cancelled or
 # handed on still reach it. Any other request is a 404. A line's call_id,
 # naming the tool call it shows, and results are optional
-# (add-tool-results-to-run-log design.md, decision 7). A batch that is not a
-# stream's UUID, a list of at most BATCH_LIMIT numbered text lines, each with
-# at most one call id, and at most RESULTS_LIMIT results, each with a call id
-# and a text, is a 422 and adds nothing. Answers how many of its lines and
-# results were added (none for a batch sent again), whether the output was
-# cut at its cap, and whether the results were.
+# (add-tool-results-to-run-log design.md, decision 7), and so are readings.
+# A batch that is not a stream's UUID, a list of at most BATCH_LIMIT
+# numbered text lines, each with at most one call id, at most RESULTS_LIMIT
+# results, each with a call id and a text, and at most READINGS_LIMIT
+# well-formed readings, is a 422 and adds nothing. Answers how many of its
+# lines, results and readings were added (none for a batch sent again),
+# whether the output was cut at its cap, and whether the results were.
 class Api::Runners::RequestOutputsController < Api::Runners::BaseController
   BATCH_LIMIT = 1_000
   RESULTS_LIMIT = 100
+  READINGS_LIMIT = 100
+  TOKENS_LIMIT = 2**31 - 1
   STREAM_FORMAT = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
   SEQ_LIMIT = 2**31 - 1
 
@@ -28,8 +34,13 @@ class Api::Runners::RequestOutputsController < Api::Runners::BaseController
 
     lines = params[:lines].map { |line| { seq: line[:seq], text: line[:text], call_id: line[:call_id] } }
     results = Array(params[:results]).map { |result| { call_id: result[:call_id], text: result[:text], error: result[:error] == true, cut: result[:cut] == true } }
-    received = change_request.add_output!(stream: params[:stream].downcase, lines:, results:)
-    render json: { received: received.lines, cut: change_request.output_cut, results_received: received.results, results_cut: change_request.results_cut }
+    readings = Array(params[:readings]).map do |reading|
+      { seq: reading[:seq], read_at: Time.iso8601(reading[:read_at]), provider: reading[:provider], model: reading[:model], effort: reading[:effort],
+        tokens: reading[:tokens], window: reading[:window] }
+    end
+    received = change_request.add_output!(stream: params[:stream].downcase, lines:, results:, readings:)
+    render json: { received: received.lines, cut: change_request.output_cut, results_received: received.results, results_cut: change_request.results_cut,
+      readings_received: received.readings }
   end
 
   private
@@ -45,7 +56,35 @@ class Api::Runners::RequestOutputsController < Api::Runners::BaseController
       end
       results_error = self.results_error
       fields[:results] = [ results_error ] if results_error
+      readings_error = self.readings_error
+      fields[:readings] = [ readings_error ] if readings_error
       fields
+    end
+
+    def readings_error
+      readings = params[:readings]
+      return if readings.nil?
+      unless readings.is_a?(Array) && readings.all? { |reading| reading?(reading) }
+        return "must be a list of readings, each with a positive integer seq, an ISO 8601 read_at, a provider of 1 to 50 and a model of 1 to 200 " \
+          "characters, tokens from 0, and optionally an effort of 1 to 50 characters and a positive window"
+      end
+
+      "must hold at most #{READINGS_LIMIT} readings" if readings.size > READINGS_LIMIT
+    end
+
+    def reading?(reading)
+      reading.is_a?(ActionController::Parameters) && reading[:seq].is_a?(Integer) && reading[:seq].between?(1, SEQ_LIMIT) && time?(reading[:read_at]) &&
+        label?(reading[:provider], 50) && label?(reading[:model], 200) && (reading[:effort].nil? || label?(reading[:effort], 50)) &&
+        reading[:tokens].is_a?(Integer) && reading[:tokens].between?(0, TOKENS_LIMIT) &&
+        (reading[:window].nil? || (reading[:window].is_a?(Integer) && reading[:window].between?(1, TOKENS_LIMIT)))
+    end
+
+    def label?(value, length) = value.is_a?(String) && value.length.between?(1, length) && !value.match?(/[[:cntrl:]]/)
+
+    def time?(value)
+      value.is_a?(String) && Time.iso8601(value) && true
+    rescue ArgumentError
+      false
     end
 
     def results_error

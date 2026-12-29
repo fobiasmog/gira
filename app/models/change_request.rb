@@ -33,9 +33,12 @@ class ChangeRequest < ApplicationRecord
   # run-logs, "Send tool results" and "Tool results cap").
   RESULT_LENGTH = 100_000
   RESULTS_CAP = 5_000_000
+  # Context readings kept per request (spec context-usage, "Readings kept").
+  READINGS_CAP = 5_000
 
-  # What a batch of output added: how many of its lines and of its results.
-  Received = Data.define(:lines, :results)
+  # What a batch of output added: how many of its lines, of its results and
+  # of its context readings.
+  Received = Data.define(:lines, :results, :readings)
 
   belongs_to :change
   belongs_to :requested_by, class_name: "User"
@@ -50,6 +53,8 @@ class ChangeRequest < ApplicationRecord
   # Deleted with the request by the foreign key, and their file with its
   # change (Change#remove_tool_results) or by its reset (Change#reset!).
   has_many :tool_results, class_name: "RequestToolResult", inverse_of: :change_request, dependent: nil
+  # Deleted with the request by the foreign key.
+  has_many :context_readings, inverse_of: :change_request, dependent: nil
 
   scope :unfinished, -> { where(state: OPEN_STATES) }
   scope :with_output, -> { where.not(output_at: nil) }
@@ -204,15 +209,19 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # Adds a batch of a worker's lines, and the results of tool calls, to the
-  # request's output (spec run-logs, "Send output", "Output cap", "Send tool
-  # results" and "Tool results cap"; add-change-run-log design.md,
-  # decisions 4 and 5; add-tool-results-to-run-log design.md, decision 6),
-  # in any state of the request and its change. lines: [{seq:, text:,
-  # call_id:}] printed by the worker process stream, call_id naming the tool
-  # call a line shows, if any; results: [{call_id:, text:, error:, cut:}].
-  # All under the request's row lock, which also serialises two workers
-  # writing to one request:
+  # Adds a batch of a worker's lines, the results of tool calls and readings
+  # of the run's context to the request (spec run-logs, "Send output",
+  # "Output cap", "Send tool results" and "Tool results cap"; spec
+  # context-usage, "Send context readings" and "Readings kept";
+  # add-change-run-log design.md, decisions 4 and 5;
+  # add-tool-results-to-run-log design.md, decision 6;
+  # context-window-tracking design.md, decision 5), in any state of the
+  # request and its change. lines: [{seq:, text:, call_id:}] printed by the
+  # worker process stream, call_id naming the tool call a line shows, if
+  # any; results: [{call_id:, text:, error:, cut:}]; readings: [{seq:,
+  # read_at:, provider:, model:, effort:, tokens:, window:}] numbered by
+  # stream. All under the request's row lock, which also serialises two
+  # workers writing to one request:
   # - lines of stream already received are skipped, so a batch sent again
   #   adds nothing; each line is cut to OUTPUT_LINE_LENGTH characters; and
   #   lines beyond OUTPUT_CAP are dropped, marking the output as cut;
@@ -221,25 +230,31 @@ class ChangeRequest < ApplicationRecord
   #   take the request past RESULTS_CAP characters are dropped, marking its
   #   results as cut. The kept ones are written to the request's
   #   ToolResultFile and synced before they are indexed, so that a crash or
-  #   a rollback leaves unused bytes, never an index row naming nothing.
-  # Returns how many lines and results were added (Received).
-  def add_output!(stream:, lines:, results: [])
+  #   a rollback leaves unused bytes, never an index row naming nothing;
+  # - readings of stream already received are skipped, and those beyond
+  #   READINGS_CAP are dropped. Readings neither count as output nor mark
+  #   the request as having any.
+  # Returns how many lines, results and readings were added (Received).
+  def add_output!(stream:, lines:, results: [], readings: [])
     with_lock do
       now = Time.current
-      Received.new(lines: add_lines!(stream, lines, now), results: add_results!(results, now))
+      Received.new(lines: add_lines!(stream, lines, now), results: add_results!(results, now), readings: add_readings!(stream, readings, now))
     end
   end
 
   # Marks a waiting request taken by agent; on its change's first request
   # the agent is on the change from now on, with a new session for its
-  # stint. Taking an explore request moves a change in Idea to Exploring,
-  # and an implement request moves its change to Implementing.
+  # stint, which begins at the very time the request is taken, so that the
+  # request counts as the stint's (context-window-tracking design.md,
+  # decision 6). Taking an explore request moves a change in Idea to
+  # Exploring, and an implement request moves its change to Implementing.
   def taken_by!(agent)
-    update!(state: "taken", taken_by: agent, taken_at: Time.current)
+    now = Time.current
+    update!(state: "taken", taken_by: agent, taken_at: now)
     if change.agent_on?
       change.update!(agent_session_id: SecureRandom.uuid) if change.agent_session_id.nil?
     else
-      change.update!(agent:, agent_taken_at: Time.current, agent_session_id: SecureRandom.uuid)
+      change.update!(agent:, agent_taken_at: now, agent_session_id: SecureRandom.uuid)
     end
     if kind == "explore" && change.phase == "idea"
       change.move_to!("exploring", by: agent)
@@ -303,6 +318,21 @@ class ChangeRequest < ApplicationRecord
         end)
       end
       update_columns(results_size: size, results_cut: cut) if kept.any? || cut != results_cut
+      kept.size
+    end
+
+    def add_readings!(stream, readings, now)
+      batch = readings.uniq { |reading| reading[:seq] }.sort_by { |reading| reading[:seq] }
+      return 0 if batch.empty?
+
+      received = context_readings.where(stream:, seq: batch.map { |reading| reading[:seq] }).pluck(:seq).to_set
+      kept = batch.reject { |reading| received.include?(reading[:seq]) }.first([ READINGS_CAP - context_readings.count, 0 ].max)
+      if kept.any?
+        ContextReading.insert_all!(kept.map do |reading|
+          { change_request_id: id, change_id:, stream:, seq: reading[:seq], read_at: reading[:read_at], provider: reading[:provider],
+            model: reading[:model], effort: reading[:effort], tokens: reading[:tokens], window_tokens: reading[:window], created_at: now }
+        end)
+      end
       kept.size
     end
 

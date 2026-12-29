@@ -18,6 +18,7 @@ import ChangeWorkspace from "../components/changes/ChangeWorkspace.vue"
 import ChangeLog from "../components/changes/ChangeLog.vue"
 import ChangeMerge from "../components/changes/ChangeMerge.vue"
 import MergeDialog from "../components/changes/MergeDialog.vue"
+import ContextMeter from "../components/changes/ContextMeter.vue"
 import { agentOption, historyText, resolveComment, statusText } from "../components/changes/requestTexts.ts"
 import { changesApi, type ChangeFields } from "../api/changes.ts"
 import { activeAgents, agentsApi } from "../api/agents.ts"
@@ -152,6 +153,10 @@ const askable = computed(() => (change.value && canAskStep(change.value) ? nextS
 // In Done, with nothing more to ask an agent for as a step.
 const specsArchived = computed(() => change.value?.phase === "done" && change.value.specs_archived)
 const agentOn = computed(() => (change.value?.agent?.on ? change.value.agent.user : null))
+// The agent's current context, shown beside the request and agent (spec
+// web-client, "Context meter on the change page").
+const context = computed(() => (change.value?.agent?.on ? change.value.agent.context : null))
+
 // The agent whose worker runs the change's session now, for the workspace's
 // note (spec web-client, "Note on a running session").
 const sessionRunBy = computed(() => {
@@ -655,6 +660,7 @@ async function cancelMerge() {
           </label>
           {{ t("changePage.willTakeIt") }}
         </p>
+        <ContextMeter v-if="context" :reading="context" :blocked="Boolean(change.agent?.blocked_at)" class="change-request__context" />
         <p v-if="specsArchived" class="change-request__specs"><AppIcon name="check_circle" :size="18" />{{ t("changePage.specsArchived") }}</p>
       </div>
       <div class="change-request__actions">
@@ -854,6 +860,8 @@ async function cancelMerge() {
 }
 
 .change-request__status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 12rem; }
+/* The context meter keeps its own line on narrow screens rather than squeezing the status. */
+.change-request__context { margin-inline-start: var(--space-2); }
 .change-request__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .change-request__pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .change-request__specs { display: flex; align-items: center; gap: var(--space-1); margin: 0; }

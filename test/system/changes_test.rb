@@ -7,7 +7,8 @@ require "support/drag_and_drop_helper"
 # "Changes screen kept up to date", "Changes grouped by phase", "Collapsible
 # phase groups", "Compact change headers", "Showing a change's tasks on the
 # changes screen", "New change dialog", "Drag ideas on the changes screen",
-# "Failed idea moves are rolled back" and "Keyboard moves of ideas".
+# "Failed idea moves are rolled back", "Keyboard moves of ideas" and
+# "Context on the changes screen".
 class ChangesTest < ApplicationSystemTestCase
   include DragAndDropHelper
 
@@ -831,6 +832,37 @@ class ChangesTest < ApplicationSystemTestCase
     page.driver.browser.execute_cdp("Emulation.setEmulatedMedia", features: [])
   end
 
+  # Context on the changes screen (context-window-tracking design.md,
+  # decision 7)
+
+  def add_reading(request, tokens:, window: 1_000_000)
+    seq = request.context_readings.count + 1
+    request.add_output!(stream: "aaaaaaaa-1111-4111-8111-111111111111", lines: [],
+      readings: [ { seq:, read_at: Time.current, provider: "anthropic", model: "claude-opus-5-5", effort: nil, tokens:, window: } ])
+  end
+
+  def context_meter(name) = in_header(name) { find("[data-testid=context-meter]") }
+
+  test "two changes at work: the small meter with 28% where an agent is on the change, and none where none is" do
+    add_reading(take(in_phase("export-csv", "proposed"), "implement", fish), tokens: 280_000)
+    create_change("add-tags")
+    visit changes_path
+
+    meter = context_meter("export-csv")
+    assert_equal [ "meter", "28%", "28%" ], [ meter[:role], meter["aria-valuetext"], meter.text.strip ]
+    assert_includes meter[:class], "context-meter--compact"
+    assert_match(/\Aanthropic · claude-opus-5-5 · effort: not reported · 280,000 of 1,000,000 tokens · /, meter[:title])
+    in_header("add-tags") { assert_no_selector "[data-testid=context-meter]", visible: :all }
+  end
+
+  test "blocked: the small meter says full" do
+    add_reading(take(in_phase("export-csv", "proposed"), "implement", fish), tokens: 900_000)
+    Change.block_for_full_context!(project: @project, agent: fish)
+    visit changes_path
+
+    assert_equal "full", context_meter("export-csv").text.strip
+  end
+
   # Changes screen kept up to date
 
   # Waits out a refresh, which comes every 10 seconds.
@@ -840,6 +872,19 @@ class ChangesTest < ApplicationSystemTestCase
   def mark_page = execute_script("window.samePage = true")
 
   def assert_same_page = assert(evaluate_script("window.samePage === true"), "the page was loaded again")
+
+  test "reading changes: the small meter shows the next reading after the screen's next refresh, without reloading" do
+    request = take(in_phase("export-csv", "proposed"), "implement", fish)
+    add_reading(request, tokens: 280_000)
+    visit changes_path
+    assert_equal "28%", context_meter("export-csv").text.strip
+    mark_page
+
+    add_reading(request, tokens: 350_000)
+
+    after_refresh { in_header("export-csv") { assert_selector "[data-testid=context-meter]", text: "35%" } }
+    assert_same_page
+  end
 
   test "agent starts and finishes: the spinner comes, then gives way to the waiting marker" do
     export = create_change("export-csv")

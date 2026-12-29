@@ -1,0 +1,39 @@
+## 1. Readings in Goalner <!-- goalner:TEST-284 -->
+
+- [x] 1.1 Add the migration for `context_readings` (`change_request_id` and `change_id` with cascade delete, `stream`, `seq` > 0, `read_at`, `provider` 50, `model` 200, `effort` 50 nullable, `tokens` ≥ 0, `window` > 0 nullable, `created_at`; unique on request, stream and seq; index on request, `read_at`, id) and the `ContextReading` model (design decision 5); verify that `bin/rails db:migrate` and a rollback succeed, and that the database refuses a second reading with the same request, stream and seq. <!-- goalner:TEST-285 -->
+- [x] 1.2 Extend `ChangeRequest#add_output!` with `readings:`: skip readings already stored, drop those past 5,000 per request, insert under the existing row lock, and answer how many were added; verify with model tests for "Reading with a window", "Reading without a window", "Another provider", "Readings sent again", "Long run" and "Change archived", and that deleting a project removes its readings. <!-- goalner:TEST-286 -->
+- [x] 1.3 Accept `readings` (at most 100) in `POST /api/runner/requests/:id/output`, with a 422 for the whole batch when a reading is malformed (spec `context-usage`, "Malformed readings"), and `readings_received` in the answer; verify with controller tests for "Readings arrive", "Another agent's request", "Negative tokens" and "Too many readings", a batch with readings and no lines, and that the existing output tests still pass. <!-- goalner:TEST-287 -->
+
+## 2. Readings in change responses <!-- goalner:TEST-288 -->
+
+- [x] 2.1 Add the current context to the agent in `ChangeSerializer`, for lists in one `DISTINCT ON` query and for the detail in one query, limited to the requests the agent took since `agent_taken_at` (design decision 6); verify with controller tests on the changes list and on opening a change for "Agent at work", "Released" and "New stint", and that the list's query count stays fixed as changes are added. <!-- goalner:TEST-289 -->
+- [x] 2.2 Add `context` to history entries: the request's last reading on `done` and `failed` entries, `null` on the others; verify with controller tests for "Finished request" and "Request from before readings". <!-- goalner:TEST-290 -->
+- [x] 2.3 Describe `ContextReading` and the nullable `context` of `ChangeAgent` and `ChangeEvent` in `docs/openapi.yaml`; verify that `bin/openapi-verify` passes, that the examples contract holds a change with a context, and that the MCP test for `showChange` ("Read over MCP") returns the agent's context. <!-- goalner:TEST-291 -->
+
+## 3. Worker <!-- goalner:TEST-292 -->
+
+- [x] 3.1 Add `GoalnerWorker::ContextReaders::ClaudeCode` (design decisions 1 to 3): one reading per `message.id` of the run's own turns, tokens from the input side of `usage`, model, provider `anthropic`, effort from `init`, the time of the message, windows learned from `result.modelUsage`, and no reading when the fields are missing; verify with tests for "Turn of the run", "Subagent turn" and "Turn in several messages", for a message without `usage`, and that replaying a recorded run from `log/agents/` gives one reading per turn with 276,811 tokens last. <!-- goalner:TEST-293 -->
+- [x] 3.2 Give `OutputSender` a readings queue: numbered per request, at most 100 per batch, at most 1,000 waiting with the oldest dropped, never dropping lines or results, retried and sent on stop with their batch (design decision 4); verify with sender tests for "Goalner unreachable for a while", a batch with readings and no lines, and a full readings queue that leaves the lines and results untouched. <!-- goalner:TEST-294 -->
+- [x] 3.3 Wire the reader into `Worker#watch`: every parsed line goes to the reader, each reading goes to the sender for the request in progress, windows are kept for later runs, and the last reading is sent again with the window at the end of a run that lacked it ("Window of a model"); verify with worker tests on the stand-in Goalner in `test/support/stand_in_goalner.rb` for "Readings with the output", "First run of a model" and "Later run", and that the terminal prints no reading. <!-- goalner:TEST-295 -->
+- [x] 3.4 Say in the README's "Running agents" section that the worker sends the context of each turn, and what it reads from Claude Code's output; verify by reading the section. <!-- goalner:TEST-296 -->
+
+## 4. Web client <!-- goalner:TEST-297 -->
+
+- [x] 4.1 Add `ContextReading`, `ChangeAgent.context` and `ChangeEvent.context` to `app/frontend/api/types.ts`, a short token formatter (`Intl.NumberFormat` compact, in the interface language), and the English and Russian texts for the meter, its tooltip, "full", "tokens" and "effort: not reported"; verify with node tests (`pnpm test`) for 277,113 → "277k", 1,000,000 → "1M", 41,200 → "41k", the share to the nearest percent and at most 99% below the window, and that `i18n.test.ts` passes with both languages holding the same keys, and that `pnpm typecheck` passes. <!-- goalner:TEST-298 -->
+- [x] 4.2 Add `ContextMeter.vue` with the full and compact variants, `role="meter"` and its values, the tooltip as accessible name, the warning colour from 80%, and the full bar in the danger colour with "full" while blocked (design decision 7); verify by using it in tasks 4.3 and 4.4, whose system tests cover each state. <!-- goalner:TEST-299 -->
+- [x] 4.3 Show the full meter beside the request-and-agent line on the change page; verify with system tests in `test/system/change_page_test.rb` for "Agent at work", "No reading yet", "Agent released", "Tooltip", "Window not known", "Near the limit" and "Blocked". <!-- goalner:TEST-300 -->
+- [x] 4.4 Show the compact meter in the header of open changes on the changes screen; verify with system tests in `test/system/changes_test.rb` for "Two changes at work" and "Reading changes". <!-- goalner:TEST-301 -->
+- [x] 4.5 End the history lines of done and failed requests with their context in `historyText`; verify with node tests for a line with a window, a line without one, and a line with no context, and a system test for "Finished with a reading". <!-- goalner:TEST-302 -->
+- [x] 4.6 Check the meters in the accessibility system test and at phone width; verify that `test/system/accessibility_test.rb` passes with a meter on the change page and the changes screen, and that neither page scrolls sideways at 375px. <!-- goalner:TEST-303 -->
+- [x] 4.7 Say in the README's section on the change page that it shows the agent's context and what the colours mean; verify by reading the section. <!-- goalner:TEST-304 -->
+
+## 5. End to end <!-- goalner:TEST-305 -->
+
+- [x] 5.1 Test a recorded run of Claude Code end to end, through the worker's reader and sender over HTTP to the change page and the changes screen; verify with `test/system/context_end_to_end_test.rb` that the meter appears after the first turn, grows during the run, gets its window at the end of the run and matches the run's last turn, and that the history line of the finished request shows its context; record the numbers in design.md. <!-- goalner:TEST-306 -->
+
+## Workflow follow-up
+
+- Merge `main` into this branch and resolve the conflicts (a person does this).
+- Then run the whole suite (`bin/ci`). The gem audit passes only with main's newer `rdoc` and `rubyzip`; `PurgeMcpConnectionsJobTest` "unused…" also fails on the base commit `eb6c437`, without this change.
+- Then run an agent live through `bin/goalner-worker` on a throwaway change of the TEST board, with the change page and the changes screen open, against a Goalner that runs this change: check that the meter appears after the first turn, grows, gets its window by the end of the first run, matches the last turn's tokens in `log/agents/`, and that the finished request's history line shows its context.
+- Archive the change after review.

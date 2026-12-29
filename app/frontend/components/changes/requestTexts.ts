@@ -3,6 +3,7 @@ import { agentState, mergeStatus, type StatusLine, type WorkAtHand } from "../..
 import { language, t } from "../../i18n/index.ts"
 import { formatDateTime } from "../../i18n/format.ts"
 import { personName } from "../../i18n/people.ts"
+import { contextHistory } from "./contextTexts.ts"
 
 // The texts of requests, agents and merges (spec web-client, "Requests on the
 // change page", "New change dialog", "Agent at work on the changes screen"
@@ -97,7 +98,10 @@ export function historyText(event: ChangeEvent): string {
     case "merge": return mergeLine(event, name)
     case "request": {
       const step = t(`changePage.requestSteps.${event.step!}`)
-      return t(`changePage.${event.state!}Line`, { name, step })
+      const line = t(`changePage.${event.state!}Line`, { name, step })
+      // A finished request ends with its context at the end (spec
+      // web-client, "Context in the history lines").
+      return event.context ? t("changePage.contextLine", { line, context: contextHistory(event.context) }) : line
     }
   }
 }

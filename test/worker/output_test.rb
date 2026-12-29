@@ -2,8 +2,10 @@ require "test_helper"
 require "support/goalner_worker_harness"
 
 # Sending the worker's output to Goalner (spec agent-worker, "Send the
-# output to Goalner"; add-change-run-log design.md, decisions 1 to 4), run
-# as people run the worker, against the stand-in Goalner and Claude Code.
+# output to Goalner", "Context readings from the run", "Window of a model"
+# and "Send context readings"; add-change-run-log design.md, decisions 1 to
+# 4; context-window-tracking design.md, decisions 1 to 4), run as people run
+# the worker, against the stand-in Goalner and Claude Code.
 class GoalnerWorkerOutputTest < ActiveSupport::TestCase
   include GoalnerWorkerHarness
 
@@ -87,6 +89,44 @@ class GoalnerWorkerOutputTest < ActiveSupport::TestCase
     assert_empty first.grep(/request 20 of export-csv/)
     assert_match(/Continuing session .* for the reply request 20 of export-csv/, other.first)
     assert_empty other.grep(/Stopping the run/)
+  end
+
+  # Context readings
+
+  def reading_values(id) = @api.readings(id).map { |reading| reading.values_at("tokens", "window") }
+
+  test "readings with the output: one per turn of the run, as sent by Claude Code, and none in the terminal" do
+    pid = run_one("finish")
+    wait_until("the readings") { @api.readings(12).size == 3 }
+    assert_equal 0, stop_worker(pid)
+
+    first = @api.readings(12).first
+    assert_equal [ "anthropic", "claude-opus-5-5", nil, 40_000 ], first.values_at("provider", "model", "effort", "tokens")
+    assert_match(/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\z/, first["read_at"])
+    assert_no_match(/40000|45000|40,000|45,000|tokens/, output_of(pid))
+    assert_empty @api.output(12).grep(/tokens/)
+  end
+
+  test "first run of a model: its turns have no window, and the last reading comes again with the window of the run's end" do
+    pid = run_one("finish")
+    wait_until("the readings") { @api.readings(12).size == 3 }
+    assert_equal 0, stop_worker(pid)
+
+    assert_equal [ [ 40_000, nil ], [ 45_000, nil ], [ 45_000, 1_000_000 ] ], reading_values(12)
+  end
+
+  test "later run: every reading of the model has the window the worker learned, and nothing is sent again" do
+    modes("finish", "finish")
+    give_request(12)
+    pid = start_worker(agent_id.to_s)
+    wait_until("the first request to be finished") { @api.finished.size == 1 }
+    @api.synchronize { @api.waiting << StandInGoalner.request(13, kind: "reply") }
+    wait_until("the second run's readings") { @api.readings(13).size == 2 }
+    sleep 0.3
+    assert_equal 0, stop_worker(pid)
+
+    assert_equal [ [ 50_000, 1_000_000 ], [ 55_000, 1_000_000 ] ], reading_values(13)
+    assert_equal 3, @api.readings(12).size
   end
 
   test "Goalner unreachable for a while: the run goes on, and its lines reach the request's output once Goalner answers" do

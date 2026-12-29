@@ -27,6 +27,8 @@
     --color-surface-raised: #faf8fd;
     --color-background: #f6f4fa;
     --color-danger: #b3261e;
+    /* A context meter from 80% of its window: text and fill. */
+    --color-warning: #8a5300;
     --color-success: #1e7b45;
     --color-focus: #603892;
 

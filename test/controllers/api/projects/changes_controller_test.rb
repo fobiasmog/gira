@@ -5,7 +5,8 @@ require "test_helper"
 # of a change", "Phase of a change", "Change history", "Waiting for people"
 # and "Base branch of a change"; spec openspec-changes, "Read a change"; spec
 # agent-workspaces, "Workspace in change responses"; spec change-requests,
-# "Agent without a clone".
+# "Agent without a clone"; spec context-usage, "Current context of a change"
+# and "Context at the end of a request".
 class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
   TEXT = "## 1. Model\n\n- [ ] 1.1 Add the table\n- [ ] 1.2 Add the model\n\n## 2. API\n\n- [ ] 2.1 Add the routes\n"
 
@@ -655,7 +656,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert_equal %w[proposal.md specs/export/spec.md tasks.md], response.parsed_body["history"].first["paths"]
   end
 
-  test "the changes list and the board take the same number of queries for one change and for five, workspaces and merges included" do
+  test "the changes list and the board take the same number of queries for one change and for five, workspaces, merges and contexts included" do
     fish = create_agent(@project).user
     laptop = Runner.issue(user: users(:one), name: "laptop").tap(&:save!)
     count_queries = lambda do |path|
@@ -671,7 +672,8 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
       agent = create_agent(@project, name: "Agent #{name}").user
       ChangeRequest.ask!(change:, kind: "explore", by: users(:one))
       change.update!(agent:)
-      ChangeRequest.take!(project: @project, agent:)
+      ChangeRequest.take!(project: @project, agent:).add_output!(stream: "aaaaaaaa-1111-4111-8111-111111111111", lines: [],
+        readings: [ { seq: 1, read_at: Time.current, provider: "anthropic", model: "claude-opus-5-5", effort: nil, tokens: 1_000, window: 1_000_000 } ])
       Workspace.create!(change:, runner: laptop, path: "/w/#{name}", branch: name, base_branch: "main")
       AgentLease.lease!(agent: agent.agent, runner: laptop, cloned_project_ids: [])
       2.times { change.merges.create!(strategy: "squash", target_branch: "main", requested_by: users(:two), state: "cancelled") }
@@ -685,6 +687,7 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert_equal one, five
     assert_equal 5, response.parsed_body["changes"].count { |change| change["request"] && change["agent"] && change["workspace"] && change["merge"] }
     assert_equal 5, response.parsed_body["changes"].count { |change| change.dig("agent", "missing_clone", "runner") == "laptop" }
+    assert_equal 5, response.parsed_body["changes"].count { |change| change.dig("agent", "context", "tokens") == 1_000 }
   end
 
   # Agent without a clone (spec change-requests;
@@ -940,5 +943,102 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ [ "User One", "asked", "main", "rebase", nil, nil ], [ "Fish", "cancelled", "main", "rebase", nil, nil ] ], merge_lines
     assert_equal [ [ "request", "asked" ], [ "merge", "asked" ], [ "request", "taken" ], [ "request", "failed" ], [ "merge", "cancelled" ] ],
       response.parsed_body["history"].map { |entry| entry.values_at("kind", "state") }
+  end
+
+  # Context of a change (spec context-usage; context-window-tracking
+  # design.md, decision 6)
+
+  def add_reading(request, seq, tokens:, window: 1_000_000, at: Time.current)
+    request.add_output!(stream: "aaaaaaaa-1111-4111-8111-111111111111", lines: [],
+      readings: [ { seq:, read_at: at, provider: "anthropic", model: "claude-opus-5-5", effort: nil, tokens:, window: } ])
+  end
+
+  def context_of(name)
+    get api_project_change_path(@project, name)
+    response.parsed_body.dig("agent", "context")
+  end
+
+  def listed_context(name)
+    get api_project_changes_path(@project)
+    response.parsed_body.find { |change| change["name"] == name }.dig("agent", "context")
+  end
+
+  test "agent at work: the agent carries its latest reading, in the list and when the change is opened" do
+    change = create_change("export-csv")
+    fish = create_agent(@project).user
+    ChangeRequest.ask!(change:, kind: "implement", by: users(:one))
+    request = ChangeRequest.take!(project: @project, agent: fish)
+    add_reading(request, 1, tokens: 400_000, at: 2.minutes.ago)
+    add_reading(request, 2, tokens: 412_000, at: 1.minute.ago)
+
+    expected = { "provider" => "anthropic", "model" => "claude-opus-5-5", "effort" => nil, "tokens" => 412_000, "window" => 1_000_000 }
+    assert_equal expected, context_of("export-csv").except("read_at")
+    assert_equal expected, listed_context("export-csv").except("read_at")
+    assert_equal 1.minute.ago.change(usec: 0), Time.zone.parse(context_of("export-csv")["read_at"]).change(usec: 0)
+  end
+
+  test "readings of the stint's earlier requests count, and a picked agent or a change without readings has none" do
+    change = create_change("export-csv")
+    fish = create_agent(@project).user
+    ChangeRequest.ask!(change:, kind: "explore", by: users(:one))
+    explore = ChangeRequest.take!(project: @project, agent: fish)
+    add_reading(explore, 1, tokens: 96_400)
+    explore.finish!(by: fish, outcome: "done", comment: "Questions")
+    @project.project_changes.create!(name: "add-tags", agent: fish)
+    create_change("fix-login")
+
+    assert_equal 96_400, context_of("export-csv")["tokens"]
+    assert_nil context_of("add-tags")
+    assert_equal false, response.parsed_body.dig("agent", "on")
+    get api_project_change_path(@project, "fix-login")
+    assert_nil response.parsed_body["agent"]
+  end
+
+  test "released: the change has no current context, and the readings are still kept" do
+    change = create_change("export-csv")
+    fish = create_agent(@project).user
+    ChangeRequest.ask!(change:, kind: "implement", by: users(:one))
+    add_reading(ChangeRequest.take!(project: @project, agent: fish), 1, tokens: 412_000)
+
+    change.release_agent!(by: users(:one))
+
+    get api_project_change_path(@project, "export-csv")
+    assert_nil response.parsed_body["agent"]
+    assert_equal 1, ContextReading.where(change:).count
+  end
+
+  test "new stint: after a restart of exploring, no current context until a reading of the new request arrives" do
+    change = @project.project_changes.create!(name: "export-csv", idea: "First")
+    fish = create_agent(@project).user
+    ChangeRequest.ask!(change:, kind: "explore", by: users(:one))
+    add_reading(ChangeRequest.take!(project: @project, agent: fish), 1, tokens: 96_400)
+
+    travel 1.second do
+      change.restart_exploring!(idea: "Second", by: users(:one))
+      assert_equal [ "Fish", true, nil ], context_of("export-csv").then { [ response.parsed_body.dig("agent", "user", "name"), response.parsed_body.dig("agent", "on"), it ] }
+
+      add_reading(ChangeRequest.take!(project: @project, agent: fish), 1, tokens: 30_000)
+      assert_equal 30_000, context_of("export-csv")["tokens"]
+    end
+  end
+
+  test "history: a finished request carries its last reading, other entries and requests without readings carry none" do
+    change = create_change("export-csv")
+    fish = create_agent(@project).user
+    ChangeRequest.ask!(change:, kind: "explore", by: users(:one))
+    explore = ChangeRequest.take!(project: @project, agent: fish)
+    add_reading(explore, 1, tokens: 90_000, at: 2.minutes.ago)
+    add_reading(explore, 2, tokens: 96_400, at: 1.minute.ago)
+    explore.finish!(by: fish, outcome: "done", comment: "Questions")
+    ChangeRequest.ask!(change:, kind: "propose", by: users(:one))
+    ChangeRequest.take!(project: @project, agent: fish).finish!(by: fish, outcome: "failed", comment: "Blocked")
+
+    get api_project_change_path(@project, "export-csv")
+
+    entries = response.parsed_body["history"].map { |entry| [ entry["kind"], entry["step"], entry["state"], entry.dig("context", "tokens"), entry.dig("context", "window") ] }
+    assert_equal [ [ "request", "explore", "asked", nil, nil ], [ "request", "explore", "taken", nil, nil ], [ "phase", nil, nil, nil, nil ],
+      [ "request", "explore", "done", 96_400, 1_000_000 ], [ "request", "propose", "asked", nil, nil ], [ "request", "propose", "taken", nil, nil ],
+      [ "request", "propose", "failed", nil, nil ] ], entries
+    assert response.parsed_body["history"].all? { |entry| entry.key?("context") }
   end
 end

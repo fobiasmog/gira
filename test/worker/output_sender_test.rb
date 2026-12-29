@@ -1,10 +1,12 @@
 require "test_helper"
 require "support/stand_in_goalner"
 require Rails.root.join("lib/goalner_worker/output_sender").to_s
+require Rails.root.join("lib/goalner_worker/context_readers").to_s
 
 # Sending the output of requests (spec agent-worker, "Send the output to
-# Goalner"; spec run-logs, "Send output"; add-change-run-log design.md,
-# decisions 3 and 4), against the stand-in Goalner, with short waits.
+# Goalner" and "Send context readings"; spec run-logs, "Send output";
+# add-change-run-log design.md, decisions 3 and 4; context-window-tracking
+# design.md, decision 4), against the stand-in Goalner, with short waits.
 class GoalnerWorkerOutputSenderTest < ActiveSupport::TestCase
   setup do
     @api = StandInGoalner.new
@@ -248,5 +250,93 @@ class GoalnerWorkerOutputSenderTest < ActiveSupport::TestCase
     output.stop(5)
 
     assert_equal %w[toolu_1 toolu_2], sent_results.map { |result| result["call_id"] }.uniq
+  end
+
+  # Context readings
+
+  def reading(output, tokens, request_id: 12, window: 1_000_000)
+    output.reading(request_id, GoalnerWorker::ContextReading.new(at: Time.utc(2026, 12, 28, 21), provider: "anthropic", model: "claude-opus-5-5",
+      effort: nil, tokens:, window:))
+  end
+
+  def sent_tokens(request_id = 12) = @api.readings(request_id).map { |each| each["tokens"] }
+
+  test "readings go in their request's batch with its lines, numbered per request, and alone when no line waits" do
+    output = sender
+    output.call(12, "  → Bash: ls")
+    reading(output, 1_000)
+    reading(output, 2_000)
+    reading(output, 9_000, request_id: 20, window: nil)
+    output.start
+
+    wait_until("both batches") { @api.output_batches.size == 2 }
+
+    first, second = @api.output_batches
+    assert_equal [ 1 ], first["lines"].map { |line| line["seq"] }
+    assert_equal [ { "seq" => 1, "read_at" => "2026-12-28T21:00:00.000Z", "provider" => "anthropic", "model" => "claude-opus-5-5", "effort" => nil,
+      "tokens" => 1_000, "window" => 1_000_000 }, { "seq" => 2, "read_at" => "2026-12-28T21:00:00.000Z", "provider" => "anthropic",
+      "model" => "claude-opus-5-5", "effort" => nil, "tokens" => 2_000, "window" => 1_000_000 } ], first["readings"]
+    assert_equal [ 20, [], [ 1 ], [ nil ] ], [ second["request_id"], second["lines"], second["readings"].map { |each| each["seq"] }, second["readings"].map { |each| each["window"] } ]
+    assert_nil first["results"]
+  end
+
+  test "a batch of lines alone carries no readings" do
+    output = sender.start
+    output.call(12, "plain")
+
+    wait_until("the batch") { @api.output_batches.any? }
+
+    assert_nil @api.output_batches.sole["readings"]
+  end
+
+  test "at most 100 readings a batch" do
+    output = sender
+    (1..150).each { |tokens| reading(output, tokens) }
+    output.start
+
+    wait_until("every reading") { sent_tokens.size == 150 }
+
+    assert_equal [ 100, 50 ], @api.output_batches.map { |batch| batch["readings"].size }
+    assert_equal (1..150).to_a, sent_tokens
+  end
+
+  test "Goalner unreachable for a while: the readings of that time arrive once and in order" do
+    @api.output_unreachable = true
+    output = sender(backoff: 0.1, backoff_max: 0.2).start
+    reading(output, 1_000)
+    wait_until("two tries") { @api.output_calls.size >= 2 }
+    reading(output, 2_000)
+
+    @api.output_unreachable = false
+    wait_until("the readings") { sent_tokens.size == 2 }
+    sleep 0.3
+
+    assert_equal [ 1_000, 2_000 ], sent_tokens
+  end
+
+  test "a full readings queue drops the oldest readings and leaves the lines and results alone" do
+    output = sender(readings_limit: 3, limit: 20)
+    (1..10).each do |index|
+      output.call(12, "line #{index}")
+      output.result(12, "toolu_#{index}", "r#{index}", error: false, cut: false)
+      reading(output, index)
+    end
+    output.start
+
+    wait_until("the lines") { @api.output(12).size == 10 && sent_results.size == 10 }
+
+    assert_equal (1..10).map { |index| "line #{index}" }, @api.output(12)
+    assert_equal [ 8, 9, 10 ], sent_tokens
+  end
+
+  test "readings are sent once more on stop" do
+    output = sender(interval: 10).start
+    reading(output, 1_000)
+    wait_until("the first") { sent_tokens.any? }
+    reading(output, 2_000)
+
+    output.stop(5)
+
+    assert_equal [ 1_000, 2_000 ], sent_tokens
   end
 end

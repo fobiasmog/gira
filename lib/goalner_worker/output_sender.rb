@@ -24,6 +24,13 @@ module GoalnerWorker
   # results wait, and the oldest results are dropped beyond that; results
   # never cause a line to be dropped, nor lines a result.
   #
+  # Readings of the run's context wait in a third queue (spec agent-worker,
+  # "Send context readings"; context-window-tracking design.md, decision 4),
+  # numbered per request like lines, and go in their request's batches, or
+  # alone: at most READINGS_PER_BATCH a batch. At most readings_limit
+  # readings wait, and the oldest are dropped beyond that, never a line or a
+  # result for them.
+  #
   # stop sends what still waits once, waits for that at most the seconds it
   # is given, and ends the thread.
   class OutputSender
@@ -32,10 +39,12 @@ module GoalnerWorker
     RESULTS_PER_BATCH = 100
     RESULTS_BATCH_SIZE = 1_000_000
     RESULTS_LIMIT = 5_000_000
+    READINGS_PER_BATCH = 100
+    READINGS_LIMIT = 1_000
 
     attr_reader :stream
 
-    def initialize(api:, secret:, interval: 2, backoff: 2, backoff_max: 30, limit: LIMIT, results_limit: RESULTS_LIMIT)
+    def initialize(api:, secret:, interval: 2, backoff: 2, backoff_max: 30, limit: LIMIT, results_limit: RESULTS_LIMIT, readings_limit: READINGS_LIMIT)
       @api = api
       @secret = secret
       @interval = interval
@@ -43,8 +52,12 @@ module GoalnerWorker
       @backoff_max = backoff_max
       @limit = limit
       @results_limit = results_limit
+      @readings_limit = readings_limit
       @stream = SecureRandom.uuid
       @seqs = Hash.new(0)
+      @reading_seqs = Hash.new(0)
+      @readings = []
+      @readings_sending = 0
       @waiting = []
       @sending = 0
       @results = []
@@ -84,6 +97,16 @@ module GoalnerWorker
       end
     end
 
+    # Queues a reading of the run's context for the request with request_id
+    # (a GoalnerWorker::ContextReading); never waits for Goalner.
+    def reading(request_id, reading)
+      @mutex.synchronize do
+        @readings << [ request_id, reading.to_batch(@reading_seqs[request_id] += 1) ]
+        @readings.shift while @readings.any? && @readings.size + @readings_sending > @readings_limit
+        @lines_added.signal
+      end
+    end
+
     def stop(seconds)
       return unless @thread
 
@@ -102,32 +125,38 @@ module GoalnerWorker
       def run
         until (batches = take_batches).empty?
           began = monotonic
-          batches.each { |request_id, (lines, results)| deliver(request_id, lines, results) }
+          batches.each { |request_id, (lines, results, readings)| deliver(request_id, lines, results, readings) }
           rest_until(began + @interval)
         end
       end
 
-      # Waits for lines or results, and takes, per request, the first
-      # BATCH_LIMIT waiting lines, in the order the requests' lines were
-      # printed, and its first waiting results, as many as fit: request id
-      # => [lines, results]. Empty only when stopping with nothing waiting.
+      # Waits for lines, results or readings, and takes, per request, the
+      # first BATCH_LIMIT waiting lines, in the order the requests' lines
+      # were printed, its first waiting results, as many as fit, and its
+      # first READINGS_PER_BATCH readings: request id => [lines, results,
+      # readings]. Empty only when stopping with nothing waiting.
       def take_batches
         @mutex.synchronize do
-          @lines_added.wait(@mutex) while @waiting.empty? && @results.empty? && !@stopping
-          batches = Hash.new { |hash, key| hash[key] = [ [], [] ] }
+          @lines_added.wait(@mutex) while @waiting.empty? && @results.empty? && @readings.empty? && !@stopping
+          batches = Hash.new { |hash, key| hash[key] = [ [], [], [] ] }
           @waiting.reject! do |line|
             lines = batches[line.first].first
             lines.size < BATCH_LIMIT && lines << line
           end
           sizes = Hash.new(0)
           @results.reject! do |result|
-            results = batches[result.first].last
+            results = batches[result.first][1]
             next false if results.size >= RESULTS_PER_BATCH || sizes[result.first] >= RESULTS_BATCH_SIZE
 
             sizes[result.first] += result[2].length
             results << result
           end
+          @readings.reject! do |reading|
+            readings = batches[reading.first][2]
+            readings.size < READINGS_PER_BATCH && readings << reading
+          end
           @sending += batches.sum { |_, (lines, _)| lines.size }
+          @readings_sending += batches.sum { |_, (_, _, readings)| readings.size }
           taken = sizes.values.sum
           @results_size -= taken
           @results_sending += taken
@@ -137,11 +166,11 @@ module GoalnerWorker
 
       # Sends a batch until Goalner takes or refuses it, or once more after
       # the worker began to stop.
-      def deliver(request_id, lines, results)
+      def deliver(request_id, lines, results, readings)
         wait = @backoff
         loop do
           last_try = stopping?
-          break unless post(request_id, lines, results) == :again
+          break unless post(request_id, lines, results, readings) == :again
           break if last_try
 
           rest_until(monotonic + wait)
@@ -151,12 +180,14 @@ module GoalnerWorker
         @mutex.synchronize do
           @sending -= lines.size
           @results_sending -= results.sum { |result| result[2].length }
+          @readings_sending -= readings.size
         end
       end
 
-      def post(request_id, lines, results)
+      def post(request_id, lines, results, readings)
         body = { stream: @stream, lines: lines.map { |_, seq, text, call_id| { seq:, text:, call_id: }.compact } }
         body[:results] = results.map { |_, call_id, text, error, cut| { call_id:, text:, error:, cut: } } if results.any?
+        body[:readings] = readings.map(&:last) if readings.any?
         response = @api.post("/api/runner/requests/#{request_id}/output", token: @secret, body:)
         response.server_error? || response.status == 429 ? :again : :done
       rescue Api::Unreachable

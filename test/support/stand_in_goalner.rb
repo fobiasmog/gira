@@ -16,8 +16,9 @@ require "socket"
 # changes instead (agents-can-switch-between-changes design.md, decision 4).
 #
 # Output batches are recorded in #output_batches, their lines kept once per
-# stream and number with the call each shows (#output, #output_lines), and
-# their tool results once per call (#results), as Goalner keeps them. As told, the
+# stream and number with the call each shows (#output, #output_lines),
+# their tool results once per call (#results), and their context readings
+# once per stream and number (#readings), as Goalner keeps them. As told, the
 # output endpoint answers #output_refusal (such as 404), closes the
 # connection without an answer (#output_unreachable), or does not answer
 # until told otherwise or stopped (#output_hang).
@@ -51,6 +52,7 @@ class StandInGoalner
     @output_batches = []
     @output_lines = Hash.new { |hash, key| hash[key] = [] }
     @results = Hash.new { |hash, key| hash[key] = {} }
+    @readings = Hash.new { |hash, key| hash[key] = [] }
     @agent = { "id" => 6, "name" => "Fish", "model" => nil, "instructions" => nil }
     @projects = [ PROJECT ]
     @waiting = []
@@ -117,6 +119,10 @@ class StandInGoalner
   # The tool results of the request with id: call id => { "text", "error",
   # "cut" }, the first one received for each call.
   def results(id) = synchronize { @results[id].dup }
+
+  # The context readings of the request with id, in the order received,
+  # each as sent without its number.
+  def readings(id) = synchronize { @readings[id].map { |reading| reading.except("seq", "stream") } }
 
   # Calls to the output endpoint, answered or not.
   def output_calls = calls("POST", %r{\A/api/runner/requests/\d+/output\z})
@@ -322,7 +328,8 @@ class StandInGoalner
     end
 
     def add_output(id, params)
-      @output_batches << { "request_id" => id, "stream" => params["stream"], "lines" => params["lines"], "results" => params["results"], "at" => Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+      @output_batches << { "request_id" => id, "stream" => params["stream"], "lines" => params["lines"], "results" => params["results"],
+        "readings" => params["readings"], "at" => Process.clock_gettime(Process::CLOCK_MONOTONIC) }
       return [ @output_refusal, { "error" => { "code" => "not_found" } } ] if @output_refusal
       return [ 404, { "error" => { "code" => "not_found" } } ] if @reset_requests&.include?(id)
 
@@ -331,7 +338,9 @@ class StandInGoalner
       kept.concat(fresh.map { |line| line.merge("stream" => params["stream"]) })
       results = Array(params["results"]).reject { |result| @results[id].key?(result["call_id"]) }
       results.each { |result| @results[id][result["call_id"]] = result.slice("text", "error", "cut") }
-      [ 200, { "received" => fresh.size, "cut" => false, "results_received" => results.size, "results_cut" => false } ]
+      readings = Array(params["readings"]).reject { |reading| @readings[id].any? { |each| each.values_at("stream", "seq") == [ params["stream"], reading["seq"] ] } }
+      @readings[id].concat(readings.map { |reading| reading.merge("stream" => params["stream"]) })
+      [ 200, { "received" => fresh.size, "cut" => false, "results_received" => results.size, "results_cut" => false, "readings_received" => readings.size } ]
     end
 
     def change_detail

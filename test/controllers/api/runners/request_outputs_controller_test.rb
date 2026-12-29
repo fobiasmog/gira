@@ -1,7 +1,8 @@
 require "test_helper"
 
 # Spec run-logs, "Send output", "Output cap", "Send tool results" and "Tool
-# results cap"; spec agent-runners, "Runner authentication" ("Session on the
+# results cap"; spec context-usage, "Send context readings" and "Malformed
+# readings"; spec agent-runners, "Runner authentication" ("Session on the
 # output endpoint"); add-change-run-log design.md, decision 6;
 # add-tool-results-to-run-log design.md, decision 7. goal: one (owner, "Bob") and
 # two.
@@ -28,6 +29,12 @@ class Api::Runners::RequestOutputsControllerTest < ActionDispatch::IntegrationTe
 
   def kept_results(request = @implement) = request.tool_results.order(:id).map { |row| [ row.call_id, row.text, row.error, row.cut ] }
 
+  def reading(seq = 1, tokens: 277_113, window: 1_000_000, effort: nil)
+    { seq:, read_at: "2026-12-28T20:42:17.583Z", provider: "anthropic", model: "claude-opus-5-5", effort:, tokens:, window: }
+  end
+
+  def kept_readings(request = @implement) = request.context_readings.order(:seq).map { |row| row.as_api.merge(seq: row.seq) }
+
   def three_lines = [ { seq: 1, text: "[14:05:01] Starting session" }, { seq: 2, text: "  → Read: app/models/change.rb" }, { seq: 3, text: "  Done." } ]
 
   def texts(request = @implement) = request.output_lines.pluck(:text)
@@ -40,7 +47,7 @@ class Api::Runners::RequestOutputsControllerTest < ActionDispatch::IntegrationTe
     send_lines
 
     assert_response :success
-    assert_equal({ "received" => 3, "cut" => false, "results_received" => 0, "results_cut" => false }, response.parsed_body)
+    assert_equal({ "received" => 3, "cut" => false, "results_received" => 0, "results_cut" => false, "readings_received" => 0 }, response.parsed_body)
     assert_equal [ "[14:05:01] Starting session", "  → Read: app/models/change.rb", "  Done." ], texts
   end
 
@@ -149,7 +156,7 @@ class Api::Runners::RequestOutputsControllerTest < ActionDispatch::IntegrationTe
     send_lines
 
     assert_response :success
-    assert_equal({ "received" => 0, "cut" => true, "results_received" => 0, "results_cut" => false }, response.parsed_body)
+    assert_equal({ "received" => 0, "cut" => true, "results_received" => 0, "results_cut" => false, "readings_received" => 0 }, response.parsed_body)
   end
 
   # Tool calls and their results
@@ -170,7 +177,7 @@ class Api::Runners::RequestOutputsControllerTest < ActionDispatch::IntegrationTe
     send_lines(lines: [ { seq: 1, text: "→ Bash: bin/rails test", call_id: "toolu_01" } ], results: [ result, result("toolu_02", "No such file", error: true) ])
 
     assert_response :success
-    assert_equal({ "received" => 1, "cut" => false, "results_received" => 2, "results_cut" => false }, response.parsed_body)
+    assert_equal({ "received" => 1, "cut" => false, "results_received" => 2, "results_cut" => false, "readings_received" => 0 }, response.parsed_body)
     assert_equal [ [ "toolu_01", "40 runs, 0 failures", false, false ], [ "toolu_02", "No such file", true, false ] ], kept_results
     assert_equal [ "→ Bash: bin/rails test" ], texts
   end
@@ -204,7 +211,7 @@ class Api::Runners::RequestOutputsControllerTest < ActionDispatch::IntegrationTe
     send_lines(lines: [ { seq: 4, text: "more" } ], results: [ result("toolu_02", "y" * 20) ])
 
     assert_response :success
-    assert_equal({ "received" => 1, "cut" => false, "results_received" => 0, "results_cut" => true }, response.parsed_body)
+    assert_equal({ "received" => 1, "cut" => false, "results_received" => 0, "results_cut" => true, "readings_received" => 0 }, response.parsed_body)
   end
 
   test "malformed result, or more than 100: 422, and neither the lines nor the results are added" do
@@ -243,6 +250,99 @@ class Api::Runners::RequestOutputsControllerTest < ActionDispatch::IntegrationTe
 
     assert_response :success
     assert_equal 100, response.parsed_body["results_received"]
+  end
+
+  # Context readings
+
+  test "readings arrive: the request has the lines and the readings, and the answer says how many readings were added" do
+    lease
+
+    send_lines(lines: three_lines.first(2), readings: [ reading(1, tokens: 90_000), reading(2, tokens: 91_500, window: nil), reading(3, effort: "high") ])
+
+    assert_response :success
+    assert_equal [ 2, 3 ], response.parsed_body.values_at("received", "readings_received")
+    assert_equal 2, texts.size
+    assert_equal [
+      { seq: 1, provider: "anthropic", model: "claude-opus-5-5", effort: nil, tokens: 90_000, window: 1_000_000, read_at: Time.utc(2026, 12, 28, 20, 42, 17.583r) },
+      { seq: 2, provider: "anthropic", model: "claude-opus-5-5", effort: nil, tokens: 91_500, window: nil, read_at: Time.utc(2026, 12, 28, 20, 42, 17.583r) },
+      { seq: 3, provider: "anthropic", model: "claude-opus-5-5", effort: "high", tokens: 277_113, window: 1_000_000, read_at: Time.utc(2026, 12, 28, 20, 42, 17.583r) }
+    ], kept_readings
+  end
+
+  test "a batch with readings and no lines: taken, and the request has no output" do
+    lease
+
+    send_lines(lines: [], readings: [ reading ])
+
+    assert_response :success
+    assert_equal [ 0, 1 ], response.parsed_body.values_at("received", "readings_received")
+    assert_nil @implement.reload.output_at
+  end
+
+  test "readings sent again: the request has each once" do
+    lease
+    send_lines(lines: [], readings: [ reading(1), reading(2) ])
+
+    send_lines(lines: [], readings: [ reading(1), reading(2) ])
+
+    assert_response :success
+    assert_equal 0, response.parsed_body["readings_received"]
+    assert_equal 2, kept_readings.size
+  end
+
+  test "readings for another agent's request: 404, and its request has no readings" do
+    lease
+    theirs = ChangeRequest.ask!(change: @goal.project_changes.create!(name: "add-tags"), kind: "explore", by: @bob).taken_by!(@heron.user)
+
+    send_lines(theirs, lines: [], readings: [ reading ])
+
+    assert_response :not_found
+    assert_empty kept_readings(theirs)
+  end
+
+  test "malformed reading, or more than 100: 422, and neither the lines nor the readings are added" do
+    lease
+    batches = [
+      { readings: [ reading(1, tokens: -5) ] },
+      { readings: (1..101).map { |seq| reading(seq) } },
+      { readings: [ reading.except(:seq) ] },
+      { readings: [ reading.merge(seq: 0) ] },
+      { readings: [ reading.merge(seq: "1") ] },
+      { readings: [ reading.except(:read_at) ] },
+      { readings: [ reading.merge(read_at: "yesterday") ] },
+      { readings: [ reading.except(:provider) ] },
+      { readings: [ reading.merge(provider: "") ] },
+      { readings: [ reading.merge(provider: "x" * 51) ] },
+      { readings: [ reading.merge(model: "x" * 201) ] },
+      { readings: [ reading.merge(model: "claude\nopus") ] },
+      { readings: [ reading.merge(effort: "") ] },
+      { readings: [ reading.merge(effort: "x" * 51) ] },
+      { readings: [ reading.except(:tokens) ] },
+      { readings: [ reading.merge(tokens: 1.5) ] },
+      { readings: [ reading.merge(tokens: 2**31) ] },
+      { readings: [ reading(1, window: 0) ] },
+      { readings: [ reading.merge(window: "1M") ] },
+      { readings: [ "277k" ] },
+      { readings: "277k" }
+    ]
+
+    batches.each do |batch|
+      send_lines(**batch)
+
+      assert_response :unprocessable_content, batch.inspect[0, 200]
+      assert_equal "validation_failed", error["code"]
+    end
+    assert_empty texts
+    assert_empty kept_readings
+  end
+
+  test "100 readings: taken" do
+    lease
+
+    send_lines(lines: [], readings: (1..100).map { |seq| reading(seq) })
+
+    assert_response :success
+    assert_equal 100, response.parsed_body["readings_received"]
   end
 
   test "session on the output endpoint, and an API token: 401, and the request's output is unchanged" do

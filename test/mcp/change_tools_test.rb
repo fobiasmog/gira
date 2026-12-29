@@ -237,6 +237,22 @@ class McpChangeToolsTest < McpIntegrationTest
     assert_equal "cancelled", body(call_tool("cancelRequest", { project_id: project.id, id: waiting["id"] }))["state"]
   end
 
+  # Spec context-usage, "Context in the API document" ("Read over MCP").
+  test "showChange while Fish is implementing: the agent holds its current context, and a finished request its last one" do
+    project = projects(:goal)
+    change = project.project_changes.create!(name: "export-csv")
+    fish = create_agent(project, name: "Fish")
+    heron = create_agent(project, name: "Heron")
+    ChangeRequest.ask!(change:, kind: "implement", by: users(:one))
+    ChangeRequest.take!(project:, agent: fish.user).add_output!(stream: "aaaaaaaa-1111-4111-8111-111111111111", lines: [],
+      readings: [ { seq: 1, read_at: Time.current, provider: "anthropic", model: "claude-opus-5-5", effort: nil, tokens: 412_000, window: 1_000_000 } ])
+
+    shown = body(call_tool("showChange", { project_id: project.id, id: "export-csv" }, token: issue_agent_token(heron, issuer: users(:one), channels: %w[mcp])))
+
+    assert_equal({ "provider" => "anthropic", "model" => "claude-opus-5-5", "effort" => nil, "tokens" => 412_000, "window" => 1_000_000 },
+      shown.dig("agent", "context").except("read_at"))
+  end
+
   test "Done cannot be chosen through MCP either" do
     project = projects(:goal)
     project.project_changes.create!(name: "export-csv")

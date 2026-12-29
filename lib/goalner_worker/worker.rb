@@ -6,6 +6,7 @@ require_relative "api"
 require_relative "child"
 require_relative "config"
 require_relative "console"
+require_relative "context_readers"
 require_relative "git"
 require_relative "local_state"
 require_relative "merge"
@@ -81,6 +82,10 @@ module GoalnerWorker
       @given_up = []
       @undiscarded = []
       @detached = []
+      # Reads the context of every run from Claude Code's output, and keeps
+      # the windows it learns while the worker runs (spec agent-worker,
+      # "Context readings from the run" and "Window of a model").
+      @context_reader = ContextReaders::ClaudeCode.new
     end
 
     def run
@@ -561,6 +566,7 @@ module GoalnerWorker
         log = File.join(@home, "log", "agents", @agent_id.to_s, "#{request['id']}.jsonl")
         @console.event("#{resuming ? 'Continuing' : 'Starting'} session #{session} for the #{request['kind']} request #{request['id']} " \
           "of #{change['name']} in #{workspace['path']}")
+        @context_reader.start_run
         child = Child.new(command, env: run_env(change), chdir: workspace["path"], log:, on_line: ->(line) { watch(line) }).start
         @state.record_run(child.pid)
         @last_report = nil
@@ -617,11 +623,17 @@ module GoalnerWorker
         true
       end
 
-      # Shows a line of the run's output, and keeps what its result says. A
-      # status line (compacting, and done compacting) asks for a take at once.
+      # Shows a line of the run's output, sends the reading of the run's
+      # context it gives, if any, with the request's output (spec
+      # agent-worker, "Send context readings"), and keeps what its result
+      # says. A status line (compacting, and done compacting) asks for a take
+      # at once.
       def watch(line)
         @console.run_line(line)
         message = JSON.parse(line)
+        if (reading = @context_reader.read(message)) && (request_id = @console.request_id)
+          @output&.reading(request_id, reading)
+        end
         @last_report = [ message["subtype"], message["result"] ].compact.join(": ") if message["type"] == "result"
         @take_now = true if message["type"] == "system" && message["subtype"] == "status"
       rescue JSON::ParserError

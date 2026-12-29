@@ -162,7 +162,7 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
 
     log = Rails.root.join("log/agents", agent_id.to_s, "12.jsonl")
     lines = File.readlines(log).map { |line| JSON.parse(line) }
-    assert_equal %w[system assistant user assistant user result], lines.map { |line| line["type"] }
+    assert_equal %w[system assistant user assistant assistant user result], lines.map { |line| line["type"] }
     output = output_of(pid)
     assert_match(/^\[\d\d:\d\d:\d\d\] Starting session #{SESSION} for the explore request 12 of export-csv/, output)
     assert_match(/^  Working on request 12\.$/, output)

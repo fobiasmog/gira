@@ -9,6 +9,7 @@ import NewChangeDialog from "../components/changes/NewChangeDialog.vue"
 import PhasePill, { phaseName } from "../components/changes/PhasePill.vue"
 import WaitingMarker from "../components/changes/WaitingMarker.vue"
 import WorkingMarker from "../components/changes/WorkingMarker.vue"
+import ContextMeter from "../components/changes/ContextMeter.vue"
 import type { Change, ChangePhase, Id, TaskCard } from "../api/types.ts"
 import { agentAtWork, phaseGroups, refresher } from "../composables/changes.ts"
 import { useBoardMove } from "../composables/useBoardMove.ts"
@@ -211,6 +212,8 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
                   >{{ change.name }}</RouterLink>
                 </h3>
                 <WorkingMarker v-if="workAtHand.has(change.id)" :work="workAtHand.get(change.id)!" />
+                <!-- The agent's current context (spec web-client, "Context on the changes screen"). -->
+                <ContextMeter v-if="change.agent?.on && change.agent.context" :reading="change.agent.context" :blocked="Boolean(change.agent.blocked_at)" compact />
                 <WaitingMarker v-if="change.waiting_for_people" />
                 <span class="small muted">{{ tc("changes.total", change.task_counts.total) }}</span>
                 <button

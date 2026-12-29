@@ -220,11 +220,13 @@ class OpenapiExamplesContract < OpenapiContractTest
     assert_equal({ "request" => nil }, response.parsed_body)
 
     ChangeRequest.ask!(change: @change, kind: "explore", by: users(:two), comment: "Go")
-    ChangeRequest.take!(project: @project, agent: fish.user).finish!(by: fish.user, outcome: "done", comment: "Questions")
+    explore = ChangeRequest.take!(project: @project, agent: fish.user)
+    add_reading(explore, tokens: 96_400, window: 1_000_000)
+    explore.finish!(by: fish.user, outcome: "done", comment: "Questions")
     @change.reload.release_agent!(by: users(:two))
     ChangeRequest.ask!(change: @change, kind: "propose", by: users(:two))
     heron = create_agent(@project, name: "Heron").user
-    ChangeRequest.take!(project: @project, agent: heron)
+    add_reading(ChangeRequest.take!(project: @project, agent: heron), tokens: 41_200, window: nil, effort: "high")
     Change.block_for_full_context!(project: @project, agent: heron)
     @project.project_changes.create!(name: "add-tags", agent: fish.user)
 
@@ -232,6 +234,8 @@ class OpenapiExamplesContract < OpenapiContractTest
     assert_response :success
     assert_equal %w[request request phase request release request request block], response.parsed_body["history"].map { |entry| entry["kind"] }
     assert response.parsed_body.dig("agent", "blocked_at").present?
+    assert_equal [ 41_200, nil, "high" ], response.parsed_body.dig("agent", "context").values_at("tokens", "window", "effort")
+    assert_equal [ 96_400 ], response.parsed_body["history"].filter_map { |entry| entry.dig("context", "tokens") }
 
     get api_project_changes_path(@project), headers: token
     assert_response :success
@@ -343,6 +347,11 @@ class OpenapiExamplesContract < OpenapiContractTest
   end
 
   private
+    def add_reading(request, tokens:, window:, effort: nil)
+      request.add_output!(stream: "aaaaaaaa-1111-4111-8111-111111111111", lines: [],
+        readings: [ { seq: 1, read_at: Time.current, provider: "anthropic", model: "claude-opus-5-5", effort:, tokens:, window: } ])
+    end
+
     def token
       bearer(TOKEN)
     end

@@ -268,6 +268,21 @@ export interface ChangeAgent {
   blocked_at: Timestamp | null
   session_id: string | null
   missing_clone: { runner: string } | null
+  // The agent's current context: its latest reading since it was put on the
+  // change, or null (spec context-usage, "Current context of a change").
+  context: ContextReading | null
+}
+
+// How full an agent's context was after one model turn (spec context-usage,
+// "Context readings"), alike for every provider. window: the model's context
+// window in tokens; null while the worker does not know it yet.
+export interface ContextReading {
+  provider: string
+  model: string
+  effort: string | null
+  tokens: number
+  window: number | null
+  read_at: Timestamp
 }
 
 // One line of a change's history: a phase move, an import with the files it
@@ -286,6 +301,8 @@ export interface ChangeEvent {
   step: RequestKind | null
   state: "asked" | "taken" | "done" | "failed" | "cancelled" | null
   merge: { target_branch: string; strategy: MergeStrategy; commit: string | null; reason: MergeFailureReason | null } | null
+  // For a request that is done or failed, its last context reading.
+  context: ContextReading | null
   created_at: Timestamp
 }
 

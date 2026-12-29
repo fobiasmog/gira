@@ -1,7 +1,8 @@
 require "application_system_test_case"
 
-# Spec web-client, "Change page", "Requests on the change page" and "Log
-# tab"; spec markdown-content, "One feature set for editing and display" and
+# Spec web-client, "Change page", "Requests on the change page", "Log tab",
+# "Context meter on the change page", "Details of the context meter",
+# "Context meter states" and "Context in the history lines"; spec markdown-content, "One feature set for editing and display" and
 # "Markdown shown without editing"; add-change-run-log design.md, decision 7.
 class ChangePageTest < ApplicationSystemTestCase
   TASKS = "## 1. Export\n\n- [ ] 1.1 Add the endpoint\n- [ ] 1.2 Add the button\n"
@@ -841,6 +842,103 @@ class ChangePageTest < ApplicationSystemTestCase
       assert_selector "[role=status]", text: "The context of Fish is full. The change is blocked until you release Fish."
       assert_button "Release Fish"
     end
+  end
+
+  # Context meter (context-window-tracking design.md, decision 7)
+
+  # A reading of request's context, as Fish's worker sends it.
+  def add_reading(request, tokens:, window: 1_000_000, at: Time.current, effort: nil)
+    seq = request.context_readings.count + 1
+    request.add_output!(stream: STREAM, lines: [],
+      readings: [ { seq:, read_at: at, provider: "anthropic", model: "claude-opus-5-5", effort:, tokens:, window: } ])
+  end
+
+  def implementing(name = "export-csv")
+    ask(@project.project_changes.create!(name:, phase: "proposed"), "implement")
+    ChangeRequest.take!(project: @project, agent: @fish)
+  end
+
+  def meter = within(request_area) { find("[data-testid=context-meter]") }
+
+  test "context meter, agent at work: a bar filled to 28%, with 277k / 1M · 28% and the model" do
+    add_reading(implementing, tokens: 277_113)
+    visit_change("export-csv")
+
+    assert_equal [ "meter", "0", "1000000", "277113", "277k / 1M · 28%" ], %w[role aria-valuemin aria-valuemax aria-valuenow aria-valuetext].map { |name| meter[name] }
+    assert_equal [ "277k / 1M · 28%", "claude-opus-5-5" ], [ meter.find(".context-meter__text", visible: :all).text, meter.find(".context-meter__model", visible: :all).text ]
+    assert_match(/inline-size: 28%/, meter.find(".context-meter__fill", visible: :all)[:style])
+  end
+
+  test "context meter, no reading yet: none" do
+    implementing
+    visit_change("export-csv")
+
+    within(request_area) do
+      assert_selector "[role=status]", text: "Fish has been working on it since"
+      assert_no_selector "[data-testid=context-meter]"
+    end
+  end
+
+  test "context meter, agent released: the meter goes with the agent" do
+    add_reading(implementing, tokens: 277_113)
+    visit_change("export-csv")
+    within(request_area) { assert_selector "[role=meter]" }
+
+    click_button "Release Fish"
+
+    within(request_area) do
+      assert_field "Agent", with: ""
+      assert_no_selector "[data-testid=context-meter]"
+    end
+  end
+
+  test "context meter, tooltip: provider, model, that no effort was reported, the exact tokens and window, and when" do
+    add_reading(implementing, tokens: 277_113, at: 2.minutes.ago)
+    visit_change("export-csv")
+
+    expected = "anthropic · claude-opus-5-5 · effort: not reported · 277,113 of 1,000,000 tokens · 2 minutes ago"
+    assert_equal [ expected, expected ], [ meter[:title], meter["aria-label"] ]
+  end
+
+  test "context meter, window not known: 41k tokens and no bar" do
+    add_reading(implementing, tokens: 41_200, window: nil, effort: "high")
+    visit_change("export-csv")
+
+    assert_match(/\A41k tokens/, meter.text)
+    assert_nil meter[:role]
+    assert_no_selector "[data-testid=context-meter] .context-meter__track", visible: :all
+    assert_match(/effort: high · 41,200 tokens, window not known yet/, meter[:title])
+  end
+
+  test "context meter, near the limit: 830k / 1M · 83% in the warning colour" do
+    add_reading(implementing, tokens: 830_000)
+    visit_change("export-csv")
+
+    assert_equal "830k / 1M · 83%", meter["aria-valuetext"]
+    assert_includes meter[:class], "context-meter--warning"
+    assert_equal "rgba(138, 83, 0, 1)", meter.find(".context-meter__text", visible: :all).native.css_value("color")
+  end
+
+  test "context meter, blocked: a full bar in the danger colour that says full" do
+    add_reading(implementing, tokens: 900_000)
+    Change.block_for_full_context!(project: @project, agent: @fish)
+    visit_change("export-csv")
+
+    assert_equal [ "900k / 1M · full", "1000000" ], [ meter["aria-valuetext"], meter["aria-valuenow"] ]
+    assert_includes meter[:class], "context-meter--full"
+    assert_match(/inline-size: 100%/, meter.find(".context-meter__fill", visible: :all)[:style])
+    assert_equal "rgba(179, 38, 30, 1)", meter.find(".context-meter__fill", visible: :all).native.css_value("background-color")
+  end
+
+  test "context in the history: Fish finished exploring · 96k / 1M (10%)" do
+    change = @project.project_changes.create!(name: "export-csv")
+    ask(change, "explore")
+    request = ChangeRequest.take!(project: @project, agent: @fish)
+    add_reading(request, tokens: 96_400)
+    request.finish!(by: @fish, outcome: "done", comment: "Archived tasks too?")
+    visit_change("export-csv")
+
+    within(thread) { assert_selector ".thread-event", text: "Fish (agent) finished exploring · 96k / 1M (10%)" }
   end
 
   test "agent picks it up: without reloading, the page shows Fish working, then Fish's questions and no open request" do

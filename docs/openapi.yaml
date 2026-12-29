@@ -2398,10 +2398,40 @@ components:
         is true) to pick for the change, or `null` for any free agent.
         Refused while an agent is on the change.
 
+    ContextReading:
+      type: object
+      additionalProperties: false
+      required: [provider, model, effort, tokens, window, read_at]
+      description: |
+        How full the agent's context was after one model turn, as its worker
+        read it from the run. Readings of every LLM provider have this shape.
+      properties:
+        provider:
+          type: string
+          description: Who runs the model, such as `anthropic`.
+        model:
+          type: string
+          description: The model of the turn, such as `claude-opus-5-5`.
+        effort:
+          type: [string, "null"]
+          description: The effort the run reported, such as `high`; `null` when it reported none.
+        tokens:
+          type: integer
+          minimum: 0
+          description: The tokens in the context at that turn.
+        window:
+          type: [integer, "null"]
+          minimum: 1
+          description: The model's context window in tokens; `null` while the worker does not know it yet.
+        read_at:
+          type: string
+          format: date-time
+          description: When the turn was read.
+
     ChangeAgent:
       type: object
       additionalProperties: false
-      required: [user, "on", since, blocked_at, session_id, missing_clone]
+      required: [user, "on", since, blocked_at, session_id, missing_clone, context]
       properties:
         user:
           $ref: "#/components/schemas/UserCard"
@@ -2452,6 +2482,14 @@ components:
                 runner:
                   type: string
                   description: The runner's name.
+            - type: "null"
+        context:
+          description: |
+            The agent's current context: the latest reading of the requests
+            it took on the change since it was last put on it (`since`).
+            `null` before its first reading, and while it is only picked.
+          oneOf:
+            - $ref: "#/components/schemas/ContextReading"
             - type: "null"
 
     RequestFields:
@@ -2709,7 +2747,7 @@ components:
     ChangeEvent:
       type: object
       additionalProperties: false
-      required: [kind, actor, phase, paths, agent, step, state, merge, created_at]
+      required: [kind, actor, phase, paths, agent, step, state, merge, context, created_at]
       properties:
         kind:
           type: string
@@ -2764,6 +2802,14 @@ components:
                   oneOf:
                     - $ref: "#/components/schemas/MergeFailureReason"
                     - type: "null"
+            - type: "null"
+        context:
+          description: |
+            For a request that is done or failed, its last context reading:
+            how full the agent's context was when it finished. `null` for the
+            other kinds and states, and for a request without readings.
+          oneOf:
+            - $ref: "#/components/schemas/ContextReading"
             - type: "null"
         created_at:
           type: string

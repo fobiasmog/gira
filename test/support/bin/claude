@@ -16,7 +16,10 @@
 #   $FAKE_CLAUDE_DIR/hook.json, then hangs.
 #
 # Every call runs git status and reads app/models/change.rb first, as tool
-# calls with their results.
+# calls with their results, in two turns of claude-opus-5-5 with their
+# usage: the turns of call n, counted from 0, hold 40,000 + 10,000 n tokens
+# and 5,000 more, the second turn in two messages; its result names the
+# model's window, 1,000,000.
 #
 # Like Claude Code, it keeps a transcript under $CLAUDE_CONFIG_DIR/projects,
 # refuses --session-id for a session that has one, and writes stream-json.
@@ -56,11 +59,19 @@ File.open(transcript, "a") { |file| file.puts JSON.generate(prompt:) }
 
 request = JSON.parse(prompt[/```json\n(.*?)\n```/m, 1])
 emit = ->(message) { $stdout.puts JSON.generate(message); $stdout.flush }
-result = ->(error, text) { emit.(type: "result", subtype: error ? "error_during_execution" : "success", is_error: error, result: text, duration_ms: 61_000, total_cost_usd: 0.25) }
-emit.(type: "system", subtype: "init", session_id: session, mcp_servers: [ { name: "goalner", status: "connected" } ])
-emit.(type: "assistant", message: { content: [ { type: "text", text: "Working on request #{request['id']}." }, { type: "tool_use", id: "toolu_bash", name: "Bash", input: { command: "git status" } } ] })
+result = lambda do |error, text|
+  emit.(type: "result", subtype: error ? "error_during_execution" : "success", is_error: error, result: text, duration_ms: 61_000, total_cost_usd: 0.25,
+    modelUsage: { "claude-opus-5-5" => { contextWindow: 1_000_000 } })
+end
+turn = lambda do |number, content|
+  usage = { input_tokens: 2, cache_creation_input_tokens: 998, cache_read_input_tokens: 39_000 + (10_000 * index) + (5_000 * (number - 1)), output_tokens: 20 }
+  emit.(type: "assistant", parent_tool_use_id: nil, message: { id: "msg_#{index}_#{number}", model: "claude-opus-5-5", usage:, content: })
+end
+emit.(type: "system", subtype: "init", session_id: session, model: "claude-opus-5-5", effort: nil, mcp_servers: [ { name: "goalner", status: "connected" } ])
+turn.(1, [ { type: "text", text: "Working on request #{request['id']}." }, { type: "tool_use", id: "toolu_bash", name: "Bash", input: { command: "git status" } } ])
 emit.(type: "user", message: { role: "user", content: [ { type: "tool_result", tool_use_id: "toolu_bash", content: "On branch main\nnothing to commit, working tree clean", is_error: false } ] })
-emit.(type: "assistant", message: { content: [ { type: "tool_use", id: "toolu_read", name: "Read", input: { file_path: "app/models/change.rb" } } ] })
+turn.(2, [ { type: "text", text: "Reading the model." } ])
+turn.(2, [ { type: "tool_use", id: "toolu_read", name: "Read", input: { file_path: "app/models/change.rb" } } ])
 emit.(type: "user", message: { role: "user", content: [ { type: "tool_result", tool_use_id: "toolu_read", content: [ { type: "text", text: "1\tclass Change < ApplicationRecord\n2\tend" } ] } ] })
 
 hang = lambda do

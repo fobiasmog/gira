@@ -1,7 +1,8 @@
 require "application_system_test_case"
 
 # Spec web-client, "Accessibility baseline": every screen's controls have
-# accessible names.
+# accessible names. Spec web-client, "Details of the context meter": every
+# context meter has one too.
 class AccessibilityTest < ApplicationSystemTestCase
   # Problems on the current page: controls without an accessible name, and
   # images without alt text. Includes controls inside closed menus and dialogs.
@@ -22,6 +23,9 @@ class AccessibilityTest < ApplicationSystemTestCase
       }
       for (const el of document.querySelectorAll("#app dialog")) {
         if (!named(el)) problems.push(`unnamed dialog: ${describe(el)}`)
+      }
+      for (const el of document.querySelectorAll("#app [role=meter]")) {
+        if (!named(el) || !el.getAttribute("aria-valuetext")) problems.push(`unnamed meter: ${describe(el)}`)
       }
       return problems
     })()
@@ -54,7 +58,8 @@ class AccessibilityTest < ApplicationSystemTestCase
       lines: [ { seq: 1, text: "[10:00:00] Starting session for the explore request 1 of fix-login, in a workspace with a long path " + "x" * 120 },
                { seq: 2, text: "  → Bash: bin/rails test #{(1..30).map { |index| "test/models/model_#{index}_test.rb" }.join(' ')}", call_id: "toolu_long" },
                { seq: 3, text: "          && echo done", call_id: "toolu_long" } ],
-      results: [ { call_id: "toolu_long", text: "#{'F' * 400}\n#{(1..300).map { |index| "line #{index} of the test run" }.join("\n")}", error: true, cut: false } ])
+      results: [ { call_id: "toolu_long", text: "#{'F' * 400}\n#{(1..300).map { |index| "line #{index} of the test run" }.join("\n")}", error: true, cut: false } ],
+      readings: [ { seq: 1, read_at: Time.current, provider: "anthropic", model: "claude-opus-5-5-with-a-long-model-name", effort: "high", tokens: 830_000, window: 1_000_000 } ])
     explore.finish!(by: agent.user, outcome: "done", comment: "Explored.")
     create_agent(@project, name: "Deleted agent").delete!
   end
@@ -100,6 +105,9 @@ class AccessibilityTest < ApplicationSystemTestCase
     click_button "Show tasks of add-labels"
     assert_text "Accessible task"
     problems += evaluate_script(PROBLEMS).map { |problem| "Changes screen with tasks shown: #{problem}" }
+    assert_selector "[role=meter]", count: 1
+    visit "#{base}/changes/fix-login"
+    assert_selector ".change-request [role=meter]", count: 1
 
     assert_empty problems
   end
@@ -123,6 +131,24 @@ class AccessibilityTest < ApplicationSystemTestCase
     assert_selector ".change-log__result pre", text: "line 300 of the test run"
     widths = evaluate_script("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
     assert_operator widths.first, :<=, widths.last, "the Log tab with a long command and a long result open scrolls sideways"
+  ensure
+    page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
+  end
+
+  # Spec web-client, "Context meter on the change page" and "Context on the
+  # changes screen": the meters fit a phone's width.
+  test "the context meters at phone width: neither the change page nor the changes screen scrolls sideways" do
+    sign_in @user.email_address, "correct horse battery"
+    page.driver.browser.execute_cdp("Emulation.setDeviceMetricsOverride", width: 375, height: 800, deviceScaleFactor: 1, mobile: true)
+    base = "/app/projects/#{@project.id}"
+
+    { "#{base}/changes/fix-login" => ".change-request [role=meter]", "#{base}/changes" => ".change__header [role=meter]" }.each do |path, meter|
+      visit path
+      assert_selector meter, text: "83%"
+      widths = evaluate_script("[window.innerWidth, document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+      assert_equal 375, widths.first
+      assert_operator widths.second, :<=, widths.last, "#{path} scrolls sideways with a context meter"
+    end
   ensure
     page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
   end

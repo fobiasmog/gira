@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_220000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_090000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -223,6 +223,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_220000) do
     t.index ["change_id"], name: "index_comments_on_change_id"
     t.index ["task_id"], name: "index_comments_on_task_id"
     t.check_constraint "num_nonnulls(task_id, change_id) = 1", name: "comments_task_or_change"
+  end
+
+  create_table "context_readings", force: :cascade do |t|
+    t.bigint "change_request_id", null: false
+    t.bigint "change_id", null: false
+    t.uuid "stream", null: false
+    t.integer "seq", null: false
+    t.datetime "read_at", null: false
+    t.string "provider", limit: 50, null: false
+    t.string "model", limit: 200, null: false
+    t.string "effort", limit: 50
+    t.integer "tokens", null: false
+    t.integer "window_tokens"
+    t.datetime "created_at", null: false
+    t.index ["change_id", "read_at", "id"], name: "index_context_readings_by_change"
+    t.index ["change_request_id", "read_at", "id"], name: "index_context_readings_latest"
+    t.index ["change_request_id", "stream", "seq"], name: "index_context_readings_unique", unique: true
+    t.check_constraint "seq > 0", name: "context_readings_seq"
+    t.check_constraint "tokens >= 0", name: "context_readings_tokens"
+    t.check_constraint "window_tokens IS NULL OR window_tokens > 0", name: "context_readings_window"
   end
 
   create_table "invitations", force: :cascade do |t|
@@ -629,6 +649,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_220000) do
   add_foreign_key "comments", "changes"
   add_foreign_key "comments", "tasks"
   add_foreign_key "comments", "users", column: "author_id"
+  add_foreign_key "context_readings", "change_requests", on_delete: :cascade
+  add_foreign_key "context_readings", "changes", on_delete: :cascade
   add_foreign_key "invitations", "projects"
   add_foreign_key "invitations", "users", column: "inviter_id"
   add_foreign_key "labels", "projects"

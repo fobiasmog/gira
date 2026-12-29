@@ -55,6 +55,25 @@ export function formatNumber(lang: Language, value: number): string {
   return cached(`number:${lang}`, () => new Intl.NumberFormat(lang)).format(value)
 }
 
+// A count of tokens, short (spec web-client, "Context meter on the change
+// page"): "277k" and "1M" in English, as Claude Code writes them, and
+// "277 тыс." and "1 млн" in Russian.
+export function formatTokens(lang: Language, value: number): string {
+  const text = cached(`compact:${lang}`, () => new Intl.NumberFormat(lang, { notation: "compact" })).format(value)
+  return lang === "en" ? text.replace(/K$/, "k") : text
+}
+
+// "now", "2 minutes ago", "3 hours ago" within a day of now; otherwise the
+// date and time.
+export function formatTimeAgo(lang: Language, value: string | Date, now = new Date()): string {
+  const seconds = Math.round((new Date(value).getTime() - now.getTime()) / 1000)
+  const relative = cached(`ago:${lang}`, () => new Intl.RelativeTimeFormat(lang, { numeric: "auto" }))
+  if (Math.abs(seconds) < 60) return relative.format(0, "second")
+  if (Math.abs(seconds) < 3600) return relative.format(Math.trunc(seconds / 60), "minute")
+  if (Math.abs(seconds) < 86_400) return relative.format(Math.trunc(seconds / 3600), "hour")
+  return formatDateTime(lang, value)
+}
+
 export function pluralize(lang: Language, count: number, forms: Plural): string {
   const rule = cached(`plural:${lang}`, () => new Intl.PluralRules(lang)).select(count)
   return (forms[rule] ?? forms.other).replaceAll("{count}", formatNumber(lang, count))

@@ -300,6 +300,16 @@ field goes with the request as its comment.
   agent goes on with its other changes. Release the agent from the blocked
   change and ask for the step again; the next agent continues from the
   change's files, cards, commits and thread.
+- While an agent is on a change, the page shows how full its **context** is,
+  beside the request and agent: a bar with the tokens, the model's window and
+  the share, such as "277k / 1M · 28%", and the model. Point at it for the
+  provider, the effort, the exact tokens and when the agent's worker read
+  them. The bar is purple, turns amber from 80%, and is full and red with
+  "full" once the change is blocked. Until the worker knows the model's
+  window, it shows only the tokens. The changes screen shows the same meter,
+  short, in the change's header, and each finished request's line in the
+  thread ends with the context it finished at. A new stint on the change, or
+  a release, starts the meter over.
 
 While a change has an open request, its page reloads itself every 10 seconds.
 Requests, releases and blocks appear in the change's history.
@@ -728,6 +738,19 @@ which may hold anything the agent read or printed: only the run tokens and the
 runner's secret are hidden, as `[run token]` and `[runner secret]`. Results
 live on Goalner's disk under `storage/tool_results/` (see DEPLOYMENT.md for
 backing it up). Runs from before tool results show their calls as plain lines.
+
+The worker also reads how full the agent's context is after every turn of the
+run, and sends it with the request's output, never printing it. From Claude
+Code's stream-json it takes, for each turn of the run's own conversation (not
+of its subagents), the model and the turn's input, cache-creation and
+cache-read tokens; the effort comes from the run's `init` message, when it
+names one. Claude Code names a model's context window only when a run ends, so
+the worker remembers it for later runs, and sends the run's last reading again
+with it when it was not known yet. Each reading names its provider
+(`anthropic`), model and effort, so Goalner keeps readings of any provider
+alike, up to 5,000 per request. The change page and the changes screen show
+the latest one of the agent's current stint as a meter (see "Requests and
+the agent pool").
 
 Whatever interrupts a run, the same request continues in the same session:
 
