@@ -1,8 +1,8 @@
 import { mock, test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, canResolve, mergeOpen, mergeStatus, mergeStrategy, nextStep, PHASE_GROUP_ORDER, phaseGroups, refresher,
-  sessionRunning, statusLine, threadEntries, typedChangeName, unfinished,
+  agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, canResolve, changeSteps, mergeOpen, mergeStatus, mergeStrategy, nextStep, PAGE_STEPS,
+  PHASE_GROUP_ORDER, phaseGroups, refresher, sessionRunning, statusLine, stepUnderWay, threadEntries, typedChangeName, unfinished, type StepView,
 } from "./changes.ts"
 import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, Merge, MergeFailureReason, MergeState, ProjectAgent, UserCard } from "../api/types.ts"
 
@@ -237,6 +237,92 @@ test("no agent at work: offline, not listed, blocked, or with no request it took
   assert.equal(agentAtWork({ id: 3, request: request({}), agent: on }, online), null, "its request is waiting")
   assert.equal(agentAtWork({ id: 3, request: request({}), agent: null }, online), null, "waiting for any free agent")
   assert.equal(agentAtWork({ id: 3, request: null, agent: on }, online), null, "on the change with no request")
+})
+
+// Steps of a change (spec web-client, "Steps on the change page" and "Steps
+// under way on the change page").
+
+const working = (step: ChangeRequest["kind"]) => ({ agent: fish, step })
+const marks = (steps: StepView[]) => steps.map((each) => `${each.step}:${each.mark}`)
+const shown = (steps: StepView[]) => steps.filter((each) => each.underWay || each.working).map((each) => ({ step: each.step, underWay: each.underWay, working: each.working }))
+const open = (phase: ChangePhase) => ({ phase, archived_at: null })
+const archived = (phase: ChangePhase) => ({ phase, archived_at: "2026-12-20T12:00:00Z" })
+
+test("the steps: the phases, then Archived", () => {
+  assert.deepEqual(PAGE_STEPS, ["idea", "exploring", "proposed", "implementing", "done", "archived"])
+})
+
+test("the steps of an open change: those before its phase passed, its phase current, the rest neither, and no spinner", () => {
+  const steps = changeSteps(open("exploring"), null)
+
+  assert.deepEqual(marks(steps), ["idea:passed", "exploring:current", "proposed:none", "implementing:none", "done:none", "archived:none"])
+  assert.deepEqual(shown(steps), [])
+})
+
+test("the steps of an archived change: Archived current, and the steps it never reached neither", () => {
+  assert.deepEqual(marks(changeSteps(archived("done"), null)),
+    ["idea:passed", "exploring:passed", "proposed:passed", "implementing:passed", "done:passed", "archived:current"], "archived in Done")
+  assert.deepEqual(marks(changeSteps(archived("proposed"), null)),
+    ["idea:passed", "exploring:passed", "proposed:passed", "implementing:none", "done:none", "archived:current"], "archived in Proposed")
+  assert.deepEqual(shown(changeSteps(archived("done"), working("archive"))), [], "no spinner on an archived change")
+})
+
+test("writing the proposal of a change in Exploring or Idea: Proposed current, read as Proposing, with the spinner", () => {
+  const exploring = changeSteps(open("exploring"), working("propose"))
+  assert.deepEqual(marks(exploring), ["idea:passed", "exploring:passed", "proposed:current", "implementing:none", "done:none", "archived:none"])
+  assert.deepEqual(shown(exploring), [{ step: "proposed", underWay: "proposing", working: true }])
+
+  const idea = changeSteps(open("idea"), working("propose"))
+  assert.deepEqual(marks(idea), ["idea:passed", "exploring:none", "proposed:current", "implementing:none", "done:none", "archived:none"])
+  assert.deepEqual(shown(idea), [{ step: "proposed", underWay: "proposing", working: true }])
+})
+
+test("writing the proposal again in Proposed: Proposed current, read as Proposed, with the spinner", () => {
+  const steps = changeSteps(open("proposed"), working("propose"))
+
+  assert.equal(stepUnderWay(open("proposed"), working("propose")), null)
+  assert.deepEqual(marks(steps), ["idea:passed", "exploring:passed", "proposed:current", "implementing:none", "done:none", "archived:none"])
+  assert.deepEqual(shown(steps), [{ step: "proposed", underWay: null, working: true }])
+})
+
+test("archiving: Archived current, read as Archiving, with the spinner, and the steps the change skipped neither", () => {
+  const done = changeSteps(open("done"), working("archive"))
+  assert.deepEqual(marks(done), ["idea:passed", "exploring:passed", "proposed:passed", "implementing:passed", "done:passed", "archived:current"])
+  assert.deepEqual(shown(done), [{ step: "archived", underWay: "archiving", working: true }])
+
+  const proposed = changeSteps(open("proposed"), working("archive"))
+  assert.deepEqual(marks(proposed), ["idea:passed", "exploring:passed", "proposed:passed", "implementing:none", "done:none", "archived:current"])
+  assert.deepEqual(shown(proposed), [{ step: "archived", underWay: "archiving", working: true }])
+})
+
+test("exploring, implementing and replying: the phase current, with its own name and the spinner", () => {
+  assert.deepEqual(shown(changeSteps(open("exploring"), working("explore"))), [{ step: "exploring", underWay: null, working: true }])
+  assert.deepEqual(shown(changeSteps(open("implementing"), working("implement"))), [{ step: "implementing", underWay: null, working: true }])
+  assert.deepEqual(marks(changeSteps(open("implementing"), working("implement"))),
+    ["idea:passed", "exploring:passed", "proposed:passed", "implementing:current", "done:none", "archived:none"])
+  assert.deepEqual(shown(changeSteps(open("proposed"), working("reply"))), [{ step: "proposed", underWay: null, working: true }])
+})
+
+test("no agent at work, as for a waiting request, an offline agent or a blocked change: the phase current, and no step under way or spinner", () => {
+  const on = agentOf({ on: true })
+  const online = new Map([[fish.id, listed({ online: true })]])
+  const offline = new Map([[fish.id, listed({ online: false })]])
+  const propose = request({ kind: "propose", change: { id: 3, name: "export-csv", phase: "exploring" } })
+  const taken = { ...propose, state: "taken" as const, taken_by: fish, taken_at: "2026-12-20T12:00:00Z" }
+  const blocked = agentOf({ on: true, blocked_at: "2026-12-20T12:05:00Z" })
+  const nobody = [
+    agentAtWork({ id: 3, request: propose, agent: on }, online),
+    agentAtWork({ id: 3, request: taken, agent: on }, offline),
+    agentAtWork({ id: 3, request: taken, agent: blocked }, online),
+  ]
+
+  for (const work of nobody) {
+    assert.equal(stepUnderWay(open("exploring"), work), null)
+    assert.deepEqual(marks(changeSteps(open("exploring"), work)), marks(changeSteps(open("exploring"), null)))
+    assert.deepEqual(shown(changeSteps(open("exploring"), work)), [])
+  }
+  assert.deepEqual(shown(changeSteps(open("exploring"), agentAtWork({ id: 3, request: taken, agent: on }, online))),
+    [{ step: "proposed", underWay: "proposing", working: true }], "the same request, taken by an online agent")
 })
 
 test("a comment asks for a reply on an open change past Idea with no open request", () => {

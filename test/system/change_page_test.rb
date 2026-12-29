@@ -169,6 +169,162 @@ class ChangePageTest < ApplicationSystemTestCase
     assert_text "1 of 1 cards done"
   end
 
+  # Steps on the change page; Steps under way on the change page
+  # (more-verbose-working-status design.md, decisions 2 to 4)
+
+  # The steps as they read, marks and the spinner's hidden name included.
+  def step_texts = within(steps) { all("li").map { |step| step.text.squish } }
+
+  def assert_steps(*expected) = assert_equal(expected, step_texts)
+
+  # The spinner on the current step, in white, named for the agent and the step.
+  def assert_working_step(text)
+    within(steps) do
+      assert_selector "li[aria-current=step] .working-marker.working-marker--inverse[title='#{text}']", count: 1
+      assert_selector ".working-marker", count: 1
+    end
+  end
+
+  def assert_no_working_step = within(steps) { assert_no_selector ".working-marker", visible: :all }
+
+  def ring_animation = evaluate_script("getComputedStyle(document.querySelector('.phase-steps .working-marker__ring')).animationName")
+
+  # kind asked for on change and taken by Fish, who checks in as it takes it.
+  def take_step(change, kind)
+    ask(change, kind)
+    ChangeRequest.take!(project: @project, agent: @fish).tap { |request| assert_equal change, request.change }
+  end
+
+  def after_refresh(&) = using_wait_time(15, &)
+
+  test "open change: Idea passed, Exploring current, and Proposed to Archived neither" do
+    @project.project_changes.create!(name: "export-csv", phase: "exploring")
+    visit_change("export-csv")
+
+    assert_steps "Idea (passed)", "Exploring (current)", "Proposed", "Implementing", "Done", "Archived"
+    assert_no_working_step
+  end
+
+  test "archived change: Idea to Done passed, and Archived current" do
+    change = done_change("fix-login", workspace: false).tap { |done| done.archive!(by: @user) }
+    visit_change(change.id)
+
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposed (passed)", "Implementing (passed)", "Done (passed)", "Archived (current)"
+  end
+
+  test "archived before it was done: Idea to Proposed passed, Implementing and Done neither, and Archived current" do
+    change = @project.project_changes.create!(name: "old-idea", phase: "proposed").tap { |old| old.archive!(by: @user) }
+    visit_change(change.id)
+
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposed (passed)", "Implementing", "Done", "Archived (current)"
+  end
+
+  test "reopened from the page: without reloading, Idea to Implementing passed, Done current and Archived neither" do
+    change = ready_change.tap { |ready| ready.archive!(by: @user) }
+    visit_change(change.id)
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposed (passed)", "Implementing (passed)", "Done (passed)", "Archived (current)"
+
+    click_button "Reopen"
+
+    assert_button "Archive only"
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposed (passed)", "Implementing (passed)", "Done (current)", "Archived"
+  end
+
+  test "writing the proposal: Idea and Exploring passed, and Proposing current with the spinner" do
+    take_step(@project.project_changes.create!(name: "export-csv", phase: "exploring"), "propose")
+    visit_change("export-csv")
+
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposing (current) Fish is working: writing the proposal", "Implementing", "Done", "Archived"
+    assert_working_step "Fish is working: writing the proposal"
+    assert_not_equal "none", ring_animation
+  end
+
+  test "proposal written: without reloading, Proposed current and no spinner" do
+    request = take_step(@project.project_changes.create!(name: "export-csv", phase: "exploring"), "propose")
+    visit_change("export-csv")
+    assert_working_step "Fish is working: writing the proposal"
+
+    import(proposal: PROPOSAL)
+    request.finish!(by: @fish, outcome: "done", comment: "The proposal is written.")
+
+    after_refresh { within(steps) { assert_selector "li[aria-current=step]", text: /\AProposed\s+\(current\)\z/ } }
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposed (current)", "Implementing", "Done", "Archived"
+    assert_no_working_step
+  end
+
+  test "archiving: Idea to Done passed, and Archiving current with the spinner" do
+    take_step(done_change("fix-login", workspace: false), "archive")
+    visit_change("fix-login")
+
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposed (passed)", "Implementing (passed)", "Done (passed)",
+      "Archiving (current) Fish is working: archiving and syncing specs"
+    assert_working_step "Fish is working: archiving and syncing specs"
+  end
+
+  test "archiving before it was done: Idea to Proposed passed, Implementing and Done neither, and Archiving current" do
+    take_step(@project.project_changes.create!(name: "old-idea", phase: "proposed"), "archive")
+    visit_change("old-idea")
+
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposed (passed)", "Implementing", "Done",
+      "Archiving (current) Fish is working: archiving and syncing specs"
+  end
+
+  test "implementing: Implementing current with its name and the spinner" do
+    take_step(@project.project_changes.create!(name: "export-csv", phase: "proposed"), "implement")
+    visit_change("export-csv")
+
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposed (passed)", "Implementing (current) Fish is working: implementing", "Done", "Archived"
+    assert_working_step "Fish is working: implementing"
+  end
+
+  test "replying: Proposed current with its name and the spinner" do
+    export = put_on(@project.project_changes.create!(name: "export-csv", phase: "proposed"), @fish)
+    export.ask_reply_after(export.comments.create!(author: @user, body: "No archived tasks, please."))
+    assert_equal export, ChangeRequest.take!(project: @project, agent: @fish).change
+    visit_change("export-csv")
+
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposed (current) Fish is working: replying", "Implementing", "Done", "Archived"
+    assert_working_step "Fish is working: replying"
+  end
+
+  test "request still waiting: Exploring current, no Proposing and no spinner" do
+    ask(@project.project_changes.create!(name: "export-csv", phase: "exploring"), "propose")
+    visit_change("export-csv")
+
+    assert_steps "Idea (passed)", "Exploring (current)", "Proposed", "Implementing", "Done", "Archived"
+    assert_no_working_step
+  end
+
+  test "worker stopped: Done current, no Archiving and no spinner, though the request is still taken" do
+    request = take_step(done_change("fix-login", workspace: false), "archive")
+    check_in(@fish, at: 10.minutes.ago)
+    visit_change("fix-login")
+
+    assert_steps "Idea (passed)", "Exploring (passed)", "Proposed (passed)", "Implementing (passed)", "Done (current)", "Archived"
+    assert_no_working_step
+    assert_equal "taken", request.reload.state
+  end
+
+  test "blocked change: Exploring current and no spinner" do
+    take_step(@project.project_changes.create!(name: "export-csv", phase: "exploring"), "propose")
+    assert Change.block_for_full_context!(project: @project, agent: @fish)
+    visit_change("export-csv")
+
+    assert_steps "Idea (passed)", "Exploring (current)", "Proposed", "Implementing", "Done", "Archived"
+    assert_no_working_step
+  end
+
+  test "reduced motion: the spinner on Implementing with the same name, not turning" do
+    take_step(@project.project_changes.create!(name: "export-csv", phase: "proposed"), "implement")
+    page.driver.browser.execute_cdp("Emulation.setEmulatedMedia", features: [ { name: "prefers-reduced-motion", value: "reduce" } ])
+    visit_change("export-csv")
+
+    assert_working_step "Fish is working: implementing"
+    assert_equal "none", ring_animation
+  ensure
+    page.driver.browser.execute_cdp("Emulation.setEmulatedMedia", features: [])
+  end
+
   # Idea
 
   test "edit the idea of a change in Idea" do

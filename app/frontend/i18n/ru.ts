@@ -292,6 +292,7 @@ export const ru: Messages = {
     working: "{name} за работой: {step}",
     phase: "Фаза: {phase}",
     phases: { idea: "Идея", exploring: "Исследование", proposed: "Предложено", implementing: "Реализация", done: "Готово" },
+    underWay: { proposing: "Предлагается", archiving: "Архивация" },
     changeCount: { one: "{count} изменение", few: "{count} изменения", many: "{count} изменений", other: "{count} изменения" },
     agent: "Агент",
     agentHint: "Агент, который будет работать над изменением. Выбор пока ничего не запрашивает.",
@@ -309,6 +310,7 @@ export const ru: Messages = {
   },
   changePage: {
     phases: "Фазы",
+    archivedStep: "В архиве",
     passed: "пройдена",
     current: "текущая",
     progress: "Готово карточек: {done} из {total}",

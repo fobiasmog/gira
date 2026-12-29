@@ -10,12 +10,14 @@ export function phaseName(phase: ChangePhase): string {
 
 <script setup lang="ts">
 // A change's phase as a small outlined tag (spec web-client, "Board change
-// tabs", "Board change summary" and "Changes screen").
-defineProps<{ phase: ChangePhase }>()
+// tabs", "Board change summary" and "Changes screen"). label replaces the
+// phase's name, as a board tab does with the step under way ("Steps under way
+// on the board tabs").
+defineProps<{ phase: ChangePhase; label?: string }>()
 </script>
 
 <template>
-  <span class="phase-pill" :data-phase="phase">{{ phaseName(phase) }}</span>
+  <span class="phase-pill" :data-phase="phase">{{ label ?? phaseName(phase) }}</span>
 </template>
 
 <style scoped>

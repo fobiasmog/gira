@@ -158,6 +158,104 @@ class ChangesTest < ApplicationSystemTestCase
     assert_match(/Waiting for you/, export_tab[:textContent])
   end
 
+  # Steps under way on the board tabs (more-verbose-working-status design.md,
+  # decision 7)
+
+  def tab_of(name) = find("[role=tab]", text: name)
+
+  # The tab shows label where its phase goes, and the spinner named text, or none.
+  def assert_tab(name, label, working: nil)
+    within(tab_of(name)) do
+      assert_selector ".phase-pill", exact_text: label
+      if working
+        assert_selector ".working-marker[title='#{working}']", count: 1
+        assert_selector ".working-marker .visually-hidden", text: working, visible: :all
+      else
+        assert_no_selector ".working-marker", visible: :all
+      end
+    end
+  end
+
+  test "step under way: the tab of a change whose proposal is written reads Proposing with the spinner, and another tab its phase" do
+    export = create_change("export-csv").tap { |change| change.update!(phase: "exploring") }
+    travel(-1.minute) { create_change("add-labels") }.update!(phase: "implementing")
+    take(export, "propose", fish)
+    visit_board
+
+    assert_tab "export-csv", "Proposing", working: "Fish is working: writing the proposal"
+    assert_tab "add-labels", "Implementing"
+  end
+
+  test "agent at work: the tab shows Implementing and the spinner" do
+    take(in_phase("add-labels", "proposed"), "implement", fish)
+    visit_board
+
+    assert_tab "add-labels", "Implementing", working: "Fish is working: implementing"
+  end
+
+  test "archiving: the tab of a change in Done reads Archiving with the spinner" do
+    login = create_change("fix-login")
+    task("Card", change: login, status: :goal_done)
+    login.update!(phase: "implementing")
+    take(login, "archive", fish)
+    visit_board
+
+    assert_tab "fix-login", "Archiving", working: "Fish is working: archiving and syncing specs"
+  end
+
+  test "request still waiting: the tab shows Exploring and no spinner" do
+    export = create_change("export-csv").tap { |change| change.update!(phase: "exploring") }
+    ChangeRequest.ask!(change: export, kind: "propose", by: @user)
+    visit_board
+
+    assert_tab "export-csv", "Exploring"
+  end
+
+  # Board tabs kept up to date (more-verbose-working-status design.md,
+  # decisions 5 and 6)
+
+  test "proposal written: within 10 seconds, without reloading, the tab shows Proposed and no spinner" do
+    export = create_change("export-csv").tap { |change| change.update!(phase: "exploring") }
+    request = take(export, "propose", fish)
+    visit_board("/changes/export-csv")
+    assert_tab "export-csv", "Proposing", working: "Fish is working: writing the proposal"
+    mark_page
+
+    import("export-csv", "## 1. Export\n\n- [ ] 1.1 Add the endpoint\n")
+    request.finish!(by: fish, outcome: "done", comment: "The proposal is written.")
+
+    after_refresh { assert_tab "export-csv", "Proposed" }
+    assert_same_page
+  end
+
+  test "question asked: within 10 seconds, the tab of another change shows the waiting marker and no spinner" do
+    export = create_change("export-csv")
+    travel(-1.minute) { create_change("add-labels") }
+    request = take(export, "explore", fish)
+    visit_board("/changes/add-labels")
+    assert_tab "export-csv", "Exploring", working: "Fish is working: exploring"
+
+    request.finish!(by: fish, outcome: "done", comment: "Should archived tasks go into the file?")
+
+    after_refresh { within(tab_of("export-csv")) { assert_selector ".waiting-marker" } }
+    assert_tab "export-csv", "Exploring"
+  end
+
+  test "change created elsewhere: the row of tabs stays as it was, and shows the change once the board is loaded again" do
+    labels = create_change("add-labels")
+    visit_board("/changes/add-labels")
+    assert_tab "add-labels", "Idea"
+
+    travel(1.minute) { create_change("fix-login") }
+    labels.update!(phase: "exploring")
+
+    after_refresh { assert_tab "add-labels", "Exploring" }
+    assert_equal [ "add-labels" ], all("[role=tab] .ellipsis").map(&:text)
+
+    visit_board("/changes/add-labels")
+    assert_equal [ "fix-login", "add-labels" ], all("[role=tab] .ellipsis").map(&:text)
+  end
+
   test "add a task to a change's board: it belongs to that change" do
     labels = create_change("add-labels")
     visit_board("/changes/add-labels")

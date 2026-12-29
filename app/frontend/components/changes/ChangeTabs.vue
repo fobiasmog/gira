@@ -3,16 +3,19 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import AppIcon from "../ui/AppIcon.vue"
 import PhasePill from "./PhasePill.vue"
 import WaitingMarker from "./WaitingMarker.vue"
-import type { Change, ChangePhase, ChangeReference } from "../../api/types.ts"
+import WorkingMarker from "./WorkingMarker.vue"
+import type { Change, ChangePhase, ChangeReference, Id, ProjectAgent } from "../../api/types.ts"
+import { agentAtWork, stepUnderWay, type WorkAtHand } from "../../composables/changes.ts"
 import { boardLocation, type BoardLayout } from "../../router/routes.ts"
 import type { BoardTab } from "../../stores/board.ts"
 import { t } from "../../i18n/index.ts"
 
-// The board's tabs (spec web-client, "Board change tabs"): one per open
-// change, newest first, then "New change". Each tab shows its change's phase
-// and whether it is waiting for people. Each tab is a link, so the address
-// names the tab; as in any tab list, the arrow keys move between tabs and
-// Enter or Space opens one.
+// The board's tabs (spec web-client, "Board change tabs" and "Steps under way
+// on the board tabs"): one per open change, newest first, then "New change".
+// Each tab shows its change's phase, or the step under way instead, whether
+// it is waiting for people, and a spinner while an agent works on it. Each
+// tab is a link, so the address names the tab; as in any tab list, the arrow
+// keys move between tabs and Enter or Space opens one.
 const props = defineProps<{
   projectId: number
   layout: BoardLayout
@@ -20,6 +23,8 @@ const props = defineProps<{
   // The change shown.
   shown: ChangeReference
   panelId: string
+  // The project's active agents with their states, by id.
+  agents: Map<Id, ProjectAgent>
 }>()
 const emit = defineEmits<{ new: [] }>()
 
@@ -29,17 +34,26 @@ interface Tab {
   tab: BoardTab
   selected: boolean
   phase: ChangePhase
+  // The step under way, shown in place of the phase.
+  underWay: string | undefined
   waiting: boolean
+  work: WorkAtHand | null
 }
 
-const tabs = computed<Tab[]>(() => props.changes.map((change) => ({
-  id: changeTabId(change),
-  label: change.name,
-  tab: { kind: "change", name: change.name },
-  selected: props.shown.id === change.id,
-  phase: change.phase,
-  waiting: change.waiting_for_people,
-})))
+const tabs = computed<Tab[]>(() => props.changes.map((change) => {
+  const work = agentAtWork(change, props.agents)
+  const underWay = stepUnderWay(change, work)
+  return {
+    id: changeTabId(change),
+    label: change.name,
+    tab: { kind: "change", name: change.name },
+    selected: props.shown.id === change.id,
+    phase: change.phase,
+    underWay: underWay ? t(`changes.underWay.${underWay}`) : undefined,
+    waiting: change.waiting_for_people,
+    work,
+  }
+}))
 
 // While tabs are hidden past the end of the row, the row fades into "New
 // change"; scrolled to its end, nothing fades over the last tab.
@@ -104,7 +118,8 @@ export function changeTabId(change: ChangeReference): string {
       >
         <span class="ellipsis">{{ tab.label }}</span>
         <WaitingMarker v-if="tab.waiting" />
-        <PhasePill :phase="tab.phase" />
+        <WorkingMarker v-if="tab.work" :work="tab.work" />
+        <PhasePill :phase="tab.phase" :label="tab.underWay" />
       </RouterLink>
     </div>
     <!-- An action, not a tab, styled as one at the end of the row. -->

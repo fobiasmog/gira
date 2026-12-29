@@ -1,5 +1,6 @@
-import type {
-  AskableKind, Change, ChangeDetail, ChangeEvent, ChangePhase, Column, Comment, Id, MergeStrategy, ProjectAgent, RequestKind, TaskCard, UserCard,
+import {
+  CHANGE_PHASES, type AskableKind, type Change, type ChangeDetail, type ChangeEvent, type ChangePhase, type Column, type Comment, type Id, type MergeStrategy,
+  type ProjectAgent, type RequestKind, type TaskCard, type UserCard,
 } from "../api/types.ts"
 
 // How far a change has come: its cards in the done column, of all its cards.
@@ -217,6 +218,60 @@ export function agentAtWork(change: Pick<Change, "id" | "request" | "agent">, ag
   const line = statusLine(change, agents)
   if (line?.key !== "working" || !change.request || !agents.get(line.agent.id)?.online) return null
   return { agent: line.agent, step: change.request.kind }
+}
+
+// The steps of a change as its page shows them (spec web-client, "Steps on
+// the change page"): its phases, then Archived.
+export const PAGE_STEPS = [...CHANGE_PHASES, "archived"] as const
+export type PageStep = (typeof PAGE_STEPS)[number]
+
+// A step an agent does that no phase names until it is done (spec
+// web-client, "Steps under way on the change page"; more-verbose-working-status
+// design.md, decision 1): writing the proposal of a change in Idea or
+// Exploring, and archiving a change. A change already in Proposed whose
+// proposal is written again is in that step already. work: the agent at
+// work on the change, from agentAtWork, so a waiting request, a blocked
+// change and an offline agent give none.
+export type StepUnderWay = "proposing" | "archiving"
+
+export function stepUnderWay(change: Pick<Change, "phase">, work: WorkAtHand | null): StepUnderWay | null {
+  if (work?.step === "propose" && (change.phase === "idea" || change.phase === "exploring")) return "proposing"
+  if (work?.step === "archive") return "archiving"
+  return null
+}
+
+// A step on the change page: passed, current or neither; the step under way
+// it reads as, if it is the current one; and whether it carries the spinner.
+export type StepMark = "passed" | "current" | "none"
+
+export interface StepView {
+  step: PageStep
+  mark: StepMark
+  underWay: StepUnderWay | null
+  working: boolean
+}
+
+// The current step is Archived once the change is archived, the step under
+// way while there is one, and the change's phase otherwise. A step before
+// it is passed if the change reached it, so the steps between the phase and
+// a step under way are neither (more-verbose-working-status design.md,
+// decision 2). The current step of an open change carries the spinner while
+// an agent works on the change.
+export function changeSteps(change: Pick<Change, "phase" | "archived_at">, work: WorkAtHand | null): StepView[] {
+  const open = change.archived_at === null
+  const underWay = open ? stepUnderWay(change, work) : null
+  const current: PageStep = !open || underWay === "archiving" ? "archived" : underWay === "proposing" ? "proposed" : change.phase
+  const currentIndex = PAGE_STEPS.indexOf(current)
+  const phaseIndex = PAGE_STEPS.indexOf(change.phase)
+  return PAGE_STEPS.map((step, index) => {
+    const isCurrent = index === currentIndex
+    return {
+      step,
+      mark: isCurrent ? "current" : index < currentIndex && index <= phaseIndex ? "passed" : "none",
+      underWay: isCurrent ? underWay : null,
+      working: isCurrent && open && work !== null,
+    }
+  })
 }
 
 // Whether the agent's worker is running its session now (spec web-client,

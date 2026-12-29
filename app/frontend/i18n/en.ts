@@ -301,6 +301,7 @@ export const en = {
     working: "{name} is working: {step}",
     phase: "Phase: {phase}",
     phases: { idea: "Idea", exploring: "Exploring", proposed: "Proposed", implementing: "Implementing", done: "Done" },
+    underWay: { proposing: "Proposing", archiving: "Archiving" },
     changeCount: { one: "{count} change", other: "{count} changes" },
     agent: "Agent",
     agentHint: "The agent that will work on the change. Picking it asks for nothing yet.",
@@ -318,6 +319,7 @@ export const en = {
   },
   changePage: {
     phases: "Phases",
+    archivedStep: "Archived",
     passed: "passed",
     current: "current",
     progress: "{done} of {total} cards done",

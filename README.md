@@ -235,16 +235,23 @@ and attachments as task comments (`listChangeComments`,
 there. While the newest comment of the thread was written by an agent, the
 change is **waiting for you**: its board tab and its header on the Changes
 screen show a dot. While an agent is working on a change, its header on the
-Changes screen shows a spinner that names the agent and the step; the spinner
-goes away when the agent finishes, or when it has not checked in for a few
-minutes. The change's **history** records every phase move and
+Changes screen and its board tab show a spinner that names the agent and the
+step; the spinner goes away when the agent finishes, or when it has not
+checked in for a few seconds. While the agent writes the proposal or archives
+the change, the board tab reads **Proposing** or **Archiving** in place of
+the phase. The change's **history** records every phase move and
 import with who made it and when, and its page shows these lines among the
 comments.
 
 Every change has a page, opened with **Open the change** in the board summary
-and from its name on the Changes screen: its phases, its open request and its agent,
+and from its name on the Changes screen: its steps, its open request and its agent,
 the button for its next step, its idea, its thread, and the OpenSpec files of
-its last import, each shown formatted or as its source.
+its last import, each shown formatted or as its source. The steps are the
+phases and then **Archived**, which is the current step once the change is
+archived. While an agent works on the change, its current step carries a
+spinner, and two steps that no phase names show while they run: the current
+step reads **Proposing** while the agent writes the proposal, and
+**Archiving** while it archives the change.
 
 ### Requests and the agent pool
 

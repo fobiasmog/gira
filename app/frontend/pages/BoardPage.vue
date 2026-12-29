@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue"
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
 import { storeToRefs } from "pinia"
 import { useRouter } from "vue-router"
 import AppIcon from "../components/ui/AppIcon.vue"
@@ -9,6 +9,7 @@ import ChangeTabs, { changeTabId } from "../components/changes/ChangeTabs.vue"
 import ChangeSummary from "../components/changes/ChangeSummary.vue"
 import NewChangeDialog from "../components/changes/NewChangeDialog.vue"
 import type { Change } from "../api/types.ts"
+import { refresher } from "../composables/changes.ts"
 import { useDragSort, type DragMove } from "../composables/useDragSort.ts"
 import { useBoardMove } from "../composables/useBoardMove.ts"
 import { useKeyboardMoves } from "../composables/useKeyboardMoves.ts"
@@ -19,7 +20,9 @@ import { useUiStore } from "../stores/ui.ts"
 import { t } from "../i18n/index.ts"
 
 // The board of one open change, picked from a row of tabs (spec web-client,
-// "Board change tabs" and "Board change summary").
+// "Board change tabs", "Steps under way on the board tabs", "Board tabs kept
+// up to date" and "Board change summary"). While a change's board is shown,
+// its tabs follow their changes and the agents.
 const props = defineProps<{ projectId: number; layout: BoardLayout; tab: BoardTab }>()
 const router = useRouter()
 const board = useBoardStore()
@@ -67,6 +70,13 @@ watch(() => [props.projectId, JSON.stringify(props.tab)] as const, async ([id], 
   loaded.value = board.projectId === id && (taken === true || change.value !== null)
 }, { immediate: true })
 
+// The tabs' refresh, while a change's board is shown and the page is visible.
+// Failures are quiet: the next turn tries again (more-verbose-working-status
+// design.md, decision 6).
+const tabRefresh = refresher(() => board.refreshTabs(props.projectId).catch(() => {}))
+watch(() => loaded.value && change.value !== null, (shown) => tabRefresh.set(shown), { immediate: true })
+onBeforeUnmount(() => tabRefresh.set(false))
+
 // Without an open change there is no board: the changes are shown instead
 // (spec web-client, "Board addresses without a board").
 watch(() => loaded.value && change.value === null, async (none) => {
@@ -111,6 +121,7 @@ async function showCreated(created: Change) {
         :changes="changes"
         :shown="change"
         :panel-id="panelId"
+        :agents="board.agents"
         @new="creatingChange = true"
       />
     </div>

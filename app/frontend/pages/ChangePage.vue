@@ -12,6 +12,7 @@ import CommentForm from "../components/task/CommentForm.vue"
 import ArchiveChangeDialog from "../components/changes/ArchiveChangeDialog.vue"
 import { phaseName } from "../components/changes/PhasePill.vue"
 import WaitingMarker from "../components/changes/WaitingMarker.vue"
+import WorkingMarker from "../components/changes/WorkingMarker.vue"
 import ChangeWorkspace from "../components/changes/ChangeWorkspace.vue"
 import ChangeLog from "../components/changes/ChangeLog.vue"
 import ChangeMerge from "../components/changes/ChangeMerge.vue"
@@ -21,10 +22,10 @@ import { changesApi, type ChangeFields } from "../api/changes.ts"
 import { activeAgents, agentsApi } from "../api/agents.ts"
 import { tasksApi } from "../api/tasks.ts"
 import { ApiError } from "../api/client.ts"
-import { CHANGE_PHASES, type ChangeDetail, type ChangeEvent, type Comment, type MergeStrategy, type ProjectAgent } from "../api/types.ts"
+import { type ChangeDetail, type ChangeEvent, type Comment, type MergeStrategy, type ProjectAgent } from "../api/types.ts"
 import {
-  asksForReply, boardProgress, canAskStep, mergeOpen, nextStep, refresher, sessionRunning, statusLine, threadEntries, unfinished,
-  type MergeChoice, type ThreadOrder,
+  agentAtWork, asksForReply, boardProgress, canAskStep, changeSteps, mergeOpen, nextStep, refresher, sessionRunning, statusLine, threadEntries, unfinished,
+  type MergeChoice, type StepView, type ThreadOrder,
 } from "../composables/changes.ts"
 import { boardLocation, changeLocation } from "../router/routes.ts"
 import { OTHER_TAB, useBoardStore } from "../stores/board.ts"
@@ -35,13 +36,16 @@ import { personName } from "../i18n/people.ts"
 import { formatDate, formatDateTime } from "../i18n/format.ts"
 
 // A change's page (spec web-client, "Change page" and "Requests on the
-// change page"): its phases, its open request and agent with their actions,
-// the button for the next step, and one panel with three tabs: Thread (its
-// idea, and its thread with its history), OpenSpec (the files of its last
-// import) and Log (the output of its requests). Phases move with the steps
-// agents take, and through the API; the page offers no phase menu. While a
-// request is open the page reloads the change, its thread and the agents. An
-// archived change's page is read-only, but may offer to reopen it.
+// change page"): its steps from Idea to Archived, the current one carrying a
+// spinner while an agent works on the change ("Steps on the change page" and
+// "Steps under way on the change page"), its open request and agent with
+// their actions, the button for the next step, and one panel with three
+// tabs: Thread (its idea, and its thread with its history), OpenSpec (the
+// files of its last import) and Log (the output of its requests). Phases
+// move with the steps agents take, and through the API; the page offers no
+// phase menu. While a request is open the page reloads the change, its
+// thread and the agents. An archived change's page is read-only, but may
+// offer to reopen it.
 const props = defineProps<{ projectId: number; changeRef: string }>()
 const route = useRoute()
 const router = useRouter()
@@ -106,13 +110,6 @@ async function load([projectId, changeRef]: readonly [number, string]) {
 const isOpen = computed(() => change.value?.archived_at === null)
 const progress = computed(() => boardProgress(board.columns, change.value?.cards ?? []))
 
-// Idea, Exploring, Proposed, Implementing and Done: those before the
-// current one are passed.
-const steps = computed(() => {
-  const current = CHANGE_PHASES.indexOf(change.value?.phase ?? "idea")
-  return CHANGE_PHASES.map((phase, index) => ({ phase, passed: index < current, current: index === current }))
-})
-
 // The board's tabs follow the phase, the waiting marker, the request and the agent.
 function syncBoard(detail: ChangeDetail) {
   if (board.projectId !== props.projectId) return
@@ -152,6 +149,17 @@ const sessionRunBy = computed(() => {
   const current = change.value
   return current?.agent && sessionRunning(current) ? current.agent.user.name : null
 })
+
+// Idea to Done, then Archived: the current one, those passed, and the
+// spinner while an agent works on the change, by the changes screen's rule
+// (more-verbose-working-status design.md, decisions 2 and 3).
+const work = computed(() => (change.value ? agentAtWork(change.value, agentsById.value) : null))
+const steps = computed(() => (change.value ? changeSteps(change.value, work.value) : []))
+
+function stepLabel({ step, underWay }: StepView): string {
+  if (underWay) return t(`changes.underWay.${underWay}`)
+  return step === "archived" ? t("changePage.archivedStep") : phaseName(step)
+}
 
 const replyNote = computed(() => {
   const detail = change.value
@@ -547,15 +555,16 @@ async function cancelMerge() {
         <ol role="list" class="phase-steps" :aria-label="t('changePage.phases')">
           <li
             v-for="step in steps"
-            :key="step.phase"
+            :key="step.step"
             class="phase-steps__step"
-            :class="{ 'phase-steps__step--passed': step.passed, 'phase-steps__step--current': step.current }"
-            :aria-current="step.current ? 'step' : undefined"
+            :class="{ 'phase-steps__step--passed': step.mark === 'passed', 'phase-steps__step--current': step.mark === 'current' }"
+            :aria-current="step.mark === 'current' ? 'step' : undefined"
           >
-            <AppIcon v-if="step.passed" name="check_circle" :size="14" />
-            {{ phaseName(step.phase) }}
-            <span v-if="step.passed" class="visually-hidden">({{ t("changePage.passed") }})</span>
-            <span v-if="step.current" class="visually-hidden">({{ t("changePage.current") }})</span>
+            <AppIcon v-if="step.mark === 'passed'" name="check_circle" :size="14" />
+            {{ stepLabel(step) }}
+            <span v-if="step.mark === 'passed'" class="visually-hidden">({{ t("changePage.passed") }})</span>
+            <span v-if="step.mark === 'current'" class="visually-hidden">({{ t("changePage.current") }})</span>
+            <WorkingMarker v-if="step.working && work" :work="work" inverse />
           </li>
         </ol>
         <p class="small muted change-header__meta">

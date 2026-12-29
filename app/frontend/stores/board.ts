@@ -1,13 +1,15 @@
 import { defineStore } from "pinia"
 import { computed, ref } from "vue"
+import { activeAgents, agentsApi } from "../api/agents.ts"
 import { ApiError } from "../api/client.ts"
 import { changesApi } from "../api/changes.ts"
 import { tasksApi, type NewTask } from "../api/tasks.ts"
 import { columnsApi } from "../api/columns.ts"
-import type { Board, Change, ChangeDetail, ChangeReference, Column, Id, Label, TaskCard, UserCard } from "../api/types.ts"
+import type { Board, Change, ChangeDetail, ChangeReference, Column, Id, Label, ProjectAgent, TaskCard, UserCard } from "../api/types.ts"
 import { useProjectsStore } from "./projects.ts"
 
 const byPosition = (a: { position: number | null }, b: { position: number | null }) => (a.position ?? 0) - (b.position ?? 0)
+const agentsById = (agents: ProjectAgent[]) => new Map(activeAgents(agents).map((agent) => [agent.id, agent]))
 
 // Moves an item within or between ordered lists and renumbers positions from
 // 0, as the server does. toIndex is the item's index in the destination list
@@ -46,7 +48,8 @@ export function onBoard(card: Pick<TaskCard, "parent_id" | "archived_at" | "chan
 
 // The board of one project and one change (or of the tasks in no change):
 // columns in order and the root tasks on them (see onBoard), the members and
-// labels cards refer to, and the project's open changes for the tabs.
+// labels cards refer to, and the project's open changes and agents for the
+// tabs.
 export const useBoardStore = defineStore("board", () => {
   const projectId = ref<Id | null>(null)
   const columns = ref<Column[]>([])
@@ -58,6 +61,11 @@ export const useBoardStore = defineStore("board", () => {
   const changes = ref<Change[]>([])
   // The name of a change the address asked for that is not open.
   const missingChange = ref<string | null>(null)
+  // The project's active agents with their states, by id: whether one is
+  // online tells a tab's spinner from a request left behind (spec web-client,
+  // "Steps under way on the board tabs"; more-verbose-working-status
+  // design.md, decision 5).
+  const agents = ref(new Map<Id, ProjectAgent>())
 
   const tasksByColumn = computed(() => {
     const groups = new Map<Id, TaskCard[]>(columns.value.map((column) => [column.id, []]))
@@ -93,18 +101,20 @@ export const useBoardStore = defineStore("board", () => {
 
   // A named change takes one request. The default tab, or a change that is
   // not open, takes the board of the tasks in no change first, which lists
-  // the open changes to choose from. Resolves to whether its answer was
-  // taken: not when a later load overtook it.
+  // the open changes to choose from.
+  async function boardFor(id: Id, tab: BoardTab | OtherTab): Promise<{ board: Board; missing: string | null }> {
+    const named = tab.kind === "change" ? await changeBoard(id, tab.name) : null
+    if (named) return { board: named, missing: null }
+    const other = await tasksApi.board(id, null)
+    const resolved = resolveTab(tab, other.changes)
+    return { board: resolved.change ? await tasksApi.board(id, resolved.change.id) : other, missing: resolved.missing }
+  }
+
+  // The board, with the project's agents fetched alongside. Resolves to
+  // whether its answer was taken: not when a later load overtook it.
   async function load(id: Id, tab: BoardTab | OtherTab = DEFAULT_TAB): Promise<boolean> {
     const ticket = ++loads
-    let board = tab.kind === "change" ? await changeBoard(id, tab.name) : null
-    let missing: string | null = null
-    if (!board) {
-      const other = await tasksApi.board(id, null)
-      const resolved = resolveTab(tab, other.changes)
-      missing = resolved.missing
-      board = resolved.change ? await tasksApi.board(id, resolved.change.id) : other
-    }
+    const [{ board, missing }, listedAgents] = await Promise.all([boardFor(id, tab), agentsApi.inProject(id)])
     if (ticket !== loads) return false
     projectId.value = id
     columns.value = board.columns.sort(byPosition)
@@ -114,8 +124,34 @@ export const useBoardStore = defineStore("board", () => {
     change.value = board.change
     changes.value = board.changes
     missingChange.value = missing
+    agents.value = agentsById(listedAgents)
     useProjectsStore().upsert(board.project)
     return true
+  }
+
+  let refreshing = false
+
+  // What changed in the tabs since the last load, for the board to call while
+  // it is shown (spec web-client, "Board tabs kept up to date";
+  // more-verbose-working-status design.md, decision 5): the open changes and
+  // the agents. Each tab takes its change's fresh copy, so the row keeps its
+  // tabs and their order: a change created or archived meanwhile waits for
+  // the next load. Columns and cards are left alone. One at a time; dropped
+  // when the project changed or a load started after it began; a failure
+  // changes nothing.
+  async function refreshTabs(id: Id) {
+    if (refreshing || projectId.value !== id) return
+    refreshing = true
+    const started = loads
+    try {
+      const [open, listedAgents] = await Promise.all([changesApi.list(id, "open"), agentsApi.inProject(id)])
+      if (loads !== started || projectId.value !== id) return
+      const fresh = new Map(open.map((listed) => [listed.id, listed]))
+      changes.value = changes.value.map((tab) => fresh.get(tab.id) ?? tab)
+      agents.value = agentsById(listedAgents)
+    } finally {
+      refreshing = false
+    }
   }
 
   function snapshot() {
@@ -215,8 +251,8 @@ export const useBoardStore = defineStore("board", () => {
   }
 
   return {
-    projectId, columns, tasks, members, labels, change, changes, missingChange, tasksByColumn, memberById, labelById,
-    tasksIn, load, moveTask, moveColumn, addColumn, renameColumn, deleteColumn, createTask, createChange, archiveChange, reopenChange,
+    projectId, columns, tasks, members, labels, change, changes, missingChange, agents, tasksByColumn, memberById, labelById,
+    tasksIn, load, refreshTabs, moveTask, moveColumn, addColumn, renameColumn, deleteColumn, createTask, createChange, archiveChange, reopenChange,
     upsertCard, removeTask,
   }
 })

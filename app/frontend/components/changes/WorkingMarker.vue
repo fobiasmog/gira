@@ -4,15 +4,18 @@ import type { WorkAtHand } from "../../composables/changes.ts"
 import { workingText } from "./requestTexts.ts"
 
 // An agent working on a change now (spec web-client, "Agent at work on the
-// changes screen"): a turning ring, named "Fish is working: implementing"
+// changes screen", "Steps under way on the change page" and "Steps under way
+// on the board tabs"): a turning ring, named "Fish is working: implementing"
 // for assistive technology and in its tooltip. With reduced motion the ring
-// stays and does not turn.
-const props = defineProps<{ work: WorkAtHand }>()
+// stays and does not turn. Inverse draws it in white, for the filled
+// current step of the change page (more-verbose-working-status design.md,
+// decision 4).
+const props = defineProps<{ work: WorkAtHand; inverse?: boolean }>()
 const text = computed(() => workingText(props.work))
 </script>
 
 <template>
-  <span class="working-marker" :title="text">
+  <span class="working-marker" :class="{ 'working-marker--inverse': inverse }" :title="text">
     <span class="working-marker__ring" aria-hidden="true" />
     <span class="visually-hidden">{{ text }}</span>
   </span>
@@ -29,6 +32,14 @@ const text = computed(() => workingText(props.work))
   border-block-start-color: var(--color-primary);
   border-radius: 50%;
   animation: working-marker-turn 1s linear infinite;
+}
+
+/* On the primary colour: a white arc on a translucent white track. */
+.working-marker--inverse .working-marker__ring {
+  inline-size: 12px;
+  block-size: 12px;
+  border-color: rgb(255 255 255 / 40%);
+  border-block-start-color: #fff;
 }
 
 @keyframes working-marker-turn {
