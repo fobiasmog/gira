@@ -1,9 +1,11 @@
 require "test_helper"
 
 # Spec change-merges, "Ask for a merge", "Nothing left to merge", "Merges that
-# cannot be done" and "Cancel a merge"; merge-to-main-button design.md,
+# cannot be done", "Cancel a merge", "Resolve the conflicts of a merge" and
+# "Conflicts that cannot be resolved"; merge-to-main-button design.md,
 # decision 2; change-final-step-buttons design.md, decision 2;
-# merge-conflict-agent-communications design.md, decision 2. goal: one
+# merge-conflict-agent-communications design.md, decision 2;
+# bug-with-conflicts-resolving design.md, decision 2. goal: one
 # (owner, "Bob") and two.
 class Api::Projects::Changes::MergesControllerTest < ActionDispatch::IntegrationTest
   setup do
@@ -175,6 +177,103 @@ class Api::Projects::Changes::MergesControllerTest < ActionDispatch::Integration
     cancel merge
     assert_response :not_found
     assert_equal [ "waiting" ], @change.merges.pluck(:state)
+  end
+
+  # Resolve the conflicts of a merge
+
+  def resolve(merge, headers: {}, comment: "Please resolve the conflicts.")
+    post resolution_api_project_merge_path(@project, merge), params: { comment: }, headers:, as: :json
+  end
+
+  # The latest merge of the change, failed with reason.
+  def failed_merge(reason: "conflict")
+    archive_specs(@change)
+    ChangeMerge.ask!(change: @change, strategy: "rebase", target_branch: "main", by: users(:one))
+    ChangeMerge.take!(runner: @laptop).finish!(outcome: "failed", reason:, files: [ "app/models/task.rb" ])
+  end
+
+  def assert_nothing_created(&) = assert_no_difference([ -> { ChangeMerge.count }, -> { ChangeRequest.count }, -> { Comment.count } ], &)
+
+  test "resolve: any member gets the waiting merge, and the comment and the reply request are there" do
+    failed = failed_merge
+    sign_in_as users(:two)
+
+    resolve failed
+
+    assert_response :created
+    body = response.parsed_body
+    assert_equal [ "main", "rebase", "waiting", "User Two", nil ],
+      [ *body.values_at("target_branch", "strategy", "state"), body.dig("requested_by", "name"), body["failure"] ]
+    assert_equal body["id"], @change.reload.latest_merge.id
+    assert_equal [ "reply", users(:two) ], [ @change.open_request.kind, @change.open_request.requested_by ]
+    assert_equal [ "Please resolve the conflicts." ], @change.comments.pluck(:body)
+  end
+
+  test "resolve with any token: 403; a stranger: 404; signed out: 401; and nothing is created" do
+    failed = failed_merge
+    tokens = [
+      AgentLease.lease!(agent: @agent, runner: @laptop).run_token_value,
+      issue_agent_token(@agent, issuer: users(:one)),
+      users(:one).api_tokens.issue(name: "CI", access: "read_write", expires_in_days: 30).tap(&:save!).value,
+      create_connection_token(users(:one)).first.value
+    ]
+
+    assert_nothing_created do
+      tokens.each do |token|
+        resolve failed, headers: bearer(token)
+        assert_response :forbidden
+      end
+      resolve failed
+      assert_response :unauthorized
+      sign_in_as users(:stranger)
+      resolve failed
+      assert_response :not_found
+    end
+  end
+
+  test "resolve, another failure: 422 that says why, and nothing is created" do
+    failed = failed_merge(reason: "uncommitted")
+    sign_in_as users(:one)
+
+    assert_nothing_created { resolve failed }
+
+    assert_response :unprocessable_content
+    assert_equal [ "Only the latest merge of a change can have its conflicts resolved, and only when it failed with a conflict" ], fields["base"]
+  end
+
+  test "resolve, asked twice: 422 for the second, and nothing more is created" do
+    failed = failed_merge
+    sign_in_as users(:one)
+    resolve failed
+    assert_response :created
+
+    assert_nothing_created { resolve failed }
+
+    assert_response :unprocessable_content
+    assert_includes fields["base"], "This change already has a merge that has not ended"
+    assert_includes fields["base"], "This change already has a request that is not finished"
+  end
+
+  test "resolve with an open request, a revoked runner or no comment: 422 that says why, and nothing is created" do
+    failed = failed_merge
+    sign_in_as users(:one)
+
+    request = @change.requests.create!(kind: "reply", requested_by: users(:one))
+    assert_nothing_created { resolve failed }
+    assert_response :unprocessable_content
+    assert_equal [ "This change already has a request that is not finished" ], fields["base"]
+    request.cancel!(by: users(:one))
+
+    [ nil, "", " " ].each do |comment|
+      assert_nothing_created { resolve failed, comment: }
+      assert_response :unprocessable_content
+      assert fields["comment"].present?
+    end
+
+    @laptop.revoke!
+    assert_nothing_created { resolve failed }
+    assert_response :unprocessable_content
+    assert_equal [ "The runner that has this change's branch was revoked" ], fields["base"]
   end
 
   # Cancel a merge

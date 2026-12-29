@@ -560,9 +560,9 @@ async function saveSquash(squash: boolean) {
   }
 }
 
-// Asks the change's agent to resolve the conflicts of the latest merge, with
-// a comment of its own: the comment field keeps its text
-// (merge-conflict-agent-communications design.md, decision 4).
+// Asks the change's agent to resolve the conflicts of the latest merge, which
+// continues after that, with a comment of its own: the comment field keeps its
+// text (bug-with-conflicts-resolving design.md, decisions 2 and 6).
 const resolving = ref(false)
 
 async function resolveConflicts() {
@@ -570,7 +570,7 @@ async function resolveConflicts() {
   if (!merge || resolving.value) return
   resolving.value = true
   try {
-    await changesApi.addComment(props.projectId, change.value!.id, resolveComment(merge), [])
+    await changesApi.resolveMerge(props.projectId, merge.id, resolveComment(merge))
     ui.toast(t("changePage.resolveAsked"))
     await reload()
   } catch (error) {
@@ -677,6 +677,7 @@ async function cancelMerge() {
       v-if="change.merge || (isOpen && change.specs_archived && change.workspace)"
       :change="change"
       :resolving="resolving"
+      :work="work"
       @merge="openMergeDialog"
       @cancel="cancelMerge"
       @resolve="resolveConflicts"

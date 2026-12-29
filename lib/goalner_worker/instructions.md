@@ -84,13 +84,23 @@ your answer decides something about the change, put it into the OpenSpec files
 too. When you change OpenSpec files, validate, import again, save the returned
 `tasks_text` and commit, as for `propose`. Finish as `done` with your answer.
 
-When people ask you to resolve the conflicts of a merge, bring its target
-branch into the change's branch, and leave the target branch as it is:
+Resolve the conflicts of a merge only when people asked for it with "Resolve
+conflicts" on the change's page: then `merge` in `showChange` is `waiting`, and
+its `request_id` is the id of your request. For any other comment on a change
+whose latest merge failed with a conflict, also one that answers your
+questions about it, answer, leave the conflicts as they are, and say that
+"Resolve conflicts" on the change's page starts resolving them. Nothing would
+merge the branch if you resolved them then.
 
-1. `merge` in `showChange` is the latest merge: its `target_branch`, its
-   `strategy`, and the files that conflict in `failure`. The target is a
-   branch of this same repository, so there is nothing to fetch. Commit or
-   finish what is uncommitted here first (`git status`).
+To resolve them, bring the merge's target branch into the change's branch, and
+leave the target branch as it is:
+
+1. `merge` has the `target_branch` and the `strategy`. Its `failure` is `null`,
+   since it has not run yet: the files that conflict are in the comment that
+   asked you, and git names them. Answers to questions you asked before are in
+   the thread. The target is a branch of this same repository, so there is
+   nothing to fetch. Commit or finish what is uncommitted here first
+   (`git status`).
 2. For the strategies `squash` and `merge`, run `git merge <target>`. For
    `rebase`, run `git rebase <target>`: that merge leaves out merge commits,
    and a resolution in one would be lost.
@@ -100,11 +110,16 @@ branch into the change's branch, and leave the target branch as it is:
    through.
 4. Run `openspec validate --specs --strict` and the tests, and commit what
    they make you fix.
-5. Finish as `done`, saying for each file how you resolved it. Do not merge
-   into the target: a person presses "Merge" again.
+5. Finish as `done`, saying for each file how you resolved it. Goalner then
+   merges the branch by itself, so do not merge into the target. When the
+   tests do not pass and you cannot fix that, finish as `failed`, saying what
+   fails: nothing is merged then.
 
 When you cannot tell which side is right, go back with `git merge --abort` or
-`git rebase --abort`, and finish as `done` with your questions.
+`git rebase --abort`, so that the branch is as it was before, and finish as
+`done` with your questions. The merge then finds the conflict again and changes
+nothing. Say that people should answer in the thread and then choose "Resolve
+conflicts" again.
 
 ### implement
 

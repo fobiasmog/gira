@@ -784,6 +784,46 @@ class ChangeRequestTest < ActiveSupport::TestCase
     assert_equal [ "propose" ], change.requests.pluck(:kind)
   end
 
+  # Spec change-merges, "Continued merges wait for their request";
+  # bug-with-conflicts-resolving design.md, decision 4.
+
+  # export-csv, whose latest merge failed with a conflict that Fish has taken
+  # the reply request to resolve: the merge that follows, and the request.
+  def resolving
+    laptop = Runner.issue(user: @member, name: "laptop").tap(&:save!)
+    change = archive_specs(create_change("export-csv", phase: "implementing"))
+    Workspace.create!(change:, runner: laptop, path: "/w/export-csv", branch: "export-csv", base_branch: "main")
+    failed = change.merges.create!(strategy: "squash", target_branch: "main", requested_by: @member, state: "failed", failure_reason: "conflict", finished_at: Time.current)
+    merge = failed.resolve!(by: @member, comment: "Please resolve the conflicts.")
+    [ laptop, merge, ChangeRequest.take!(project: @project, agent: @fish, runner: laptop) ]
+  end
+
+  test "comment while the agent resolves: the merge waits for the second reply request too" do
+    laptop, merge, request = resolving
+    request.change.comments.create!(author: @member, body: "Wait, keep our version of the task model.")
+
+    request.finish!(by: @fish, outcome: "done", comment: "Resolved.")
+
+    second = request.change.reload.open_request
+    assert_equal [ "reply", "waiting", second ], [ second.kind, second.state, merge.reload.change_request ]
+    assert_nil ChangeMerge.take!(runner: laptop)
+    ChangeRequest.take!(project: @project, agent: @fish, runner: laptop)
+    assert_nil ChangeMerge.take!(runner: laptop)
+    second.reload.finish!(by: @fish, outcome: "done", comment: "Kept ours.")
+    assert_equal merge, ChangeMerge.take!(runner: laptop)
+  end
+
+  test "comment while the agent resolves, and the request fails: the merge stays cancelled" do
+    laptop, merge, request = resolving
+    request.change.comments.create!(author: @member, body: "Wait.")
+
+    request.finish!(by: @fish, outcome: "failed", comment: "The tests fail.")
+
+    assert_equal [ "cancelled", request ], [ merge.reload.state, merge.change_request ]
+    assert_equal "waiting", request.change.reload.open_request.state
+    assert_nil ChangeMerge.take!(runner: laptop)
+  end
+
   # Waiting for people
 
   test "request open: not waiting while the request is open, whatever the newest comment" do

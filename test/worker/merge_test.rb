@@ -330,7 +330,8 @@ class MergeTest < ActiveSupport::TestCase
   end
 
   # Resolving conflicts in a run (merge-conflict-agent-communications
-  # design.md, decision 4): the steps of the instructions, by hand.
+  # design.md, decision 4; bug-with-conflicts-resolving design.md, decisions
+  # 1, 3 and 7): the steps of the instructions, by hand.
 
   # The change's worktree, with a conflict in task.rb between its second
   # commit and main.
@@ -383,6 +384,32 @@ class MergeTest < ActiveSupport::TestCase
 
     assert_equal [ "done", sha("export-csv") ], merge("rebase").then { |result| [ result.outcome, result.commit ] }
     assert_equal "one\nours and theirs\nthree\n", file("task.rb")
+  end
+
+  test "conflict left in place, as when the agent asks: the same merge fails with it again, and main and the branch are unchanged" do
+    workspace = conflicting_workspace
+    branch = sha("export-csv")
+    { "squash" => "merge", "merge" => "merge", "rebase" => "rebase" }.each do |strategy, command|
+      assert_equal "conflict", merge(strategy).reason
+
+      resolve_by(workspace, command, "main")
+      git(workspace, command, "--abort")
+
+      assert_equal [ branch, "## export-csv\n" ], [ sha("export-csv"), status(workspace) ], strategy
+      outcome = assert_unchanged { merge(strategy) }
+      assert_equal [ "failed", "conflict", [ "task.rb" ] ], [ outcome.outcome, outcome.reason, outcome.files ], strategy
+    end
+  end
+
+  test "the instructions say when to resolve conflicts: only in the request that the change's waiting merge waits for" do
+    reply = Rails.root.join("lib/goalner_worker/instructions.md").read[/^### reply$.*?(?=^### )/m].squish
+
+    assert_includes reply, 'Resolve the conflicts of a merge only when people asked for it with "Resolve conflicts"'
+    assert_includes reply, "`merge` in `showChange` is `waiting`, and its `request_id` is the id of your request"
+    assert_includes reply, "leave the conflicts as they are"
+    assert_includes reply, "Goalner then merges the branch by itself, so do not merge into the target"
+    assert_includes reply, "finish as `failed`"
+    assert_no_match(/presses "Merge"/, reply)
   end
 
   test "the instructions name both commands, and never say to merge into the target" do

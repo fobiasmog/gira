@@ -13,12 +13,17 @@
 #
 # Only people ask for merges, from a signed-in session, and only of an open
 # change whose specs are archived and that no agent is working on
-# (merge-conflict-agent-communications design.md, decision 2). Merges asked
-# for together with an archive request, when that was possible, are linked to
-# it (change_request) and wait for it: they can be taken once it is done, and
-# are cancelled when it ends in any other way (ChangeRequest#close!;
-# change-final-step-buttons design.md, decision 2). No new merge is linked to
-# a request.
+# (merge-conflict-agent-communications design.md, decision 2).
+#
+# Resolving the conflicts of a failed merge asks the agent for it and asks
+# for the merge again (#resolve!; bug-with-conflicts-resolving design.md,
+# decisions 1 and 2). That merge is linked to the agent's reply request
+# (change_request) and waits for it: it can be taken once the request is
+# done, and is cancelled when it ends in any other way
+# (ChangeRequest#close!). Merges asked for together with an archive request,
+# when that was possible, are linked to it in the same way
+# (change-final-step-buttons design.md, decision 2). No other merge is linked
+# to a request.
 #
 # Asking runs under the project's lock, as asking for a step does. Refusals
 # raise ActiveRecord::RecordInvalid with the errors on the merge.
@@ -48,8 +53,9 @@ class ChangeMerge < ApplicationRecord
   \z}x
 
   belongs_to :change
-  # The archive request the merge waits for, for a merge asked for together
-  # with one before archiving and merging were separate steps.
+  # The request the merge waits for: the reply request that resolves the
+  # conflicts of the merge before it, or the archive request it was asked for
+  # with, before archiving and merging were separate steps.
   belongs_to :change_request, optional: true
   belongs_to :requested_by, class_name: "User"
   belongs_to :cancelled_by, class_name: "User", optional: true
@@ -74,30 +80,12 @@ class ChangeMerge < ApplicationRecord
 
   # Asks to merge the branch of change into target_branch as by (spec
   # change-merges, "Ask for a merge", "Nothing left to merge" and "Merges that
-  # cannot be done"). The latest merge is read
-  # once: an open one is always the latest, and one that ends meanwhile is
-  # seen either as open or as ended. Every refusal is reported at once.
+  # cannot be done"). Every refusal is reported at once.
   def self.ask!(change:, strategy:, target_branch:, by:)
     change.project.with_lock do
       change.reload
       merge = new(change:, strategy: strategy.to_s, target_branch: target_branch.to_s, requested_by: by)
-      merge.validate
-      if change.archived?
-        merge.errors.add(:base, :archived)
-      else
-        merge.errors.add(:base, :specs_not_archived) unless change.specs_archived?
-        merge.errors.add(:base, :agent_at_work) if change.requests.taken.exists?
-      end
-      latest = change.latest_merge
-      merge.errors.add(:base, :open_merge) if latest&.unfinished?
-      merge.errors.add(:base, latest.nothing_left, branch: latest.target_branch) if latest&.nothing_left
-      if change.workspace.nil?
-        merge.errors.add(:base, :no_workspace)
-      elsif change.workspace.discarding?
-        merge.errors.add(:base, :workspace_discarding)
-      elsif change.workspace.runner.revoked?
-        merge.errors.add(:base, :runner_revoked)
-      end
+      merge.check_askable
       raise ActiveRecord::RecordInvalid, merge if merge.errors.any?
 
       merge.tap(&:save!)
@@ -108,8 +96,8 @@ class ChangeMerge < ApplicationRecord
   # design.md, decision 4), of the changes whose workspace it recorded: the
   # one it took and has not finished, as after a crash, or else the oldest
   # waiting one that can start, which is then running. One waits while an
-  # agent has taken a request of its change, or while the archive request it
-  # is linked to is open (spec change-merges, "Merges wait for the agent"). It
+  # agent has taken a request of its change, or while the request it is
+  # linked to is open (spec change-merges, "Merges wait for the agent"). It
   # needs only the branch, so its change may be archived meanwhile.
   def self.take!(runner:)
     transaction do
@@ -121,7 +109,61 @@ class ChangeMerge < ApplicationRecord
     end
   end
 
+  # Asks to resolve the conflicts of this merge as by, a person, with comment
+  # (spec change-merges, "Resolve the conflicts of a merge" and "Conflicts
+  # that cannot be resolved"; bug-with-conflicts-resolving design.md,
+  # decision 2): a reply request for the change's agent, the comment as by's,
+  # and this merge asked for again, waiting for that request, which is
+  # returned. Every refusal is reported at once, on the new merge, and
+  # creates nothing.
+  def resolve!(by:, comment:)
+    change.project.with_lock do
+      change.reload
+      request = ChangeRequest.new(change:, kind: "reply", requested_by: by)
+      posted = request.new_comment(comment, by:)
+      merge = self.class.new(change:, strategy:, target_branch:, requested_by: by, change_request: request)
+      merge.check_askable
+      merge.errors.add(:base, :no_conflict) unless conflict? && change.latest_merge == self
+      # A taken one is refused as an agent at work.
+      merge.errors.add(:base, :open_request) if change.requests.waiting.exists?
+      request.errors[:comment].each { |message| merge.errors.add(:comment, message) }
+      raise ActiveRecord::RecordInvalid, merge if merge.errors.any?
+
+      # The request first, then its comment, as the thread reads them.
+      request.save!
+      posted.save!
+      merge.tap(&:save!)
+    end
+  end
+
+  # Validates this new merge and adds an error for everything that keeps its
+  # change from being merged now. Called under the project's lock. The latest
+  # merge is read once: an open one is always the latest, and one that ends
+  # meanwhile is seen either as open or as ended.
+  def check_askable
+    validate
+    if change.archived?
+      errors.add(:base, :archived)
+    else
+      errors.add(:base, :specs_not_archived) unless change.specs_archived?
+      errors.add(:base, :agent_at_work) if change.requests.taken.exists?
+    end
+    latest = change.latest_merge
+    errors.add(:base, :open_merge) if latest&.unfinished?
+    errors.add(:base, latest.nothing_left, branch: latest.target_branch) if latest&.nothing_left
+    if change.workspace.nil?
+      errors.add(:base, :no_workspace)
+    elsif change.workspace.discarding?
+      errors.add(:base, :workspace_discarding)
+    elsif change.workspace.runner.revoked?
+      errors.add(:base, :runner_revoked)
+    end
+  end
+
   def unfinished? = OPEN_STATES.include?(state)
+
+  # Whether it failed because the branches conflict.
+  def conflict? = state == "failed" && failure_reason == "conflict"
 
   # Why nothing is left to merge of the change when this is its latest merge,
   # or nil when another can be asked for (spec change-merges, "Nothing left
@@ -165,6 +207,14 @@ class ChangeMerge < ApplicationRecord
       update!(state: "cancelled", cancelled_by: by, finished_at: Time.current) if state == "waiting"
     end
     self
+  end
+
+  # Makes a waiting merge wait for request instead of the one it is linked
+  # to. Under the row's lock, as cancelling is.
+  def wait_for!(request)
+    with_lock do
+      update!(change_request: request) if state == "waiting"
+    end
   end
 
   private

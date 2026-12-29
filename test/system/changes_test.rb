@@ -773,7 +773,7 @@ class ChangesTest < ApplicationSystemTestCase
     in_header(name) { assert_no_selector ".working-marker", visible: :all }
   end
 
-  def ring_animation = evaluate_script("getComputedStyle(document.querySelector('.working-marker__ring')).animationName")
+  def ring_animation = evaluate_script("getComputedStyle(document.querySelector('.working-marker .working-ring')).animationName")
 
   test "agent implementing: the header shows the spinner with the agent and the step, and other changes show none" do
     export = in_phase("export-csv", "proposed")

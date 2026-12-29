@@ -2,7 +2,8 @@ require "test_helper"
 
 # Spec change-merges; merge-to-main-button design.md, decisions 1 to 4;
 # merged-branch-is-showing-merge-button design.md, decisions 1 to 3;
-# merge-conflict-agent-communications design.md, decisions 2 and 3.
+# merge-conflict-agent-communications design.md, decisions 2 and 3;
+# bug-with-conflicts-resolving design.md, decisions 1 and 2.
 # goal: one ("Bob", owner) and two.
 class ChangeMergeTest < ActiveSupport::TestCase
   COMMIT = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".freeze
@@ -395,6 +396,168 @@ class ChangeMergeTest < ActiveSupport::TestCase
     @change.restart_exploring!(idea: "Another idea.", by: @member)
 
     assert_equal [ "cancelled", @member ], [ merge.reload.state, merge.cancelled_by ]
+  end
+
+  # Resolve the conflicts of a merge
+
+  RESOLVE = "Please resolve the conflicts with main.".freeze
+
+  # The latest merge of the change, asked for by the member, that failed with
+  # reason.
+  def failed_merge(reason: "conflict", **options)
+    merge = ask(ready, **options)
+    ChangeMerge.take!(runner: @laptop)
+    merge.reload.finish!(outcome: "failed", reason:, files: [ "app/models/task.rb" ])
+  end
+
+  def resolve(merge, by: users(:two), comment: RESOLVE) = merge.resolve!(by:, comment:)
+
+  # Refused with exactly the texts, and nothing is created.
+  def assert_not_resolved(merge, *texts, **options)
+    error = nil
+    assert_no_difference [ -> { ChangeMerge.count }, -> { ChangeRequest.count }, -> { Comment.count } ] do
+      error = assert_raises(ActiveRecord::RecordInvalid) { resolve(merge, **options) }
+    end
+    assert_equal texts, error.record.errors[:base]
+    error.record.errors
+  end
+
+  def take_request(agent) = ChangeRequest.take!(project: @project, agent:, runner: @laptop)
+
+  test "resolve: a reply request, the member's comment, and the same merge again, waiting for the request" do
+    failed = failed_merge(strategy: "rebase", target_branch: "release")
+
+    merge = resolve(failed)
+
+    request = @change.reload.open_request
+    assert_equal [ "reply", "waiting", users(:two) ], [ request.kind, request.state, request.requested_by ]
+    assert_equal [ [ users(:two), RESOLVE ] ], @change.comments.map { |comment| [ comment.author, comment.body ] }
+    assert_equal [ "waiting", "release", "rebase", users(:two), request ],
+      [ merge.state, merge.target_branch, merge.strategy, merge.requested_by, merge.change_request ]
+    assert_equal merge, @change.latest_merge
+    assert_equal "failed", failed.reload.state
+  end
+
+  test "conflicts resolved: the merge waits until Fish has finished, and is then done" do
+    fish = create_fish
+    merge = resolve(failed_merge)
+    assert_nil ChangeMerge.take!(runner: @laptop)
+    request = take_request(fish)
+    assert_equal merge.change_request, request
+    assert_nil ChangeMerge.take!(runner: @laptop)
+
+    request.finish!(by: fish, outcome: "done", comment: "Resolved.")
+
+    assert_equal merge, ChangeMerge.take!(runner: @laptop)
+    assert_equal "done", merge.reload.finish!(outcome: "done", commit: COMMIT).state
+    assert_not @change.reload.left_to_merge?
+  end
+
+  test "conflicts left: the merge fails with the conflict again, which can be resolved again" do
+    fish = create_fish
+    merge = resolve(failed_merge)
+    take_request(fish).finish!(by: fish, outcome: "done", comment: "Which side is right?")
+    ChangeMerge.take!(runner: @laptop).finish!(outcome: "failed", reason: "conflict", files: [ "README.md" ])
+
+    assert_equal [ "failed", [ "README.md" ] ], [ merge.reload.state, merge.failure_files ]
+    assert_equal "waiting", resolve(merge).state
+  end
+
+  test "ordinary comment after a conflict: a reply request, and no merge" do
+    @change.update!(phase: "implementing")
+    failed = failed_merge
+
+    @change.ask_reply_after(@change.comments.create!(author: @member, body: "Keep our version of the task model."))
+
+    assert_equal "reply", @change.reload.open_request.kind
+    assert_equal [ failed ], @change.merges.to_a
+  end
+
+  # Conflicts that cannot be resolved
+
+  test "other failure: refused, and nothing is created" do
+    english = "Only the latest merge of a change can have its conflicts resolved, and only when it failed with a conflict"
+    russian = "Разрешить конфликты можно только у последнего слияния изменения и только если оно не удалось из-за конфликта"
+    merge = failed_merge(reason: "uncommitted")
+
+    assert_not_resolved(merge, english)
+    I18n.with_locale(:ru) { assert_not_resolved(merge, russian) }
+  end
+
+  test "not the latest merge: refused" do
+    older = failed_merge
+    failed_merge
+
+    assert_not_resolved(older, *refused_texts(:no_conflict))
+  end
+
+  test "asked twice: the second is refused, and there is one reply request and one waiting merge" do
+    failed = failed_merge
+    resolve(failed)
+
+    assert_not_resolved(failed, *refused_texts(:open_merge, :no_conflict, :open_request), by: @member)
+    assert_equal [ 1, 1 ], [ @change.requests.unfinished.count, @change.merges.waiting.count ]
+  end
+
+  test "open request: refused while it waits, and while an agent works on it" do
+    fish = create_fish
+    failed = failed_merge
+    @change.requests.create!(kind: "reply", requested_by: @member)
+
+    assert_not_resolved(failed, "This change already has a request that is not finished")
+    I18n.with_locale(:ru) { assert_not_resolved(failed, "У этого изменения уже есть незавершённый запрос") }
+    take_request(fish)
+    assert_not_resolved(failed, *refused_texts(:agent_at_work))
+  end
+
+  test "runner revoked, or change archived: refused as asking for the merge is" do
+    failed = failed_merge
+    @laptop.revoke!
+    assert_not_resolved(failed, *refused_texts(:runner_revoked))
+
+    @change.reload.archive!(by: @member)
+    assert_not_resolved(failed, *refused_texts(:archived, :runner_revoked))
+  end
+
+  test "no comment, or one too long: refused on the comment" do
+    failed = failed_merge
+
+    [ nil, " ", "a" * 10_001 ].each { |comment| assert assert_not_resolved(failed, comment:).include?(:comment) }
+  end
+
+  def refused_texts(*kinds) = kinds.map { |kind| I18n.t(kind, scope: "activerecord.errors.models.change_merge.attributes.base") }
+
+  # Continued merges wait for their request
+
+  test "agent failed: the merge is cancelled" do
+    fish = create_fish
+    merge = resolve(failed_merge)
+
+    take_request(fish).finish!(by: fish, outcome: "failed", comment: "The tests fail.")
+
+    assert_equal [ "cancelled", fish ], [ merge.reload.state, merge.cancelled_by ]
+    assert_nil ChangeMerge.take!(runner: @laptop)
+  end
+
+  test "request cancelled while resolving: the merge is cancelled too" do
+    merge = resolve(failed_merge)
+
+    merge.change_request.cancel!(by: @member)
+
+    assert_equal [ "cancelled", @member ], [ merge.reload.state, merge.cancelled_by ]
+  end
+
+  test "merge cancelled meanwhile: Fish keeps the request, and nothing is merged once it is done" do
+    fish = create_fish
+    merge = resolve(failed_merge)
+    request = take_request(fish)
+
+    merge.cancel!(by: @member)
+
+    assert_equal "taken", request.reload.state
+    request.finish!(by: fish, outcome: "done", comment: "Resolved.")
+    assert_equal "cancelled", merge.reload.state
+    assert_nil ChangeMerge.take!(runner: @laptop)
   end
 
   # Cancel a merge

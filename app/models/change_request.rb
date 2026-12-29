@@ -44,9 +44,11 @@ class ChangeRequest < ApplicationRecord
   belongs_to :requested_by, class_name: "User"
   belongs_to :taken_by, class_name: "User", optional: true
   belongs_to :finished_by, class_name: "User", optional: true
-  # The merge that waits for this archive request, when one was asked for
-  # with it. Only merges asked for before archiving and merging were separate
-  # steps have one (change-final-step-buttons design.md, decision 2).
+  # The merge that waits for this request: for a reply request that resolves
+  # the conflicts of a merge, that merge asked for again
+  # (ChangeMerge#resolve!), and for an archive request, the merge asked for
+  # with it before archiving and merging were separate steps
+  # (change-final-step-buttons design.md, decision 2).
   has_one :merge_after, class_name: "ChangeMerge", inverse_of: :change_request, dependent: nil
   # Deleted with the request by the foreign key.
   has_many :output_lines, -> { order(:id) }, class_name: "RequestOutputLine", inverse_of: :change_request, dependent: nil
@@ -178,7 +180,10 @@ class ChangeRequest < ApplicationRecord
   # Finishes a request that by took as done or failed, posting comment as
   # by's (spec change-requests, "Finish a request"; decision 7). A person's
   # comment posted since the request was taken gets a reply request, asked
-  # for by the author of the newest one.
+  # for by the author of the newest one, and the merge that waits for this
+  # request waits for that one instead (spec change-merges, "Continued merges
+  # wait for their request"; bug-with-conflicts-resolving design.md, decision
+  # 4). Both are seen at once, so no runner takes the merge in between.
   def finish!(by:, outcome:, comment:)
     change.project.with_lock do
       reload
@@ -192,7 +197,8 @@ class ChangeRequest < ApplicationRecord
       close!(outcome, by:)
       posted.save!
       if (late = change.comments.kept.by_people.where("comments.created_at > ?", taken_at).order(created_at: :desc, id: :desc).first)
-        change.requests.create!(kind: "reply", requested_by: late.author)
+        reply = change.requests.create!(kind: "reply", requested_by: late.author)
+        merge_after&.wait_for!(reply)
       end
       self
     end
@@ -278,9 +284,10 @@ class ChangeRequest < ApplicationRecord
   end
 
   # Ends a request with state, as by. Every end of a request comes through
-  # here, so this is where the merge that waits for an archive request, from
-  # before archiving and merging were separate steps, is cancelled, unless the
-  # request is done (merge-to-main-button design.md, decision 3).
+  # here, so this is where the merge that waits for the request (merge_after)
+  # is cancelled, unless the request is done (merge-to-main-button design.md,
+  # decision 3; spec change-merges, "Continued merges wait for their
+  # request").
   def close!(state, by:)
     update!(state:, finished_by: by, finished_at: Time.current)
     merge_after&.cancel!(by:) unless state == "done"

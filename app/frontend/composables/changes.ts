@@ -160,11 +160,14 @@ export function canResolve(change: Pick<Change, "archived_at" | "request" | "mer
 }
 
 // Where the latest merge of a change stands, as a message key; none when no
-// merge was asked for. One that had nothing to merge is nothing.
-export type MergeStatus = "waiting" | "running" | "done" | "nothing" | "failed" | "cancelled" | "none"
+// merge was asked for. One that had nothing to merge is nothing, and one that
+// waits until the open reply request has resolved the conflicts is resolving
+// (bug-with-conflicts-resolving design.md, decisions 5 and 6).
+export type MergeStatus = "waiting" | "resolving" | "running" | "done" | "nothing" | "failed" | "cancelled" | "none"
 
-export function mergeStatus({ merge }: Pick<Change, "merge">): MergeStatus {
+export function mergeStatus({ merge, request }: Pick<Change, "merge" | "request">): MergeStatus {
   if (!merge) return "none"
+  if (merge.state === "waiting" && request?.kind === "reply" && merge.request_id === request.id) return "resolving"
   if (merge.state === "done" && merge.commit === null) return "nothing"
   return merge.state
 }

@@ -321,7 +321,7 @@ A change in Done is finished in this order:
    workspace and its thread.
 2. **Merge** merges its branch (see [Merge a change](#merge-a-change)).
 3. **Resolve conflicts**, when the merge failed with a conflict, asks the agent
-   to fix the change's branch. Then choose **Merge** again.
+   to fix the change's branch. The merge then continues by itself.
 4. **Archive only** archives the change in Goalner, and the app goes to the
    Changes screen. A worker then removes the workspace.
 
@@ -870,11 +870,28 @@ is not merged can be reopened with **Reopen**.
 
 When a merge fails with a conflict, **Resolve conflicts** posts a comment that
 names the target branch, the way of merging and the files, and so asks the
-change's agent to reply. You can also write to it in your own words. The agent
-works on the change's branch only: it merges the target into it, or rebases it
-onto the target after **Rebase and merge**, which rewrites the branch. It says
-in the thread how it resolved each file, and asks when it cannot tell which
-side is right. Nothing is merged until you choose **Merge** again.
+change's agent to reply. The agent works on the change's branch only: it merges
+the target into it, or rebases it onto the target after **Rebase and merge**,
+which rewrites the branch. It says in the thread how it resolved each file, and
+asks when it cannot tell which side is right.
+
+The same merge, into the same branch and in the same way, waits for the agent
+and then runs by itself. Meanwhile the page says that the conflicts are being
+resolved, with a spinner while the agent works and while the merge runs:
+
+- when the conflicts are gone, the branch is merged;
+- when some are left, as when the agent only had questions, the merge fails
+  again and changes nothing, and the page names the files that conflict now.
+  Answer in the thread, then choose **Resolve conflicts** again;
+- when the agent fails, as when the tests do not pass, or its request is
+  cancelled, the merge is cancelled, and you can choose **Merge** again;
+- **Cancel merge** stops the merge and leaves the agent working;
+- a comment you post while the agent resolves holds the merge back until the
+  agent has replied to it as well.
+
+Only **Resolve conflicts** does this. Any other comment gets a reply, and
+neither resolves nor merges anything. Restart running workers after updating
+Goalner to this, so that their agents get the new instructions.
 
 **Merge** goes away once nothing is left to merge: the change was merged into
 its base branch, `main`, or there was nothing to merge there, or the clone no
@@ -921,8 +938,8 @@ waits, and you can cancel it. Good to know:
 - it needs a recent git, whose `git merge-tree` has the `--merge-base` option
   (`git merge-tree -h` lists it). With an older one, merges fail and say so.
 
-Only people can ask for a merge, signed in to the app. API tokens and MCP
-clients cannot, so agents never merge their own work.
+Only people can ask for a merge, or to resolve its conflicts, signed in to the
+app. API tokens and MCP clients cannot, so agents never merge their own work.
 
 Workers use your own `claude` login, so runs count toward your plan's limits.
 Set `ANTHROPIC_API_KEY` in the worker's environment to bill runs to the API

@@ -181,14 +181,14 @@ class ChangePageTest < ApplicationSystemTestCase
   # The spinner on the current step, in white, named for the agent and the step.
   def assert_working_step(text)
     within(steps) do
-      assert_selector "li[aria-current=step] .working-marker.working-marker--inverse[title='#{text}']", count: 1
+      assert_selector "li[aria-current=step] .working-marker[title='#{text}'] .working-ring--inverse", count: 1
       assert_selector ".working-marker", count: 1
     end
   end
 
   def assert_no_working_step = within(steps) { assert_no_selector ".working-marker", visible: :all }
 
-  def ring_animation = evaluate_script("getComputedStyle(document.querySelector('.phase-steps .working-marker__ring')).animationName")
+  def ring_animation = evaluate_script("getComputedStyle(document.querySelector('.phase-steps .working-marker .working-ring')).animationName")
 
   # kind asked for on change and taken by Fish, who checks in as it takes it.
   def take_step(change, kind)
@@ -2202,7 +2202,40 @@ class ChangePageTest < ApplicationSystemTestCase
     end
   end
 
-  test "resolve conflicts: a comment names main and the file, Fish is asked to reply, the draft stays, and once resolved Merge is offered and none was asked for" do
+  # Spec web-client, "Progress of a merge on the change page";
+  # bug-with-conflicts-resolving design.md, decision 6.
+
+  RESOLVING = "Resolving the conflicts with main, then merging".freeze
+
+  # The merge area says text and nothing else about where the merge stands,
+  # with the spinner or without it.
+  def assert_merge_status(text, spinner:)
+    within(merge_area) do
+      assert_selector "[role=status]", text:, exact_text: true
+      spinner ? assert_selector(".working-ring", visible: :all, count: 1) : assert_no_selector(".working-ring", visible: :all)
+    end
+  end
+
+  # export-csv, whose conflict with main the member asked to resolve: the
+  # change and the merge that follows.
+  def resolving_change
+    change = failed_merge
+    [ change, change.reload.latest_merge.resolve!(by: @user, comment: "Please resolve the conflicts.") ]
+  end
+
+  def take_reply = ChangeRequest.take!(project: @project, agent: @fish, runner: laptop)
+
+  # The page offers what it does for a failed merge that conflicts in file.
+  def assert_conflict_shown(file)
+    within(merge_area) do
+      assert_text "export-csv conflicts with main."
+      assert_selector "li", text: file
+      assert_button "Resolve conflicts"
+      assert_button "Merge", exact: true
+    end
+  end
+
+  test "resolve conflicts: a comment names main and the file, Fish is asked to reply, the draft stays, and the merge continues without reloading until it is done" do
     change = failed_merge
     visit_change "export-csv"
     within(thread) { fill_in "Comment", with: "A draft" }
@@ -2215,22 +2248,91 @@ class ChangePageTest < ApplicationSystemTestCase
       assert_field "Comment", with: "A draft"
     end
     within(request_area) { assert_text "Queued for Fish" }
+    assert_text "Asked an agent to resolve the conflicts. The merge continues after that."
+    assert_merge_status(RESOLVING, spinner: false)
+    within(merge_area) do
+      assert_no_text "conflicts with main."
+      assert_no_text "app/models/task.rb"
+      assert_no_button "Resolve conflicts"
+      assert_no_merge_offered
+      assert_button "Cancel merge"
+    end
+    assert_equal [ [ "squash", "main", "failed" ], [ "squash", "main", "waiting" ] ], merges_of(change)
+    assert_equal [ @user, "reply", "waiting" ], change.reload.open_request.then { |request| [ request.requested_by, request.kind, request.state ] }
+
+    take_reply.finish!(by: @fish, outcome: "done", comment: "Kept both sides of task.rb.")
+    merge = ChangeMerge.take!(runner: laptop)
+
+    using_wait_time(15) do
+      within(thread) { assert_text "Kept both sides of task.rb." }
+      assert_merge_status("Merging into main", spinner: true)
+      merge.finish!(outcome: "done", commit: MERGED)
+      assert_merge_status("Merged into main as a1b2c3d", spinner: false)
+    end
     within(merge_area) do
       assert_no_button "Resolve conflicts"
       assert_no_merge_offered
     end
-    assert_equal [ @user, "reply", "waiting" ], change.reload.open_request.then { |request| [ request.requested_by, request.kind, request.state ] }
-
-    ChangeRequest.take!(project: @project, agent: @fish, runner: laptop).finish!(by: @fish, outcome: "done", comment: "Kept both sides of task.rb.")
-
-    using_wait_time(15) do
-      within(thread) { assert_text "Kept both sides of task.rb." }
-      within(merge_area) { assert_button "Merge", exact: true }
-    end
-    assert_equal [ [ "squash", "main", "failed" ] ], merges_of(change)
+    within(thread) { assert_field "Comment", with: "A draft" }
+    assert_equal [ [ "squash", "main", "failed" ], [ "squash", "main", "done" ] ], merges_of(change)
   end
 
-  test "resolve conflicts in Russian, of a rebase: the comment names the way of merging" do
+  test "agent resolving: a spinner and what follows, and Cancel merge leaves Fish at work" do
+    _change, merge = resolving_change
+    request = take_reply
+    visit_change "export-csv"
+    assert_merge_status(RESOLVING, spinner: true)
+
+    within(merge_area) { click_button "Cancel merge" }
+
+    assert_merge_status("Merging into main was cancelled", spinner: false)
+    assert_equal [ "cancelled", "taken" ], [ merge.reload.state, request.reload.state ]
+  end
+
+  test "conflicts left: without reloading, the failure is back with the files that conflict now, and both buttons" do
+    resolving_change
+    request = take_reply
+    visit_change "export-csv"
+    assert_merge_status(RESOLVING, spinner: true)
+
+    request.finish!(by: @fish, outcome: "done", comment: "Which side of README.md is right?")
+    finish_merge(outcome: "failed", reason: "conflict", files: [ "README.md" ])
+
+    using_wait_time(15) { assert_conflict_shown("README.md") }
+    assert_merge_status("Merging into main failed. Nothing was changed.", spinner: false)
+  end
+
+  test "agent failed: without reloading, the merge is cancelled, and Merge is offered" do
+    resolving_change
+    request = take_reply
+    visit_change "export-csv"
+    assert_merge_status(RESOLVING, spinner: true)
+
+    request.finish!(by: @fish, outcome: "failed", comment: "The tests fail.")
+
+    using_wait_time(15) { assert_merge_status("Merging into main was cancelled", spinner: false) }
+    within(merge_area) do
+      assert_button "Merge", exact: true
+      assert_no_button "Resolve conflicts"
+    end
+  end
+
+  test "another merge that waits while a reply is asked for: it waits for a worker" do
+    change = put_on(ready_change, @fish)
+    ask_merge(change)
+    visit_change "export-csv"
+
+    within(thread) do
+      fill_in "Comment", with: "How is it going?"
+      click_button "Post comment"
+      assert_selector ".comment", text: "How is it going?"
+    end
+
+    within(request_area) { assert_text "Queued for Fish" }
+    assert_merge_status("Waiting for a worker on laptop to merge into main", spinner: false)
+  end
+
+  test "resolve conflicts in Russian, of a rebase: the comment names the way of merging, and the page says what goes on" do
     @user.update!(lang: "ru")
     change = failed_merge(strategy: "rebase")
     visit page_path("export-csv")
@@ -2238,10 +2340,17 @@ class ChangePageTest < ApplicationSystemTestCase
     within(merge_area) { click_button "Разрешить конфликты" }
 
     assert_selector ".comment", text: "Слияние этого изменения в main («Перебазировать и слить») не удалось из-за конфликта."
+    assert_text "Агента попросили разрешить конфликты. После этого слияние продолжится."
+    assert_merge_status("Разрешаем конфликты с main, затем сливаем", spinner: false)
     assert_equal "reply", change.reload.open_request.kind
+    assert_equal [ [ "rebase", "main", "failed" ], [ "rebase", "main", "waiting" ] ], merges_of(change)
+
+    take_reply
+    visit page_path("export-csv")
+    assert_merge_status("Разрешаем конфликты с main, затем сливаем", spinner: true)
   end
 
-  test "own words instead: the comment is posted, and Fish is asked to reply" do
+  test "own words instead: the comment is posted, Fish is asked to reply, no merge is asked for, and after the reply the failure and Resolve conflicts are there" do
     change = failed_merge
     visit_change "export-csv"
 
@@ -2253,6 +2362,12 @@ class ChangePageTest < ApplicationSystemTestCase
 
     within(request_area) { assert_text "Queued for Fish" }
     assert_equal "reply", change.reload.open_request.kind
+    within(merge_area) { assert_no_button "Resolve conflicts" }
+
+    take_reply.finish!(by: @fish, outcome: "done", comment: "Choose Resolve conflicts to start.")
+
+    using_wait_time(15) { assert_conflict_shown("app/models/task.rb") }
+    assert_equal [ [ "squash", "main", "failed" ] ], merges_of(change)
   end
 
   test "another failure: Merge is offered, and no Resolve conflicts" do

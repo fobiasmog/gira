@@ -2656,11 +2656,13 @@ components:
     Merge:
       type: object
       additionalProperties: false
-      required: [id, target_branch, strategy, state, requested_by, created_at, finished_at, commit, failure]
+      required: [id, target_branch, strategy, state, requested_by, request_id, created_at, finished_at, commit, failure]
       description: |
         A merge of the change's branch into another branch, on the machine of
         its workspace's runner. People ask for merges in the app, once the
-        change's specs are archived; the API has no operation for it.
+        change's specs are archived, and to resolve the conflicts of one that
+        failed with a conflict, which asks the agent for a reply and for the
+        same merge again, after it; the API has no operation for either.
       properties:
         id: { type: integer }
         target_branch:
@@ -2673,10 +2675,18 @@ components:
           enum: [waiting, running, done, failed, cancelled]
           description: |
             `waiting` until a worker of the runner takes it, and while an
-            agent works on a request of the change, then `running`, and `done`, `failed` or `cancelled` once
-            it has ended.
+            agent works on a request of the change or the request of
+            `request_id` is open, then `running`, and `done`, `failed` or
+            `cancelled` once it has ended. It is cancelled when that request
+            fails or is cancelled.
         requested_by:
           $ref: "#/components/schemas/UserCard"
+        request_id:
+          type: [integer, "null"]
+          description: |
+            The request it waits for or waited for: the `reply` request in
+            which the agent resolves the conflicts of the merge before it.
+            `null` for a merge asked for by itself.
         created_at:
           type: string
           format: date-time

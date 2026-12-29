@@ -401,8 +401,22 @@ test("conflicts can be resolved on an open change whose latest merge failed with
 })
 
 test("merge status: the merge's state, nothing for one done without a commit, and none without a merge", () => {
-  for (const state of ["waiting", "running", "failed", "cancelled"] as const) assert.equal(mergeStatus({ merge: mergeIn(state) }), state)
-  assert.equal(mergeStatus({ merge: mergeIn("done", "a1b2c3d") }), "done")
-  assert.equal(mergeStatus({ merge: mergeIn("done") }), "nothing")
-  assert.equal(mergeStatus({ merge: null }), "none")
+  for (const state of ["waiting", "running", "failed", "cancelled"] as const) assert.equal(mergeStatus({ merge: mergeIn(state), request: null }), state)
+  assert.equal(mergeStatus({ merge: mergeIn("done", "a1b2c3d"), request: null }), "done")
+  assert.equal(mergeStatus({ merge: mergeIn("done"), request: null }), "nothing")
+  assert.equal(mergeStatus({ merge: null, request: null }), "none")
+})
+
+test("merge status: resolving only while a waiting merge is linked to the open reply request", () => {
+  const reply = request({ kind: "reply" })
+  const linked = { ...mergeIn("waiting"), request_id: reply.id }
+
+  for (const state of ["waiting", "taken"] as const) assert.equal(mergeStatus({ merge: linked, request: { ...reply, state } }), "resolving", state)
+
+  assert.equal(mergeStatus({ merge: { ...linked, request_id: null }, request: reply }), "waiting", "asked for by itself")
+  assert.equal(mergeStatus({ merge: linked, request: null }), "waiting", "its request has ended")
+  assert.equal(mergeStatus({ merge: { ...linked, request_id: reply.id + 1 }, request: reply }), "waiting", "another request is open")
+  assert.equal(mergeStatus({ merge: linked, request: { ...reply, kind: "archive" } }), "waiting", "an archive request")
+  assert.equal(mergeStatus({ merge: { ...linked, state: "running" }, request: reply }), "running")
+  assert.equal(mergeStatus({ merge: { ...linked, state: "cancelled" }, request: reply }), "cancelled")
 })

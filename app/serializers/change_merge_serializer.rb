@@ -1,8 +1,9 @@
 # JSON for a merge of a change (spec change-merges, "Merge in change
 # responses"): into which branch and how, its state, who asked for it and
-# when, when it ended, the commit a merge that is done brought the target
-# branch to, or null when there was nothing to merge, and why a failed one
-# failed.
+# when, the request it waits for or waited for, if any
+# (bug-with-conflicts-resolving design.md, decision 5), when it ended, the
+# commit a merge that is done brought the target branch to, or null when there
+# was nothing to merge, and why a failed one failed.
 #
 # users: the users it names, by id, with what their cards need, where the
 # caller loaded them for many merges at once.
@@ -22,7 +23,7 @@ class ChangeMergeSerializer
   def as_json(*)
     { id: @merge.id, target_branch: @merge.target_branch, strategy: @merge.strategy, state: @merge.state,
       requested_by: UserSerializer.new(@users.fetch(@merge.requested_by_id)).card,
-      created_at: @merge.created_at, finished_at: @merge.finished_at, commit: @merge.commit_sha, failure: }
+      request_id: @merge.change_request_id, created_at: @merge.created_at, finished_at: @merge.finished_at, commit: @merge.commit_sha, failure: }
   end
 
   # For the runner that takes it: what its worker needs to do it.

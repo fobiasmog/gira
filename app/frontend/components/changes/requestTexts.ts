@@ -52,7 +52,7 @@ function mergeFacts({ merge, workspace }: Pick<Change, "merge" | "workspace">) {
 }
 
 // Where the latest merge of a change stands.
-export function mergeText(change: Pick<Change, "merge" | "workspace">): string {
+export function mergeText(change: Pick<Change, "merge" | "request" | "workspace">): string {
   return t(`changePage.mergeStates.${mergeStatus(change)}`, mergeFacts(change))
 }
 

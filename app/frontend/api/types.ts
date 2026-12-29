@@ -188,6 +188,9 @@ export interface Merge {
   strategy: MergeStrategy
   state: MergeState
   requested_by: UserCard
+  // The request it waits for or waited for: the reply request in which the
+  // agent resolves the conflicts of the merge before it.
+  request_id: Id | null
   created_at: Timestamp
   finished_at: Timestamp | null
   // What a merge that is done brought the target branch to; null when there

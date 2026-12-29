@@ -135,6 +135,7 @@ Rails.application.routes.draw do
         end
         resources :merges, only: [] do
           post :cancellation, on: :member
+          post :resolution, on: :member
         end
         # Requests for the steps of changes, as agents take and finish them.
         resources :requests, only: [] do

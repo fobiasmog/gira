@@ -869,6 +869,21 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert_equal failed.finished_at.as_json, shown["finished_at"]
   end
 
+  test "waiting for the agent to resolve conflicts: the merge names the reply request, opened and in the list; one asked for by itself names none" do
+    change = ready_to_merge
+    failed = merge_of(change, outcome: "failed", reason: "conflict")
+    get api_project_change_path(@project, change)
+    assert_nil response.parsed_body["merge"].fetch("request_id")
+
+    failed.resolve!(by: users(:one), comment: "Please resolve the conflicts.")
+
+    get api_project_change_path(@project, change)
+    assert_equal [ "waiting", change.reload.open_request.id ], response.parsed_body["merge"].values_at("state", "request_id")
+    assert_equal response.parsed_body.dig("request", "id"), response.parsed_body.dig("merge", "request_id")
+    get api_project_changes_path(@project)
+    assert_equal change.open_request.id, response.parsed_body.sole.dig("merge", "request_id")
+  end
+
   test "never merged: null, when opened and in the list" do
     create_change("add-tags")
 

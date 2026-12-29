@@ -2,8 +2,9 @@
 import { computed, ref } from "vue"
 import AppIcon from "../ui/AppIcon.vue"
 import SplitButton from "../ui/SplitButton.vue"
+import WorkingRing from "../ui/WorkingRing.vue"
 import type { ChangeDetail } from "../../api/types.ts"
-import { canMerge, canResolve, MERGE_CHOICES, type MergeChoice } from "../../composables/changes.ts"
+import { canMerge, canResolve, MERGE_CHOICES, mergeStatus, type MergeChoice, type WorkAtHand } from "../../composables/changes.ts"
 import { t } from "../../i18n/index.ts"
 import { mergeFailureText, mergeText } from "./requestTexts.ts"
 
@@ -13,9 +14,17 @@ import { mergeFailureText, mergeText } from "./requestTexts.ts"
 // conflict and what git said, and its actions: cancelling one that waits, and
 // on an open change whose specs are archived asking for one, or asking the
 // agent to resolve the conflicts of the last one (spec web-client, "Resolve
-// conflicts from the change page"). resolving: that is being asked for.
-defineProps<{ change: ChangeDetail; resolving: boolean }>()
+// conflicts from the change page"). A spinner turns while the agent resolves
+// them and while the merge runs (spec web-client, "Progress of a merge on the
+// change page"). resolving: resolving is being asked for; work: the agent at
+// work on the change.
+const props = defineProps<{ change: ChangeDetail; resolving: boolean; work: WorkAtHand | null }>()
 const emit = defineEmits<{ merge: [choice: MergeChoice]; cancel: []; resolve: [] }>()
+
+const underWay = computed(() => {
+  const status = mergeStatus(props.change)
+  return status === "running" || (status === "resolving" && props.work !== null)
+})
 
 const choice = ref<MergeChoice>("merge")
 const choices = computed(() => MERGE_CHOICES.map((value) => ({ value, label: t(`changePage.mergeOnly.${value}`) })))
@@ -26,7 +35,8 @@ const choices = computed(() => MERGE_CHOICES.map((value) => ({ value, label: t(`
     <h2 id="change-merge" class="visually-hidden">{{ t("changePage.mergeTitle") }}</h2>
     <div class="change-merge__line">
       <p class="change-merge__status grow" role="status">
-        <AppIcon name="link" :size="20" />
+        <WorkingRing v-if="underWay" />
+        <AppIcon v-else name="link" :size="20" />
         <span>{{ mergeText(change) }}</span>
       </p>
       <button v-if="change.merge?.state === 'waiting'" type="button" class="button button--secondary" @click="emit('cancel')">

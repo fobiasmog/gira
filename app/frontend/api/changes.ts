@@ -50,6 +50,9 @@ export const changesApi = {
   // change-merges).
   merge: (projectId: Id, ref: Id | string, fields: MergeFields) => api.post<Merge>(`${one(projectId, ref)}/merges`, fields),
   cancelMerge: (projectId: Id, mergeId: Id) => api.post<Merge>(`/projects/${projectId}/merges/${mergeId}/cancellation`),
+  // Asks the change's agent, with comment, to resolve the conflicts of its
+  // latest merge, and asks for that merge again after it (spec change-merges).
+  resolveMerge: (projectId: Id, mergeId: Id, comment: string) => api.post<Merge>(`/projects/${projectId}/merges/${mergeId}/resolution`, { comment }),
   // The requests that have output, newest first (spec run-logs, "Read output").
   requestsWithOutput: (projectId: Id, ref: Id | string) => api.get<RequestWithOutput[]>(`${one(projectId, ref)}/requests`),
   // A request's output from its start, or the lines after the line with id after.

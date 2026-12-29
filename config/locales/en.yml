@@ -259,6 +259,8 @@ en:
               specs_not_archived: "Archive and sync the specs first: the merge takes them along"
               agent_at_work: An agent is working on this change; wait until it has finished
               open_merge: This change already has a merge that has not ended
+              no_conflict: "Only the latest merge of a change can have its conflicts resolved, and only when it failed with a conflict"
+              open_request: This change already has a request that is not finished
               merged: "This change is already merged into %{branch}"
               branch_gone: The runner's clone no longer has this change's branch
               no_workspace: No runner has worked on this change, so there is no branch to merge

@@ -427,6 +427,7 @@ export const ru: Messages = {
     mergeAsked: "Запрошено слияние в {target}",
     mergeStates: {
       waiting: "Слияние в {target} ждёт воркера на раннере {runner}",
+      resolving: "Разрешаем конфликты с {target}, затем сливаем",
       running: "Идёт слияние в {target}",
       done: "Слито в {target}, коммит {commit}",
       nothing: "Сливать было нечего: в {target} уже всё есть",
@@ -444,7 +445,7 @@ export const ru: Messages = {
     },
     mergeFiles: "Конфликтующие файлы",
     resolveConflicts: "Разрешить конфликты",
-    resolveAsked: "Агента попросили разрешить конфликты",
+    resolveAsked: "Агента попросили разрешить конфликты. После этого слияние продолжится.",
     resolveComment: "Слияние этого изменения в `{target}` ({way}) не удалось из-за конфликта. Пожалуйста, разрешите конфликты в ветке этого изменения.",
     resolveWays: { squash: "одним коммитом", merge: "с сохранением коммитов", rebase: "«Перебазировать и слить»" },
     resolveMore: "и ещё {count}",

@@ -431,6 +431,7 @@ export const en = {
     mergeAsked: "Asked to merge into {target}",
     mergeStates: {
       waiting: "Waiting for a worker on {runner} to merge into {target}",
+      resolving: "Resolving the conflicts with {target}, then merging",
       running: "Merging into {target}",
       done: "Merged into {target} as {commit}",
       nothing: "There was nothing to merge: {target} already has everything",
@@ -448,7 +449,7 @@ export const en = {
     },
     mergeFiles: "Files that conflict",
     resolveConflicts: "Resolve conflicts",
-    resolveAsked: "Asked an agent to resolve the conflicts",
+    resolveAsked: "Asked an agent to resolve the conflicts. The merge continues after that.",
     resolveComment: "Merging this change into `{target}` ({way}) failed with a conflict. Please resolve the conflicts on this change's branch.",
     resolveWays: { squash: "squashed into one commit", merge: "keeping its commits", rebase: "“Rebase and merge”" },
     resolveMore: "and {count} more",
