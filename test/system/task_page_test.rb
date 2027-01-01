@@ -29,6 +29,15 @@ class TaskPageTest < ApplicationSystemTestCase
     Rails.root.join("tmp", name).tap { |path| File.write(path, content) }.to_s
   end
 
+  # How many requests with this method, for a path like this, the server
+  # answered while the block ran: what the page sent, whatever it shows.
+  def count_requests(method, path, &block)
+    count = 0
+    counter = ->(*, payload) { count += 1 if payload[:method] == method && payload[:path].match?(path) }
+    ActiveSupport::Notifications.subscribed(counter, "process_action.action_controller", &block)
+    count
+  end
+
   test "edit the title, status, assignee, deadline and importance" do
     visit_task
 
@@ -215,6 +224,137 @@ class TaskPageTest < ApplicationSystemTestCase
       assert_no_button "Edit comment", visible: :all
       assert_no_button "Delete comment", visible: :all
     end
+  end
+
+  # Spec web-client, "Keyboard shortcut to post a comment".
+
+  def comment_field = find_field("Comment")
+
+  test "Ctrl+Enter posts the comment with its attached file, and empties the field" do
+    visit_task
+
+    fill_in "Comment", with: "See the plan"
+    attach_file "Attach files", temp_file("plan.txt", "step one\nstep two\n"), make_visible: true
+    assert_text "plan.txt"
+    comment_field.send_keys([ :control, :enter ])
+
+    within(".comment") do
+      assert_text "See the plan"
+      assert_link "plan.txt"
+    end
+    assert_field "Comment", with: ""
+    assert_no_selector ".file-chip"
+    comment = @task.comments.sole
+    assert_equal "See the plan", comment.body
+    assert_equal [ "plan.txt" ], comment.attachments.map { |a| a.filename.to_s }
+  end
+
+  test "Ctrl+Enter pressed twice at once posts one comment" do
+    visit_task
+
+    fill_in "Comment", with: "Looks good"
+    posts = count_requests("POST", %r{/comments\z}) do
+      comment_field.send_keys([ :control, :enter ], [ :control, :enter ])
+      assert_selector ".comment", text: "Looks good"
+      assert_field "Comment", with: ""
+
+      # A second post of the first comment would have left with the first:
+      # it has been answered by the time this one is.
+      fill_in "Comment", with: "One more thing"
+      click_button "Post comment"
+      assert_selector ".comment", count: 2
+    end
+
+    assert_equal 2, posts
+    assert_equal [ "Looks good", "One more thing" ], @task.comments.order(:id).pluck(:body)
+  end
+
+  test "Ctrl+Enter in a comment field of spaces posts nothing" do
+    visit_task
+
+    posts = count_requests("POST", %r{/comments\z}) do
+      fill_in "Comment", with: "   "
+      comment_field.send_keys([ :control, :enter ])
+      assert_field "Comment", with: "   "
+      assert_button "Post comment", disabled: true
+
+      # Had the spaces been sent, that request is answered before this one.
+      fill_in "Comment", with: "Looks good"
+      comment_field.send_keys([ :control, :enter ])
+      assert_selector ".comment", text: "Looks good"
+    end
+
+    assert_equal 1, posts
+    assert_equal [ "Looks good" ], @task.comments.pluck(:body)
+  end
+
+  test "Enter alone adds a line to the comment field, and posts nothing" do
+    visit_task
+
+    comment_field.send_keys("First", :enter, "Second")
+    assert_field "Comment", with: "First\nSecond"
+    assert_no_selector ".comment"
+
+    # Had Enter posted "First", it would be a comment of its own. A browser
+    # sends the line break of a form as CR LF.
+    comment_field.send_keys([ :control, :enter ])
+    assert_selector ".comment", count: 1
+    assert_equal [ %w[First Second] ], @task.comments.pluck(:body).map { |body| body.lines(chomp: true) }
+  end
+
+  test "the hint of the comment field names the shortcut" do
+    visit_task
+
+    hint = find_by_id(comment_field["aria-describedby"])
+    assert_includes hint.text, "Ctrl+Enter or Cmd+Enter posts the comment."
+  end
+
+  # Spec web-client, "Keyboard shortcut to save an edited comment".
+
+  # Opens the edit form of the page's one comment; the form's text field.
+  def edit_comment
+    within(".comment") do
+      click_button "Comment actions"
+      click_button "Edit comment"
+    end
+    find(".comment textarea")
+  end
+
+  test "Ctrl+Enter in the edit form of a comment saves it, shows the new text and closes the form" do
+    comment = @task.comments.create!(author: @user, body: "See the plan")
+    visit_task
+
+    edit_comment.set("Updated plan").send_keys([ :control, :enter ])
+
+    within(".comment") do
+      assert_selector ".comment__text", text: "Updated plan"
+      assert_text "edited"
+      assert_no_selector "textarea"
+    end
+    assert_equal "Updated plan", comment.reload.body
+  end
+
+  test "Ctrl+Enter in an edit form with its text cleared saves nothing, and the form stays open" do
+    comment = @task.comments.create!(author: @user, body: "See the plan")
+    visit_task
+
+    saves = count_requests("PATCH", %r{/comments/\d+\z}) do
+      field = edit_comment
+      field.set("", clear: :backspace).send_keys([ :control, :enter ])
+      within(".comment") do
+        assert_field "Edit comment", with: ""
+        click_button "Cancel"
+        assert_selector ".comment__text", text: "See the plan"
+        assert_no_text "edited"
+      end
+
+      # Had the cleared text been sent, that request is answered before this one.
+      edit_comment.set("Updated plan").send_keys([ :control, :enter ])
+      within(".comment") { assert_selector ".comment__text", text: "Updated plan" }
+    end
+
+    assert_equal 1, saves
+    assert_equal "Updated plan", comment.reload.body
   end
 
   # Spec web-client, "Archiving a task".

@@ -774,6 +774,44 @@ class ChangePageTest < ApplicationSystemTestCase
     assert_equal [ "Start with the API." ], change.comments.pluck(:body)
   end
 
+  # Spec web-client, "Keyboard shortcut to post a comment"
+
+  test "Cmd+Enter in the comment field: the comment is in the thread, the field is empty, and no implement request was asked for" do
+    change = @project.project_changes.create!(name: "export-csv", phase: "proposed")
+    visit_change("export-csv")
+
+    within(thread) do
+      fill_in "Comment", with: "No archived tasks."
+      find_field("Comment").send_keys([ :meta, :enter ])
+      assert_selector ".comment", text: "No archived tasks."
+      assert_field "Comment", with: ""
+    end
+
+    # The comment asks for a reply, as one posted with the button does, and for no step.
+    assert_equal [ "No archived tasks." ], change.comments.pluck(:body)
+    assert_equal [ "reply" ], change.requests.pluck(:kind)
+  end
+
+  # Spec web-client, "Keyboard shortcut to save an edited comment"
+
+  test "Cmd+Enter in the edit form of a comment: the thread shows the comment with the new text" do
+    change = @project.project_changes.create!(name: "export-csv", phase: "proposed")
+    comment = change.comments.create!(author: @user, body: "No archived tasks.")
+    visit_change("export-csv")
+
+    within(thread) do
+      within(".comment") do
+        click_button "Comment actions"
+        click_button "Edit comment"
+        find("textarea").set("No archived tasks, please.").send_keys([ :meta, :enter ])
+        assert_selector ".comment__text", text: "No archived tasks, please."
+        assert_no_selector "textarea"
+      end
+      assert_selector ".comment", count: 1
+    end
+    assert_equal "No archived tasks, please.", comment.reload.body
+  end
+
   test "queued for a busy agent: the request is queued for Fish, who is working on export-csv" do
     run_step(@project.project_changes.create!(name: "export-csv", phase: "proposed"), "implement", finish: false)
     @project.project_changes.create!(name: "add-tags", agent: @fish)

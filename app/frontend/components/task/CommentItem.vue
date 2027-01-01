@@ -8,6 +8,7 @@ import MarkdownView from "../MarkdownView.vue"
 import AgentChip from "../AgentChip.vue"
 import UserAvatar from "../UserAvatar.vue"
 import type { Comment } from "../../api/types.ts"
+import { submitOnShortcut } from "../../composables/submitShortcut.ts"
 import { language, t } from "../../i18n/index.ts"
 import { formatDateTime, formatNumber } from "../../i18n/format.ts"
 
@@ -22,8 +23,9 @@ function edit() {
   editing.value = true
 }
 
+// Also reached by the shortcut, which does not look at the button.
 async function submit() {
-  if (!draft.value.trim() || !props.save) return
+  if (busy.value || !draft.value.trim() || !props.save) return
   busy.value = true
   try {
     await props.save(draft.value)
@@ -60,9 +62,9 @@ const size = (bytes: number) => `${formatNumber(language.value, Math.max(1, Math
       </header>
 
       <form v-if="editing" class="stack" @submit.prevent="submit">
-        <AppTextarea v-model="draft" :aria-label="t('task.editComment')" />
+        <AppTextarea v-model="draft" :aria-label="t('task.editComment')" @keydown="submitOnShortcut" />
         <div class="row">
-          <button type="submit" class="button" :disabled="busy">{{ t("common.save") }}</button>
+          <button type="submit" class="button" aria-keyshortcuts="Control+Enter Meta+Enter" :disabled="busy">{{ t("common.save") }}</button>
           <button type="button" class="button button--text" @click="editing = false">{{ t("common.cancel") }}</button>
         </div>
       </form>

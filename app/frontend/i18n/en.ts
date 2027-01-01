@@ -122,6 +122,7 @@ export const en = {
     change: "Change {field}",
     newComment: "Comment",
     commentHint: "Markdown is supported: **bold**, *italic*, lists, links.",
+    commentShortcut: "Ctrl+Enter or Cmd+Enter posts the comment.",
     attachFiles: "Attach files",
     attachmentsHint: "Up to {count} files of at most 10 MB: images, PDF, text, CSV or ZIP.",
     removeFile: "Remove {name}",

@@ -8,6 +8,7 @@ import { ACCEPT, attachmentProblems, MAX_ATTACHMENTS, type AttachmentProblem } f
 import { ApiError } from "../../api/client.ts"
 import { useMeStore } from "../../stores/me.ts"
 import { useUiStore } from "../../stores/ui.ts"
+import { submitOnShortcut } from "../../composables/submitShortcut.ts"
 import { t } from "../../i18n/index.ts"
 
 // note: a line about what posting does. The text can be bound with
@@ -45,8 +46,10 @@ function removeFile(index: number) {
   files.value = files.value.filter((_, i) => i !== index)
 }
 
+// Also reached by the shortcut, which does not look at the button: so what
+// disables the button returns here too.
 async function submit() {
-  if (!body.value.trim() || problems.value.length) return
+  if (busy.value || !body.value.trim() || problems.value.length) return
   busy.value = true
   serverErrors.value = []
   try {
@@ -66,10 +69,10 @@ async function submit() {
   <form class="comment-form" @submit.prevent="submit">
     <UserAvatar :user="me.profile" :size="32" class="comment-form__avatar" />
     <div class="comment-form__body">
-      <AppField :label="t('task.newComment')" :hint="t('task.commentHint')" :errors="errors" hide-label>
+      <AppField :label="t('task.newComment')" :hint="`${t('task.commentHint')} ${t('task.commentShortcut')}`" :errors="errors" hide-label>
         <template #default="{ control }">
           <div class="composer">
-            <AppTextarea v-model="body" v-bind="control" class="composer__text" :placeholder="t('task.newComment')" />
+            <AppTextarea v-model="body" v-bind="control" class="composer__text" :placeholder="t('task.newComment')" @keydown="submitOnShortcut" />
 
             <ul v-if="files.length" role="list" class="composer__files">
               <li v-for="(file, index) in files" :key="`${file.name}-${index}`" class="chip file-chip">
@@ -86,7 +89,7 @@ async function submit() {
               </label>
               <input :id="fileInputId" type="file" multiple :accept="ACCEPT" class="visually-hidden" @change="onFiles">
               <span class="composer__hint grow">{{ t("task.attachmentsHint", { count: MAX_ATTACHMENTS }) }}</span>
-              <button type="submit" class="button" :disabled="busy || !body.trim() || problems.length > 0">{{ t("task.postComment") }}</button>
+              <button type="submit" class="button" aria-keyshortcuts="Control+Enter Meta+Enter" :disabled="busy || !body.trim() || problems.length > 0">{{ t("task.postComment") }}</button>
             </div>
           </div>
         </template>

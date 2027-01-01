@@ -109,6 +109,7 @@ export const ru: Messages = {
     change: "Изменить: {field}",
     newComment: "Комментарий",
     commentHint: "Поддерживается Markdown: **жирный**, *курсив*, списки, ссылки.",
+    commentShortcut: "Ctrl+Enter или Cmd+Enter отправляет комментарий.",
     attachFiles: "Прикрепить файлы",
     attachmentsHint: "До {count} файлов не больше 10 МБ: изображения, PDF, текст, CSV или ZIP.",
     removeFile: "Убрать {name}",
