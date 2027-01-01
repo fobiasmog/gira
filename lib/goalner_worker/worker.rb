@@ -57,7 +57,9 @@ module GoalnerWorker
         "(`listChangeComments`) and the branch's commits to catch up before you go on.",
       restarted: "A person edited the change's idea, and exploring started over in this new conversation. The change's thread " \
         "and history before the restart (its `restart` entry) concern the earlier idea: explore the idea as it is now. Files of " \
-        "the abandoned attempt may still be in the workspace; keep them only where they fit the new idea."
+        "the abandoned attempt may still be in the workspace; keep them only where they fit the new idea.",
+      effort_changed: "A person restarted this step with another effort level, and the previous run was interrupted for it. Check the " \
+        "workspace (`git status`, `git log`) and carry on from where it stopped; do not start over."
     }.freeze
     QUOTE = 2_000
 
@@ -322,6 +324,9 @@ module GoalnerWorker
           when :none then return
           when :other then request, notes, unfinished = outcome[1], [], 0
           when :lease_lost then notes = [ :interrupted ]
+          when :effort
+            after = after_effort_change(request, project) or return
+            request, notes, unfinished = after[:request], after[:notes], 0
           when :ended
             after = after_run(request, project, unfinished + 1) or return
             request, notes = after[:request], after[:notes]
@@ -346,6 +351,7 @@ module GoalnerWorker
             leave
             return { request: next_request, notes: [], same: false }
           end
+          return restarted_with_effort(next_request) if next_request["effort"] != request["effort"]
           if unfinished > @timings.retries.size
             fail_request(request, project, "The worker ran this request #{unfinished} times, and each run ended without finishing it. " \
               "The last run reported:\n\n```\n#{@last_report.to_s[-QUOTE..] || @last_report}\n```")
@@ -354,9 +360,30 @@ module GoalnerWorker
 
           wait = @timings.retries[unfinished - 1]
           @console.event("The run ended without finishing request #{request['id']}; continuing it in #{wait.round} seconds")
-          retry_wait(request, project, wait)
+          retry_wait(next_request, project, wait)
         end
       end
+
+      # What follows a run that was stopped because its request has another
+      # effort (spec agent-worker, "Continue a step with another effort";
+      # model-effort design.md, decision 5): the request to run next and its
+      # notes, or nil when there is none. It takes again, as the agent may
+      # have finished the request while the run was stopping.
+      def after_effort_change(request, project)
+        outcome = take_until_answered(project)
+        return if outcome.first == :none
+
+        { request: outcome[1], notes: outcome[1]["id"] == request["id"] ? [ :effort_changed ] : [] }
+      end
+
+      # Continues request, which a person restarted with another effort after
+      # its run ended: at once, and counting its unfinished runs anew.
+      def restarted_with_effort(request)
+        @console.event("Request #{request['id']} was restarted with #{effort_name(request)}; continuing it now")
+        { request:, notes: [ :effort_changed ], same: false }
+      end
+
+      def effort_name(request) = request["effort"] ? "the effort #{request['effort']}" : "the effort Auto"
 
       # Leaves a request that is no longer the agent's: what follows is the
       # output of no request, and any worker may remove its workspace once
@@ -366,7 +393,9 @@ module GoalnerWorker
         @state.leave_workspace
       end
 
-      # Waits before continuing request, taking requests as the heartbeat.
+      # Waits before continuing request, taking requests as the heartbeat. It
+      # continues the request as last taken, and at once when its effort
+      # changed.
       def retry_wait(request, project, seconds)
         deadline = monotonic + seconds
         while monotonic < deadline
@@ -374,7 +403,11 @@ module GoalnerWorker
           outcome = take(project)
           case outcome.first
           when :none then return nil
-          when :request then return { request: outcome[1], notes: [], same: false } if outcome[1]["id"] != request["id"]
+          when :request
+            return { request: outcome[1], notes: [], same: false } if outcome[1]["id"] != request["id"]
+            return restarted_with_effort(outcome[1]) if outcome[1]["effort"] != request["effort"]
+
+            request = outcome[1]
           when :unauthorized then lease_again!("its run token was refused")
           end
         end
@@ -567,7 +600,7 @@ module GoalnerWorker
         @console.event("#{resuming ? 'Continuing' : 'Starting'} session #{session} for the #{request['kind']} request #{request['id']} " \
           "of #{change['name']} in #{workspace['path']}")
         @context_reader.start_run
-        child = Child.new(command, env: run_env(change), chdir: workspace["path"], log:, on_line: ->(line) { watch(line) }).start
+        child = Child.new(command, env: run_env(change).merge(effort_env(request)), chdir: workspace["path"], log:, on_line: ->(line) { watch(line) }).start
         @state.record_run(child.pid)
         @last_report = nil
         watch_run(child, request, project)
@@ -580,7 +613,9 @@ module GoalnerWorker
       # heartbeat interval while it runs, and at once after the run reports
       # a compaction: a blocked compaction does not stop the run, so the take
       # that finds its change blocked has to come before the run goes on to
-      # finish its request.
+      # finish its request. A take that returns the same request with another
+      # effort than the run has stops the run too: a person restarted the step
+      # (spec agent-worker, "Request with another effort during a run").
       def watch_run(child, request, project)
         next_beat = monotonic + @timings.heartbeat
         @take_now = false
@@ -600,7 +635,13 @@ module GoalnerWorker
             stop_child(child)
             return [ :none ]
           when :request
-            next if outcome[1]["id"] == request["id"]
+            if outcome[1]["id"] == request["id"]
+              next if outcome[1]["effort"] == request["effort"]
+
+              @console.event("Request #{request['id']} was restarted with #{effort_name(outcome[1])}. Stopping the run to continue it")
+              stop_child(child)
+              return [ :effort ]
+            end
 
             @console.event("Goalner hands #{@agent['name']} request #{outcome[1]['id']} instead. Stopping the run")
             stop_child(child)
@@ -647,6 +688,7 @@ module GoalnerWorker
           "--strict-mcp-config", "--mcp-config", File.join(@home, ".claude", "goalner-worker.mcp.json"),
           "--output-format", "stream-json", "--verbose",
           *([ "--model", @agent["model"] ] if @agent["model"]),
+          *([ "--effort", request["effort"] ] if request["effort"]),
           *([ "--append-system-prompt", @agent["instructions"] ] if @agent["instructions"]) ]
       end
 
@@ -671,6 +713,11 @@ module GoalnerWorker
         { "GOALNER_TOKEN" => @token, "GOALNER_URL" => @runner.url, "GOALNER_MCP_URL" => @lease["mcp_url"],
           "GOALNER_WORKER_HOME" => @home, "GOALNER_TEST_DB_SUFFIX" => "c#{change['id']}" }
       end
+
+      # Takes CLAUDE_CODE_EFFORT_LEVEL, which would win over --effort, out of
+      # the environment of a run whose request has an effort (spec
+      # agent-worker, "Effort of a run"). With Auto it stays as it is.
+      def effort_env(request) = request["effort"] ? { "CLAUDE_CODE_EFFORT_LEVEL" => nil } : {}
 
       # Whether Claude Code keeps a transcript of the session, under any
       # working directory: session ids are UUIDs, so the name is enough.

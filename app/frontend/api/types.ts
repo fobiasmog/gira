@@ -136,12 +136,19 @@ export const CHANGE_PHASES = ["idea", "exploring", "proposed", "implementing", "
 export type ChangePhase = (typeof CHANGE_PHASES)[number]
 export type ChosenPhase = Exclude<ChangePhase, "done">
 
+// How much effort agents spend, lowest first, as Claude Code names the
+// levels (spec change-effort); null stands for Auto.
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
+export type Effort = (typeof EFFORTS)[number]
+
 export interface Change extends ChangeReference {
   archived_at: Timestamp | null
   phase: ChangePhase
   // Its place in the order of the project's ideas, from 0 (spec changes,
   // "Order of ideas"); null for a change that is not an open idea.
   position: number | null
+  // The effort its steps get when an agent takes them; null for Auto.
+  effort: Effort | null
   // Its agent's context is full, or it has no open request and the newest
   // comment of its thread was written by an agent.
   waiting_for_people: boolean
@@ -212,6 +219,8 @@ export interface ChangeRequest {
   state: RequestState
   // The explore request a person's edit of the idea in Exploring asked for.
   restart: boolean
+  // The effort its step runs with; null for Auto, and while it waits.
+  effort: Effort | null
   change: ChangeReference & { phase: ChangePhase }
   requested_by: UserCard
   taken_by: UserCard | null

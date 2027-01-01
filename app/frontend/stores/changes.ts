@@ -3,7 +3,7 @@ import { ref } from "vue"
 import { activeAgents, agentsApi } from "../api/agents.ts"
 import { changesApi, type IdeaNeighbour } from "../api/changes.ts"
 import { tasksApi } from "../api/tasks.ts"
-import type { Change, Id, ProjectAgent, TaskCard, TaskCounts } from "../api/types.ts"
+import type { Change, Effort, Id, ProjectAgent, TaskCard, TaskCounts } from "../api/types.ts"
 import { inOrderOfIdeas } from "../composables/changes.ts"
 
 const agentsById = (agents: ProjectAgent[]) => new Map(activeAgents(agents).map((agent) => [agent.id, agent]))
@@ -86,8 +86,8 @@ export const useChangesStore = defineStore("changes", () => {
     tasks.value.set(changeId, await changesApi.tasks(id, changeId))
   }
 
-  async function create(id: Id, name: string, idea = "", agent: Id | null = null): Promise<Change> {
-    const change = await changesApi.create(id, name, idea, agent)
+  async function create(id: Id, name: string, idea = "", agent: Id | null = null, effort: Effort | null = null): Promise<Change> {
+    const change = await changesApi.create(id, name, idea, agent, effort)
     await load(id)
     return change
   }

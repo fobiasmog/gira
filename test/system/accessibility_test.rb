@@ -153,6 +153,37 @@ class AccessibilityTest < ApplicationSystemTestCase
     page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
   end
 
+  # Spec web-client, "Effort slider": the slider, the note and the restart
+  # button name their controls, show focus, and fit a phone's width.
+  test "the effort slider on the change page and in the dialog: named, with its level, and nothing scrolls sideways at phone width" do
+    fix_login = @project.project_changes.find_by!(name: "fix-login")
+    ChangeRequest.ask!(change: fix_login, kind: "implement", by: @user)
+    ChangeRequest.take!(project: @project, agent: fix_login.reload.agent)
+    fix_login.reload.update!(effort: "xhigh")
+    sign_in @user.email_address, "correct horse battery"
+    visit "/app/projects/#{@project.id}/changes/fix-login"
+
+    assert_button "Restart step with this effort"
+    assert_equal "xhigh", find_field("Effort", type: "range")["aria-valuetext"]
+    assert_empty evaluate_script(PROBLEMS)
+    assert_empty unfocusable_indicators(25), "the change page has focusable elements without a visible focus indicator"
+
+    page.driver.browser.execute_cdp("Emulation.setDeviceMetricsOverride", width: 375, height: 800, deviceScaleFactor: 1, mobile: true)
+    visit "/app/projects/#{@project.id}/changes/fix-login"
+    assert_button "Restart step with this effort"
+    fits = "[window.innerWidth, document.documentElement.scrollWidth - document.documentElement.clientWidth]"
+    assert_equal [ 375, 0 ], evaluate_script(fits)
+
+    visit "/app/projects/#{@project.id}/changes"
+    click_button "New change"
+    within("dialog[open]") { assert_equal "Auto", find_field("Effort", type: "range")["aria-valuetext"] }
+    assert_empty evaluate_script(PROBLEMS)
+    assert_equal [ 375, 0 ], evaluate_script(fits)
+    assert_equal 0, evaluate_script("(({ scrollWidth, clientWidth }) => Math.max(0, scrollWidth - clientWidth))(document.querySelector('dialog[open]'))")
+  ensure
+    page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
+  end
+
   # Spec web-client, "Confirm a reset" and "Change page after a reset".
   test "resetting a change: the dialog and the held change's page name their controls, and the focus goes back, or to the change's name" do
     fix_login = @project.project_changes.find_by!(name: "fix-login")

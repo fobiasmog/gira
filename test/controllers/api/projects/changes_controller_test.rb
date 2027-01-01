@@ -6,7 +6,8 @@ require "test_helper"
 # and "Base branch of a change"; spec openspec-changes, "Read a change"; spec
 # agent-workspaces, "Workspace in change responses"; spec change-requests,
 # "Agent without a clone"; spec context-usage, "Current context of a change"
-# and "Context at the end of a request".
+# and "Context at the end of a request"; spec change-effort, "Effort of a
+# change", "Change the effort" and "Agents do not change the effort".
 class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
   TEXT = "## 1. Model\n\n- [ ] 1.1 Add the table\n- [ ] 1.2 Add the model\n\n## 2. API\n\n- [ ] 2.1 Add the routes\n"
 
@@ -437,14 +438,14 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     change, request, fish = explored_by_fish
     heron = create_agent(@project, name: "Heron").user
 
-    [ { phase: "proposed" }, { phase: "idea" }, { phase: "done" }, { agent: heron.id }, { agent: nil } ].each do |other|
+    [ { phase: "proposed" }, { phase: "idea" }, { phase: "done" }, { agent: heron.id }, { agent: nil }, { effort: "high" } ].each do |other|
       assert_no_difference [ -> { ChangeEvent.count }, -> { ChangeRequest.count } ] do
         update_change("export-csv", idea: "Second", **other)
       end
       assert_response :unprocessable_content
       assert response.parsed_body.dig("error", "fields", "idea").present?, other.inspect
     end
-    assert_equal [ "First", "exploring", fish, "taken" ], [ change.reload.idea, change.phase, change.agent, request.reload.state ]
+    assert_equal [ "First", "exploring", fish, "taken", nil ], [ change.reload.idea, change.phase, change.agent, request.reload.state, change.effort ]
   end
 
   test "fixed once proposed: 422 on the idea, and the idea unchanged" do
@@ -469,6 +470,97 @@ class Api::Projects::ChangesControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal [ "explore", "waiting", true ], response.parsed_body["request"].values_at("kind", "state", "restart")
     assert_nil response.parsed_body["agent"]
+  end
+
+  # Effort
+
+  def agent_headers = bearer(issue_agent_token(create_agent(@project), issuer: users(:one)))
+
+  test "create with an effort, or without one for Auto: in the response, in lists and when opened" do
+    post api_project_changes_path(@project), params: { name: "add-tags", effort: "high" }, as: :json
+    assert_response :created
+    assert_equal "high", response.parsed_body["effort"]
+
+    post api_project_changes_path(@project), params: { name: "export-csv" }, as: :json
+    assert_response :created
+    assert_nil response.parsed_body.fetch("effort")
+
+    get api_project_changes_path(@project)
+    assert_equal({ "add-tags" => "high", "export-csv" => nil }, response.parsed_body.to_h { |change| change.fetch_values("name", "effort") })
+    get api_project_change_path(@project, "add-tags")
+    assert_equal "high", response.parsed_body["effort"]
+  end
+
+  test "set the effort and put it back to Auto: the phase, agent and request unchanged, and nothing in the history" do
+    change, request, fish = explored_by_fish
+
+    assert_no_difference -> { ChangeEvent.count } do
+      update_change("export-csv", effort: "xhigh")
+      assert_response :success
+      assert_equal [ "xhigh", nil ], [ response.parsed_body["effort"], response.parsed_body["request"].fetch("effort") ]
+      assert_equal [ "xhigh", "exploring", fish, "taken" ], [ change.reload.effort, change.phase, change.agent, request.reload.state ]
+
+      update_change("export-csv", effort: nil)
+      assert_response :success
+      assert_nil change.reload.effort
+    end
+  end
+
+  test "an effort that is no level: 422 on the effort, creating and updating, and nothing changes" do
+    change = create_change("export-csv")
+    change.update!(effort: "low")
+
+    [ "extreme", "", 3, true, false, [ "high" ], { level: "high" } ].each do |effort|
+      update_change("export-csv", effort:)
+      assert_response :unprocessable_content
+      assert_equal [ "Effort must be low, medium, high, xhigh or max, or null for Auto" ], response.parsed_body.dig("error", "fields", "effort"), effort.inspect
+
+      assert_no_difference -> { Change.count } do
+        post api_project_changes_path(@project), params: { name: "add-tags", effort: }, as: :json
+      end
+      assert_response :unprocessable_content
+      assert response.parsed_body.dig("error", "fields", "effort").present?, effort.inspect
+    end
+    assert_equal "low", change.reload.effort
+  end
+
+  test "effort of an archived change: 422, and unchanged" do
+    change = create_change("fix-login")
+    change.archive!
+
+    update_change(change.id, effort: "high")
+
+    assert_response :unprocessable_content
+    assert_nil change.reload.effort
+  end
+
+  test "an agent sets the effort or creates a change with one: 422 on the effort, and nothing changes" do
+    change = create_change("export-csv")
+    headers = agent_headers
+
+    update_change("export-csv", effort: "max", phase: "exploring", headers:)
+    assert_response :unprocessable_content
+    assert response.parsed_body.dig("error", "fields", "effort").present?
+    assert_equal [ nil, "idea" ], [ change.reload.effort, change.phase ]
+
+    assert_no_difference -> { Change.count } do
+      post api_project_changes_path(@project), params: { name: "fix-login", effort: "high" }, headers:, as: :json
+    end
+    assert_response :unprocessable_content
+    assert response.parsed_body.dig("error", "fields", "effort").present?
+
+    post api_project_changes_path(@project), params: { name: "fix-login", effort: nil }, headers:, as: :json
+    assert_response :created
+  end
+
+  test "an agent sends the effort the change has: no change, and the phase moves" do
+    change = create_change("export-csv")
+    change.update!(effort: "high")
+
+    update_change("export-csv", phase: "exploring", effort: "high", headers: agent_headers)
+
+    assert_response :success
+    assert_equal [ "exploring", "high" ], [ change.reload.phase, change.effort ]
   end
 
   test "agent moves the phase: the change is in Exploring, with the agent in its history" do

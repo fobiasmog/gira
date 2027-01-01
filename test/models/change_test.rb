@@ -774,6 +774,42 @@ class ChangeTest < ActiveSupport::TestCase
     assert_equal [ "idea", 0 ], change.reload.values_at(:phase, :position)
   end
 
+  # Effort (spec change-effort)
+
+  test "effort: each level and Auto, in any phase, and Auto by default" do
+    change = create_change("export-csv")
+    assert_nil change.reload.effort
+
+    change.move_to!("proposed", by: users(:one))
+    [ *Change::EFFORTS, nil ].each do |effort|
+      change.update!(effort:)
+      assert_equal [ effort, "proposed" ], [ change.reload.effort, change.phase ] if effort
+      assert_nil change.reload.effort unless effort
+    end
+  end
+
+  test "effort: an unknown level is refused, by the database too" do
+    change = create_change("export-csv")
+
+    [ "extreme", "", "High", "auto" ].each do |effort|
+      change.effort = effort
+      assert_not change.valid?, effort
+      assert change.errors.of_kind?(:effort, :inclusion), effort
+    end
+    assert_raises(ActiveRecord::StatementInvalid) { Change.transaction(requires_new: true) { change.update_columns(effort: "extreme") } }
+    assert_nil change.reload.effort
+  end
+
+  test "effort: an archived change keeps its own" do
+    change = create_change("fix-login")
+    change.update!(effort: "high")
+    change.archive!
+
+    assert_not change.update(effort: "low")
+    assert change.errors.of_kind?(:base, :archived)
+    assert_equal "high", change.reload.effort
+  end
+
   # Reset to idea (spec change-reset; full-restart-button design.md, decision 1)
 
   # export-csv in Implementing with one of everything: Fish on it and
@@ -813,8 +849,9 @@ class ChangeTest < ActiveSupport::TestCase
 
   test "reset: everything but the idea is deleted, and the change is an idea at the top" do
     change, fish = change_with_everything
+    change.update!(effort: "high")
     other = create_change("add-tags")
-    kept = change.attributes.slice("id", "name", "idea", "base_branch", "created_at", "agent_id")
+    kept = change.attributes.slice("id", "name", "idea", "effort", "base_branch", "created_at", "agent_id")
     task_ids = change.tasks.ids
     assert_equal 7, task_ids.size
     assert change.blocked?

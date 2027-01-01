@@ -25,20 +25,28 @@ class Api::Projects::ChangesController < Api::BaseController
 
   # Under the project's lock, as an import is, so that two requests for one
   # name get a validation error rather than the unique index's. The agent,
-  # when given, is picked (spec change-requests, "Agent of a change").
+  # when given, is picked (spec change-requests, "Agent of a change"). Agents
+  # cannot give an effort (spec change-effort, "Agents do not change the
+  # effort").
   def create
-    change = @project.with_lock { @project.project_changes.create!(name: params[:name], idea: idea_param, agent_id: agent_param) }
+    change = @project.with_lock do
+      @project.project_changes.new(name: params[:name], idea: idea_param, agent_id: agent_param, effort: effort_param).tap do |change|
+        keep_effort_from_agents!(change)
+        change.save!
+      end
+    end
     render json: ChangeSerializer.new(change), status: :created
   end
 
-  # The idea, the phase, the agent, or any of them (add-change-conversation
-  # design.md, decision 3; add-change-requests design.md, decision 6). Under
+  # The idea, the phase, the agent, the effort, or any of them
+  # (add-change-conversation design.md, decision 3; add-change-requests
+  # design.md, decision 6; model-effort design.md, decision 3). Under
   # the project's lock, so that a phase move, a pick and an import or a take
   # of the same change do not interleave.
   #
   # A person's edit of the idea of an open change in Exploring restarts
-  # exploring, and comes alone: with a move to another phase or another
-  # agent, it is refused on the idea (restart-exploring-on-idea-edit
+  # exploring, and comes alone: with a move to another phase, another agent
+  # or another effort, it is refused on the idea (restart-exploring-on-idea-edit
   # design.md, decisions 1 and 6). An agent's edit there is refused as fixed,
   # by the model.
   def update
@@ -47,6 +55,8 @@ class Api::Projects::ChangesController < Api::BaseController
         change.keep_agents_off!(Current.user)
         change.idea = idea_param if params.key?(:idea)
         change.agent_id = agent_param if params.key?(:agent)
+        change.effort = effort_param if params.key?(:effort)
+        keep_effort_from_agents!(change)
         if restart?(change)
           restart!(change)
         else
@@ -65,16 +75,34 @@ class Api::Projects::ChangesController < Api::BaseController
     end
 
     # Restarts exploring with the idea sent, unless the update also moves the
-    # change to another phase or changes its agent. The phase it is in, or
-    # the agent it has, is no change.
+    # change to another phase or changes its agent or effort. The phase it is
+    # in, or the agent or effort it has, is no change.
     def restart!(change)
       moved = params.key?(:phase) && params[:phase] != change.phase_in_database
-      if moved || change.will_save_change_to_agent_id?
+      if moved || change.will_save_change_to_agent_id? || change.will_save_change_to_effort?
         change.errors.add(:idea, :restart_alone)
         raise ActiveRecord::RecordInvalid, change
       end
 
       change.restart_exploring!(idea: change.idea, by: Current.user)
+    end
+
+    # Refuses an agent that would change the effort, so that it cannot raise
+    # its own cost. The effort the change has already is no change.
+    def keep_effort_from_agents!(change)
+      return unless Current.user.agent? && change.will_save_change_to_effort?
+
+      change.errors.add(:effort, :people_only)
+      raise ActiveRecord::RecordInvalid, change
+    end
+
+    # A level, or null for Auto. The model refuses unknown texts; any other
+    # value is refused here, before the column's type makes a text of it.
+    def effort_param
+      effort = params[:effort]
+      return effort if effort.nil? || effort.is_a?(String)
+
+      raise ActiveRecord::RecordInvalid, Change.new.tap { |change| change.errors.add(:effort, :inclusion) }
     end
 
     # An agent's user id, or null for any free agent.

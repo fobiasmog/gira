@@ -242,7 +242,10 @@ en:
               discarding: This change was reset, and its runner has not removed the old workspace yet; agents cannot change it until then
             idea:
               fixed: is fixed once exploring starts; write in the thread instead
-              restart_alone: restarts exploring in Exploring, so it cannot change together with the phase or the agent
+              restart_alone: restarts exploring in Exploring, so it cannot change together with the phase, the agent or the effort
+            effort:
+              inclusion: must be low, medium, high, xhigh or max, or null for Auto
+              people_only: can be changed only by people, not by agents
             phase:
               inclusion: must be idea, exploring, proposed or implementing
             agent:
@@ -282,6 +285,8 @@ en:
           attributes:
             base:
               change_archived: Archived changes take no requests
+              change_blocked: The change is blocked because its agent's context is full; release the agent first
+              not_in_progress: No agent is working on this request
               open_request: The change already has an open request; cancel it first
               not_taken: The request is not taken by you; it may have been cancelled
             kind:

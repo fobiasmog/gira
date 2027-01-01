@@ -146,6 +146,8 @@ Rails.application.routes.draw do
           member do
             post :finish
             post :cancellation
+            # Session only, and not in the API document.
+            post :effort_restart
           end
         end
       end

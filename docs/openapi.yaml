@@ -934,7 +934,8 @@ paths:
         (`importOpenspecChange`) creates its change too, in the phase
         Proposed and without an idea. Pick the agent that will work on it in
         `agent`, or leave it out for any free agent; picking asks for no
-        step (`createRequest` does).
+        step (`createRequest` does). People can also give its `effort`;
+        agents cannot.
       requestBody:
         required: true
         content:
@@ -949,6 +950,8 @@ paths:
                   $ref: "#/components/schemas/ChangeIdea"
                 agent:
                   $ref: "#/components/schemas/ChangeAgentPick"
+                effort:
+                  $ref: "#/components/schemas/ChangeEffort"
       responses:
         "201":
           description: The change.
@@ -1000,9 +1003,9 @@ paths:
     patch:
       operationId: updateChange
       tags: [Changes]
-      summary: Move a change to another phase, edit its idea, or pick its agent
+      summary: Move a change to another phase, edit its idea, pick its agent, or set its effort
       description: |
-        Send `phase`, `idea`, `agent`, or any of them. Move the change as your work on it
+        Send `phase`, `idea`, `agent`, `effort`, or any of them. Move the change as your work on it
         moves: to `exploring` when you start exploring its idea, and to
         `implementing` when you are told to implement it. Importing it moves
         a change in Idea or Exploring to Proposed by itself. Any of `idea`,
@@ -1018,12 +1021,16 @@ paths:
         `explore` request marked `restart` is asked for in their name, and the
         agent on the change stays on it with a new session (`session_id`), its
         block ended. Such an update cannot also move the change to another
-        phase or change its agent; sending the phase or the agent it already
-        has is no change. Sending the idea the change already has changes
+        phase or change its agent or its effort; sending the phase, the agent
+        or the effort it already has is no change. Sending the idea the change already has changes
         nothing. Later, and for agents once exploring starts, corrections go
         into its thread (`createChangeComment`). The agent can be picked or
         cleared only while no agent is on the change; release it first
-        (`releaseChangeAgent`). An archived change cannot be changed. The API
+        (`releaseChangeAgent`).
+
+        People, and not agents, can set the effort in any phase. A step that
+        an agent has taken keeps its effort; the new one applies from the
+        next step. An archived change cannot be changed. The API
         also accepts PUT.
       parameters:
         - $ref: "#/components/parameters/ProjectId"
@@ -2248,6 +2255,20 @@ components:
       maxLength: 100000
       description: Markdown that says what the work is, stored exactly as written. It can be changed while the change is in Idea, and by people while it is in Exploring, which restarts exploring (`updateChange`).
 
+    Effort:
+      type: [string, "null"]
+      enum: [low, medium, high, xhigh, max, null]
+      description: |
+        How much effort agents spend: `low`, `medium`, `high`, `xhigh` or
+        `max`, or `null` for Auto, which leaves it to the agent's tool.
+
+    ChangeEffort:
+      description: |
+        The effort of the change's steps; `null`, the default, for Auto. Only
+        people can set it: an agent that would change it is refused.
+      allOf:
+        - $ref: "#/components/schemas/Effort"
+
     ChangePhase:
       type: string
       enum: [idea, exploring, proposed, implementing, done]
@@ -2259,7 +2280,7 @@ components:
 
     ChangeFields:
       type: object
-      required: [id, name, archived_at, phase, position, base_branch, waiting_for_people, task_counts, request, agent, workspace, merge]
+      required: [id, name, archived_at, phase, position, base_branch, effort, waiting_for_people, task_counts, request, agent, workspace, merge]
       properties:
         id: { type: integer }
         name:
@@ -2280,6 +2301,8 @@ components:
             is not an open idea. Lists of open changes stay newest first.
         base_branch:
           $ref: "#/components/schemas/BaseBranch"
+        effort:
+          $ref: "#/components/schemas/ChangeEffort"
         waiting_for_people:
           type: boolean
           description: |
@@ -2391,6 +2414,8 @@ components:
           $ref: "#/components/schemas/ChangeIdea"
         agent:
           $ref: "#/components/schemas/ChangeAgentPick"
+        effort:
+          $ref: "#/components/schemas/ChangeEffort"
 
     ChangeAgentPick:
       type: [integer, "null"]
@@ -2495,7 +2520,7 @@ components:
 
     RequestFields:
       type: object
-      required: [id, kind, state, restart, change, requested_by, taken_by, finished_by, created_at, taken_at, finished_at]
+      required: [id, kind, state, restart, effort, change, requested_by, taken_by, finished_by, created_at, taken_at, finished_at]
       properties:
         id: { type: integer }
         kind:
@@ -2511,6 +2536,13 @@ components:
             Exploring asked for (`updateChange`): exploring starts over, in a
             new session, and the thread and history before the restart
             concern the earlier idea. False for every other request.
+        effort:
+          description: |
+            The effort the step runs with: the change's when an agent took
+            it, or when a person last restarted the step with it. `null` for
+            Auto, and while the request waits.
+          allOf:
+            - $ref: "#/components/schemas/Effort"
         requested_by:
           $ref: "#/components/schemas/UserCard"
         taken_by:

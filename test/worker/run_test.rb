@@ -7,7 +7,9 @@ require "support/goalner_worker_harness"
 # design.md, decision 5; restart-exploring-on-idea-edit design.md, decision
 # 5; agents-can-switch-between-changes design.md, decision 8), and
 # "Implement in a new conversation" (implement-with-new-context design.md,
-# decisions 4 and 5).
+# decisions 4 and 5), and "Effort of a run", "Request with another effort
+# during a run" and "Continue a step with another effort" (model-effort
+# design.md, decision 5).
 class GoalnerWorkerRunTest < ActiveSupport::TestCase
   include GoalnerWorkerHarness
 
@@ -20,6 +22,7 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
   # The session Goalner gives Fish's stint when it takes an implement request.
   IMPLEMENTING = "44444444-5555-4666-b777-888888888888".freeze
   RESTARTED_NOTE = /A person edited the change's idea, and exploring started over in this new conversation/
+  EFFORT_NOTE = /A person restarted this step with another effort level/
   CONTEXT_LOST_NOTE = /Your earlier conversation on this change was lost/
 
   setup do
@@ -361,6 +364,123 @@ class GoalnerWorkerRunTest < ActiveSupport::TestCase
     @api.taken = nil
     wait_until("the run to be killed", timeout: 15) { !alive?(fake_calls.sole["pid"]) }
     assert_equal 0, stop_worker(pid)
+  end
+
+  # Effort of a run
+
+  test "high: the run that creates the session and the one that continues it get --effort high, and not the worker's own level" do
+    modes("unfinished", "finish")
+    give_request(12, effort: "high")
+    pid = start_worker(agent_id.to_s, env: { "CLAUDE_CODE_EFFORT_LEVEL" => "low" })
+    finish_and_stop(pid)
+
+    first, second = fake_calls
+    assert_equal [ SESSION, SESSION ], [ option(first, "--session-id"), option(second, "--resume") ]
+    assert_equal [ [ "high", nil ] ] * 2, [ first, second ].map { |call| [ option(call, "--effort"), call["effort_env"] ] }
+    assert_no_match EFFORT_NOTE, prompt_of(second)
+  end
+
+  test "Auto: no --effort, and the worker's own level stays in the environment" do
+    pid = run_one("finish", env: { "CLAUDE_CODE_EFFORT_LEVEL" => "low" })
+    finish_and_stop(pid)
+
+    assert_not_includes fake_calls.sole["args"], "--effort"
+    assert_equal "low", fake_calls.sole["effort_env"]
+  end
+
+  # Request with another effort during a run
+
+  test "restarted by a person: the worker stops the run, and resumes the same session at once with the new effort and the note" do
+    pid = run_one("hang", "finish", env: { "GOALNER_WORKER_RETRY_SECONDS" => "60,60,60" })
+    wait_until("the run") { transcript? }
+
+    @api.restart_step("max")
+    finish_and_stop(pid)
+
+    stopped, resumed = fake_calls
+    assert_not alive?(stopped["pid"])
+    assert_equal [ nil, "max" ], [ stopped, resumed ].map { |call| option(call, "--effort") }
+    assert_equal [ SESSION, nil ], [ option(resumed, "--resume"), option(resumed, "--session-id") ]
+    assert_equal workspace_path, File.realpath(resumed["cwd"])
+    assert_match EFFORT_NOTE, prompt_of(resumed)
+    assert_no_match(/Your previous run of this request was interrupted/, prompt_of(resumed))
+    assert_match(/Request 12 was restarted with the effort max\. Stopping the run/, output_of(pid))
+  end
+
+  test "restarted with Auto: the run goes on without --effort" do
+    modes("hang", "finish")
+    give_request(12, effort: "max")
+    pid = start_worker(agent_id.to_s)
+    wait_until("the run") { transcript? }
+
+    @api.restart_step(nil)
+    finish_and_stop(pid)
+
+    assert_equal [ "max", nil ], fake_calls.map { |call| option(call, "--effort") }
+  end
+
+  test "a restart does not count as an unfinished run: three waits still follow it" do
+    pid = run_one("unfinished", "unfinished", "unfinished", "hang", "unfinished", "finish")
+    wait_until("the fourth run") { fake_calls.size == 4 }
+
+    @api.restart_step("low")
+    finish_and_stop(pid)
+
+    assert_equal [ 6, "done" ], [ fake_calls.size, @api.finished.sole["outcome"] ]
+  end
+
+  test "finished while stopping: the worker does not run the request again" do
+    pid = run_one("finish_on_int", "finish", env: { "GOALNER_WORKER_INTERRUPT_SECONDS" => "5" })
+    wait_until("the run") { transcript? }
+    wait_until("the run's lines") { @api.output(12).any? }
+
+    @api.restart_step("max")
+    wait_until("the request to be finished") { @api.finished.any? }
+    takes = @api.claims.size
+    wait_until("the worker to wait again") { @api.claims.size > takes + 2 }
+    assert_equal 0, stop_worker(pid)
+
+    assert_equal 1, fake_calls.size
+  end
+
+  test "effort changed without a restart: the request comes back with the effort it has, and the run goes on" do
+    modes("hang")
+    give_request(12, effort: "high")
+    pid = start_worker(agent_id.to_s)
+    wait_until("the run") { fake_calls.any? }
+    takes = @api.claims.size
+    wait_until("takes during the run") { @api.claims.size > takes + 3 }
+
+    assert alive?(fake_calls.sole["pid"])
+    assert_equal 0, stop_worker(pid)
+  end
+
+  # Whether the run's session has a transcript, so that it can be resumed.
+  def transcript? = Dir.glob(File.join(@tmp, "claude", "projects", "*", "#{SESSION}.jsonl")).any?
+
+  test "restarted between two runs: the request goes on with the new effort without waiting out the minute" do
+    pid = run_one("unfinished", "finish", env: { "GOALNER_WORKER_RETRY_SECONDS" => "60,300,900" })
+    wait_until("the wait") { output_of(pid).include?("continuing it in 60 seconds") }
+
+    @api.restart_step("max")
+    finish_and_stop(pid)
+
+    resumed = fake_calls.last
+    assert_equal [ SESSION, "max" ], [ option(resumed, "--resume"), option(resumed, "--effort") ]
+    assert_match EFFORT_NOTE, prompt_of(resumed)
+  end
+
+  test "restarted just before a run ends unfinished: the request goes on with the new effort without a wait" do
+    # No take during the run: the one after it finds the new effort.
+    pid = run_one("hang", "finish", env: { "GOALNER_WORKER_RETRY_SECONDS" => "60,300,900", "GOALNER_WORKER_HEARTBEAT_SECONDS" => "60" })
+    wait_until("the run's lines") { @api.output(12).include?("  → Read: app/models/change.rb") }
+
+    @api.restart_step("max")
+    Process.kill("INT", fake_calls.sole["pid"])
+    finish_and_stop(pid)
+
+    assert_equal [ nil, "max" ], fake_calls.map { |call| option(call, "--effort") }
+    assert_match EFFORT_NOTE, prompt_of(fake_calls.last)
   end
 
   # After a run

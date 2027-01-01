@@ -128,7 +128,9 @@ class Api::Runners::LeasesControllerTest < ActionDispatch::IntegrationTest
     Workspace.record!(change:, runner: @laptop, path: "/home/bob/goalner/workspaces/GOAL/export-csv", branch: "export-csv")
     change.update!(phase: "proposed")
     implement = ChangeRequest.ask!(change:, kind: "implement", by: @bob)
+    change.update!(effort: "high")
     ChangeRequest.take!(project: @goal, agent: @fish.user, runner: @laptop)
+    change.reload.update!(effort: "low")
 
     lease_request
 
@@ -138,7 +140,7 @@ class Api::Runners::LeasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ change.id, "export-csv", "implementing", "main", change.reload.agent_session_id ], body.values_at("id", "name", "phase", "base_branch", "session_id")
     assert_equal({ "id" => @goal.id, "short_name" => "GOAL" }, body["project"])
     assert_equal [ "laptop", "/home/bob/goalner/workspaces/GOAL/export-csv", "export-csv", "active" ], [ body.dig("workspace", "runner", "name"), *body["workspace"].values_at("path", "branch", "state") ]
-    assert_equal [ implement.id, "implement", "taken" ], body["request"].values_at("id", "kind", "state")
+    assert_equal [ implement.id, "implement", "taken", "high" ], body["request"].values_at("id", "kind", "state", "effort")
   end
 
   test "restart mark in a lease: the restarted explore request Fish took is named marked, and one asked for as usual is not" do

@@ -22,7 +22,7 @@ class GoalnerWorkerRestartTest < ActiveSupport::TestCase
   test "Ctrl-C and start again: the worker stops the run, releases its lease and exits 0, and the next one resumes the session with the interrupted note" do
     configure
     modes("hang", "finish")
-    give_request(12)
+    give_request(12, effort: "high")
     first = start_worker(agent_id.to_s)
     wait_until("the run") { fake_calls.any? }
 
@@ -40,6 +40,7 @@ class GoalnerWorkerRestartTest < ActiveSupport::TestCase
     assert_equal SESSION, option(resumed, "--resume")
     assert_match(/Your previous run of this request was interrupted/, prompt_of(resumed))
     assert_match(/"id": 12/, prompt_of(resumed))
+    assert_equal [ "high", "high" ], fake_calls.map { |call| option(call, "--effort") }
   end
 
   test "killed with its run left going: the next worker leases Fish at once, stops the old run first, and continues the taken request" do

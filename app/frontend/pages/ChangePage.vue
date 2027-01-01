@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue"
 import { storeToRefs } from "pinia"
 import { useRoute, useRouter } from "vue-router"
 import AppField from "../components/ui/AppField.vue"
@@ -19,12 +19,14 @@ import ChangeLog from "../components/changes/ChangeLog.vue"
 import ChangeMerge from "../components/changes/ChangeMerge.vue"
 import MergeDialog from "../components/changes/MergeDialog.vue"
 import ContextMeter from "../components/changes/ContextMeter.vue"
+import EffortSlider from "../components/changes/EffortSlider.vue"
+import { effortDifference, effortName } from "../components/changes/effort.ts"
 import { agentOption, historyText, resolveComment, statusText } from "../components/changes/requestTexts.ts"
 import { changesApi, type ChangeFields } from "../api/changes.ts"
 import { activeAgents, agentsApi } from "../api/agents.ts"
 import { tasksApi } from "../api/tasks.ts"
 import { ApiError } from "../api/client.ts"
-import { type ChangeDetail, type ChangeEvent, type Comment, type MergeStrategy, type ProjectAgent } from "../api/types.ts"
+import { type ChangeDetail, type ChangeEvent, type Comment, type Effort, type MergeStrategy, type ProjectAgent } from "../api/types.ts"
 import {
   agentAtWork, asksForReply, boardProgress, canAskStep, changeSteps, discarding, mergeOpen, nextStep, refresher, sessionRunning, statusLine, threadEntries, unfinished,
   type MergeChoice, type StepView, type ThreadOrder,
@@ -73,6 +75,11 @@ const resetting = ref(false)
 // How many times the change was reset from this page: an answer asked for
 // before a reset would bring back what it deleted, so it is dropped.
 const resets = ref(0)
+// How many times the page saved the effort or restarted a step with it: an
+// answer asked for before that is out of date, and is asked for again.
+let effortSaves = 0
+// An effort chosen on the slider that is not saved yet.
+const chosenEffort = shallowRef<{ effort: Effort | null } | null>(null)
 // The texts of the files shown so far, by path, and whether the file is
 // shown as its source.
 const fileTexts = ref(new Map<string, string>())
@@ -97,6 +104,7 @@ async function load([projectId, changeRef]: readonly [number, string]) {
   fileTexts.value = new Map()
   source.value = false
   mergeDialog.value = false
+  chosenEffort.value = null
   // The board store has the columns that tell which cards are done.
   const ready = await ui.load(board.projectId === projectId ? Promise.resolve(true) : board.load(projectId, OTHER_TAB).then(() => true))
   if (!ready) return
@@ -133,11 +141,13 @@ async function update(fields: ChangeFields): Promise<ChangeDetail> {
   return updated
 }
 
-async function refresh() {
+async function refresh(): Promise<void> {
   const before = resets.value
+  const saves = effortSaves
   try {
     const detail = await changesApi.show(props.projectId, change.value!.id)
     if (resets.value !== before) return
+    if (effortSaves !== saves) return refresh()
     change.value = detail
     syncBoard(detail)
   } catch (error) {
@@ -204,15 +214,17 @@ async function askStep() {
 }
 
 // The change, its thread and the agents' states, as they are now.
-async function reload() {
+async function reload(): Promise<void> {
   const current = change.value
   if (!current) return
   const before = resets.value
+  const saves = effortSaves
   try {
     const [detail, thread, listed] = await Promise.all([
       changesApi.show(props.projectId, current.id), changesApi.comments(props.projectId, current.id), agentsApi.inProject(props.projectId),
     ])
     if (change.value?.id !== current.id || resets.value !== before) return
+    if (effortSaves !== saves) return reload()
     change.value = detail
     comments.value = thread
     agents.value = activeAgents(listed)
@@ -264,6 +276,66 @@ async function pickAgent(event: Event) {
   } catch (error) {
     select.value = String(change.value?.agent?.user.id ?? "")
     ui.fail(error)
+  }
+}
+
+// Effort (spec web-client, "Effort on the change page" and "Restart a step
+// from the change page"; model-effort design.md, decision 6)
+
+const shownEffort = computed(() => (chosenEffort.value ? chosenEffort.value.effort : change.value?.effort ?? null))
+const effortNote = computed(() => (change.value ? effortDifference(change.value) : null))
+let savingEffort = false
+const restartingStep = ref(false)
+
+// One update at a time, and then the latest choice, so that answers out of
+// order cannot leave an older one. A failure puts the slider back to the
+// saved effort.
+async function chooseEffort(effort: Effort | null) {
+  chosenEffort.value = { effort }
+  if (savingEffort) return
+  savingEffort = true
+  try {
+    while (chosenEffort.value && change.value) {
+      const choice: { effort: Effort | null } = chosenEffort.value
+      const { id } = change.value
+      const before = resets.value
+      const updated: ChangeDetail = await changesApi.update(props.projectId, id, { effort: choice.effort })
+      // The page shows another change by now, or the change was reset.
+      if (change.value?.id !== id) continue
+      effortSaves++
+      if (resets.value === before) {
+        change.value = updated
+        syncBoard(updated)
+      } else {
+        change.value = { ...change.value, effort: updated.effort }
+      }
+      if (chosenEffort.value === choice) chosenEffort.value = null
+    }
+  } catch (error) {
+    chosenEffort.value = null
+    ui.fail(error)
+  } finally {
+    savingEffort = false
+  }
+}
+
+// The worker then stops the run and continues the same request.
+async function restartStep() {
+  const request = change.value?.request
+  if (!request || restartingStep.value) return
+  restartingStep.value = true
+  try {
+    const restarted = await changesApi.restartStep(props.projectId, request.id)
+    effortSaves++
+    ui.toast(t("changePage.effortRestarted", { effort: effortName(restarted.effort) }))
+  } catch (error) {
+    // A refusal says why, such as that the step ended meanwhile.
+    const refusal = error instanceof ApiError && error.status === 422 ? error.fields.base?.[0] : undefined
+    if (refusal) ui.toast(refusal, "error")
+    else ui.fail(error)
+  } finally {
+    await reload()
+    restartingStep.value = false
   }
 }
 
@@ -621,6 +693,7 @@ async function cancelMerge() {
         <p class="small muted change-header__meta">
           <span>{{ t("changePage.progress", { done: progress.done, total: progress.total }) }}</span>
           <span>{{ t("changePage.baseBranch", { branch: change.base_branch }) }}</span>
+          <span v-if="!isOpen">{{ t("changePage.effort", { effort: effortName(change.effort) }) }}</span>
           <RouterLink v-if="isOpen" :to="boardLocation(projectId, 'kanban', { kind: 'change', name: change.name })">{{ t("changePage.openBoard") }}</RouterLink>
         </p>
       </div>
@@ -670,6 +743,25 @@ async function cancelMerge() {
         </template>
         <button v-if="change.request" type="button" class="button button--secondary" @click="cancelRequest">{{ t("changePage.cancelRequest") }}</button>
         <button v-if="agentOn" type="button" class="button button--secondary" @click="release">{{ t("changePage.release", { name: agentOn.name }) }}</button>
+      </div>
+      <div class="change-request__effort">
+        <label for="change-effort" class="small change-request__effort-label">{{ t("changes.effort") }}</label>
+        <EffortSlider id="change-effort" :effort="shownEffort" @choose="chooseEffort" />
+        <div v-if="effortNote" class="change-request__effort-note">
+          <p class="small muted" role="status">{{ t("changePage.effortNote", { step: effortName(effortNote.step), next: effortName(effortNote.next) }) }}</p>
+          <template v-if="effortNote.restartable">
+            <button
+              type="button"
+              class="button button--secondary"
+              :disabled="restartingStep || chosenEffort !== null"
+              aria-describedby="change-effort-restart"
+              @click="restartStep"
+            >
+              {{ t("changePage.effortRestart") }}
+            </button>
+            <p id="change-effort-restart" class="small muted">{{ t("changePage.effortRestartNote") }}</p>
+          </template>
+        </div>
       </div>
     </section>
 
@@ -866,6 +958,11 @@ async function cancelMerge() {
 .change-request__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .change-request__pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .change-request__specs { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
+/* On a line of its own below the status and the actions, with the note under the slider. */
+.change-request__effort { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-inline-size: 0; }
+.change-request__effort-label { font-weight: 500; }
+.change-request__effort-note { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.change-request__effort-note [role="status"] { flex: 1 1 100%; }
 .change-request__pick select { inline-size: auto; max-inline-size: 20rem; }
 
 .change-header {

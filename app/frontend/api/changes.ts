@@ -1,6 +1,6 @@
 import { api, request, UPLOAD_TIMEOUT_MS } from "./client.ts"
 import type {
-  AskableKind, Change, ChangeDetail, ChangeFile, ChangeRequest, ChosenPhase, Comment, Id, Merge, MergeStrategy, OutputPage,
+  AskableKind, Change, ChangeDetail, ChangeFile, ChangeRequest, ChosenPhase, Comment, Effort, Id, Merge, MergeStrategy, OutputPage,
   RequestWithOutput, TaskCard, ToolResult,
 } from "./types.ts"
 
@@ -13,6 +13,8 @@ export interface ChangeFields {
   phase?: ChosenPhase
   // An agent's id to pick, or null for any free agent.
   agent?: Id | null
+  // Null for Auto.
+  effort?: Effort | null
 }
 
 // A merge to ask for: into which branch, and how.
@@ -28,9 +30,9 @@ export const changesApi = {
   // Open changes newest first; archived ones most recently archived first.
   list: (projectId: Id, view: "open" | "archived" = "open") => api.get<Change[]>(base(projectId), { view }),
   show: (projectId: Id, ref: Id | string) => api.get<ChangeDetail>(one(projectId, ref)),
-  // An empty idea is no idea; no agent is any free agent.
-  create: (projectId: Id, name: string, idea = "", agent: Id | null = null) =>
-    api.post<Change>(base(projectId), { name, idea: idea.trim() ? idea : null, agent }),
+  // An empty idea is no idea; no agent is any free agent; no effort is Auto.
+  create: (projectId: Id, name: string, idea = "", agent: Id | null = null, effort: Effort | null = null) =>
+    api.post<Change>(base(projectId), { name, idea: idea.trim() ? idea : null, agent, effort }),
   // The idea, while the change is in Idea, and the phase.
   update: (projectId: Id, ref: Id | string, fields: ChangeFields) => api.patch<ChangeDetail>(one(projectId, ref), fields),
   archive: (projectId: Id, ref: Id | string) => api.post<Change>(`${one(projectId, ref)}/archival`),
@@ -46,6 +48,8 @@ export const changesApi = {
   askStep: (projectId: Id, ref: Id | string, kind: AskableKind, comment = "") =>
     api.post<ChangeRequest>(`${one(projectId, ref)}/requests`, comment.trim() ? { kind, comment } : { kind }),
   cancelRequest: (projectId: Id, requestId: Id) => api.post<ChangeRequest>(`/projects/${projectId}/requests/${requestId}/cancellation`),
+  // Restarts a taken request with its change's effort (spec change-effort).
+  restartStep: (projectId: Id, requestId: Id) => api.post<ChangeRequest>(`/projects/${projectId}/requests/${requestId}/effort_restart`),
   // Asks to merge the branch of a change whose specs are archived (spec
   // change-merges).
   merge: (projectId: Id, ref: Id | string, fields: MergeFields) => api.post<Merge>(`${one(projectId, ref)}/merges`, fields),

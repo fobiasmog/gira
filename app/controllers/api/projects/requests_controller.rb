@@ -14,6 +14,10 @@
 #   decisions 3 and 10).
 # - finish: the agent that took a request finishes it as done or failed.
 # - cancellation: members cancel an open request.
+# - effort_restart: members restart a taken request with its change's effort
+#   (spec change-effort, "Restart a step with the change's effort";
+#   model-effort design.md, decision 4). Session only, and not in the API
+#   document.
 # - context_full: an agent whose context is full blocks its change.
 #
 # Only agents claim and report a full context: people get 403 agents_only.
@@ -21,7 +25,7 @@ class Api::Projects::RequestsController < Api::BaseController
   include ProjectScoped
   allow_token_access only: %i[ claim finish cancellation context_full ]
   before_action :require_agent, only: %i[ claim context_full ]
-  before_action :set_change_request, only: %i[ finish cancellation ]
+  before_action :set_change_request, only: %i[ finish cancellation effort_restart ]
 
   def claim
     lease = Current.api_token&.agent_lease
@@ -37,6 +41,11 @@ class Api::Projects::RequestsController < Api::BaseController
 
   def cancellation
     @change_request.cancel!(by: Current.user)
+    render json: serialize(@change_request)
+  end
+
+  def effort_restart
+    @change_request.restart_with_effort!
     render json: serialize(@change_request)
   end
 

@@ -3,20 +3,21 @@ import { ref, watch } from "vue"
 import AppDialog from "../ui/AppDialog.vue"
 import AppField from "../ui/AppField.vue"
 import AppTextarea from "../ui/AppTextarea.vue"
+import EffortSlider from "./EffortSlider.vue"
 import { ApiError } from "../../api/client.ts"
 import { activeAgents, agentsApi } from "../../api/agents.ts"
-import type { Change, FieldErrors, Id, ProjectAgent } from "../../api/types.ts"
+import type { Change, Effort, FieldErrors, Id, ProjectAgent } from "../../api/types.ts"
 import { typedChangeName } from "../../composables/changes.ts"
 import { useUiStore } from "../../stores/ui.ts"
 import { t } from "../../i18n/index.ts"
 import { agentOption } from "./requestTexts.ts"
 
-// Asks for a new change's name, its idea and its agent (spec web-client,
-// "New change dialog"). The name is lowercased and spaces become hyphens as
+// Asks for a new change's name, its idea, its agent and its effort (spec
+// web-client, "New change dialog" and "Effort in the new change dialog"). The name is lowercased and spaces become hyphens as
 // it is typed; the server's validation errors are shown at their fields,
 // and the dialog stays open. The agents are offered with their states, as
 // they are when the dialog opens.
-const props = defineProps<{ projectId: Id; create: (name: string, idea: string, agent: Id | null) => Promise<Change> }>()
+const props = defineProps<{ projectId: Id; create: (name: string, idea: string, agent: Id | null, effort: Effort | null) => Promise<Change> }>()
 const open = defineModel<boolean>("open", { required: true })
 const emit = defineEmits<{ created: [change: Change] }>()
 
@@ -25,6 +26,7 @@ const name = ref("")
 const idea = ref("")
 // "" for any free agent, or an agent's id.
 const agent = ref("")
+const effort = ref<Effort | null>(null)
 const agents = ref<ProjectAgent[]>([])
 const errors = ref<FieldErrors>({})
 const busy = ref(false)
@@ -34,6 +36,7 @@ watch(open, async (value) => {
   name.value = ""
   idea.value = ""
   agent.value = ""
+  effort.value = null
   errors.value = {}
   try {
     agents.value = activeAgents(await agentsApi.inProject(props.projectId))
@@ -58,7 +61,7 @@ async function submit() {
   busy.value = true
   errors.value = {}
   try {
-    const change = await props.create(name.value.trim(), idea.value, agent.value ? Number(agent.value) : null)
+    const change = await props.create(name.value.trim(), idea.value, agent.value ? Number(agent.value) : null, effort.value)
     open.value = false
     emit("created", change)
   } catch (error) {
@@ -99,6 +102,11 @@ async function submit() {
             <option value="">{{ t("changes.anyAgent") }}</option>
             <option v-for="candidate in agents" :key="candidate.id" :value="String(candidate.id)">{{ agentOption(candidate) }}</option>
           </select>
+        </template>
+      </AppField>
+      <AppField :label="t('changes.effort')" :hint="t('changes.effortHint')" :errors="errors.effort">
+        <template #default="{ control }">
+          <EffortSlider v-bind="control" :effort="effort" @choose="(chosen) => (effort = chosen)" />
         </template>
       </AppField>
     </form>

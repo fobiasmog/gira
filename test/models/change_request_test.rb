@@ -7,7 +7,8 @@ require "test_helper"
 # "Check-ins"; spec changes, "Archive a change", "Change history" and
 # "Waiting for people"; add-change-requests design.md, decisions 1 to 5, 7
 # to 10 and 13; agents-can-switch-between-changes design.md, decisions 1 to 3
-# and 10.
+# and 10. Spec change-effort, "Effort of a step" and "Restart a step with the
+# change's effort".
 class ChangeRequestTest < ActiveSupport::TestCase
   setup do
     @project = projects(:goal)
@@ -720,6 +721,74 @@ class ChangeRequestTest < ActiveSupport::TestCase
     request.cancel!(by: @member)
 
     assert_equal [ "done", @fish ], [ request.reload.state, request.finished_by ]
+  end
+
+  # Effort of a step
+
+  test "effort: the step gets its change's when taken, keeps it when taken again, and the next step gets the new one" do
+    change = create_change("export-csv", effort: "high")
+    assert_nil ask(change, "explore").effort
+
+    request = take(@fish)
+    assert_equal "high", request.reload.effort
+
+    change.reload.update!(effort: "low")
+    assert_equal [ request, "high" ], take(@fish).then { |again| [ again, again.effort ] }
+
+    request.finish!(by: @fish, outcome: "done", comment: "Done.")
+    ask(change, "propose")
+    assert_equal [ "propose", "low" ], take(@fish).then { |taken| [ taken.kind, taken.reload.effort ] }
+  end
+
+  test "restart with the effort: the same request, taken by Fish in the same session, with the change's effort" do
+    change = create_change("export-csv", phase: "proposed")
+    request = implement_taken_by_fish(change)
+    session, taken_at = change.reload.agent_session_id, request.reload.taken_at
+    change.update!(effort: "max")
+
+    assert_no_difference [ -> { ChangeRequest.count }, -> { ChangeEvent.count } ] do
+      request.restart_with_effort!
+    end
+
+    assert_equal [ "max", "taken", @fish, taken_at ], request.reload.then { |r| [ r.effort, r.state, r.taken_by, r.taken_at ] }
+    assert_equal session, change.reload.agent_session_id
+    assert_equal [ request, "max" ], take(@fish).then { |again| [ again, again.effort ] }
+
+    change.update!(effort: nil)
+    assert_nil request.restart_with_effort!.reload.effort
+  end
+
+  test "restart with the same effort: nothing changes" do
+    request = implement_taken_by_fish(create_change("export-csv", phase: "proposed", effort: "high"))
+    before = request.reload.attributes
+
+    request.restart_with_effort!
+
+    assert_equal before, request.reload.attributes
+  end
+
+  test "restart a waiting, finished or cancelled request, or one of a blocked or archived change: refused, and unchanged" do
+    change = create_change("export-csv", phase: "proposed")
+    refuse = ->(request, error) do
+      change.reload.update_columns(effort: "max")
+      raised = assert_raises(ActiveRecord::RecordInvalid) { request.restart_with_effort! }
+      assert raised.record.errors.of_kind?(:base, error), raised.message
+      assert_nil request.reload.effort
+      change.update_columns(effort: nil)
+    end
+
+    request = ask(change, "implement")
+    refuse.(request, :not_in_progress)
+    take(@fish)
+    assert Change.block_for_full_context!(project: @project, agent: @fish)
+    refuse.(request, :change_blocked)
+    change.reload.update!(agent_blocked_at: nil)
+    ChangeRequest.find(request.id).finish!(by: @fish, outcome: "done", comment: "Done.")
+    refuse.(request, :not_in_progress)
+    cancelled = ask(change, "archive").cancel!(by: @member)
+    refuse.(cancelled, :not_in_progress)
+    change.reload.archive!(by: @member)
+    refuse.(cancelled, :change_archived)
   end
 
   # Check-ins

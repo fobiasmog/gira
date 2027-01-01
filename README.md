@@ -77,8 +77,9 @@ Endpoints available to tokens, all under `/api`:
 - labels, and changes (list, create, show, update, with `archival`, `tasks`,
   `comments` and `file?path=`) under `/projects/:id`, where a change in a path
   is its id or an open change's name; creating and updating a change take an
-  `agent` (an agent's user id, or `null` for any free agent); importing
-  OpenSpec changes with `POST /projects/:id/openspec_changes`;
+  `agent` (an agent's user id, or `null` for any free agent) and, from
+  people, an `effort` (see [Changes](#changes)); importing OpenSpec changes
+  with `POST /projects/:id/openspec_changes`;
 - requests for the steps of a change: `POST /projects/:id/changes/:change/requests`
   asks for one, `POST /projects/:id/changes/:change/agent_release` releases
   the change's agent, and under `/projects/:id/requests` an agent takes one
@@ -229,6 +230,16 @@ Importing it moves a change in Idea or Exploring to Proposed. Done is never
 set: Goalner reports it while every card of a change in Implementing is in
 the done column.
 
+Each change has an **effort**: how much its agents spend on it, as in Claude
+Code. It is Auto, the default, which leaves it to Claude Code, or `low`,
+`medium`, `high`, `xhigh` or `max`. Set it with the slider in the **New
+change** dialog or on the page of an open change, or as `effort` through the
+API with your own token (`null` for Auto); agents cannot change it. It applies
+to every step of the change, and resetting the change keeps it. Higher efforts
+cost more tokens. A level that the agent's model does not support falls back
+to the nearest lower one it does, and an administrator's limit can lower it,
+so the slider shows what was chosen and not what the model used.
+
 Each change has a **thread** of comments, oldest first, with the same Markdown
 and attachments as task comments (`listChangeComments`,
 `createChangeComment`). Agents ask their questions there, and people answer
@@ -282,6 +293,15 @@ field goes with the request as its comment.
   moves it to Implementing. Finishing posts the agent's comment in the
   thread. Finishing an archive request leaves the change open, with its specs
   archived and synced.
+- A step gets the change's **effort** when an agent takes it, and keeps it.
+  Moving the slider while a step runs applies from the next step, and the page
+  says so. To apply it at once, choose **Restart step with this effort**: the
+  agent is interrupted, without a further question, and carries on with the
+  same request, in the same conversation and workspace. What it was doing at
+  that moment, such as a test run, is cut off and may be repeated. Changing
+  the effort within a conversation, by a restart or from one step to the next,
+  can miss the prompt cache, which makes the next response slower and dearer.
+  Only people signed in to the app can restart a step.
 - Every take is the agent's **check-in**. An agent without one for 15 seconds
   is offline, and so is an agent whose worker stopped with Ctrl-C, at once,
   until its next check-in. Set `AGENT_ONLINE_SECONDS` on the server to wait
@@ -342,8 +362,8 @@ When an attempt went wrong, **Reset to idea** on the change's page starts it
 over. It deletes the thread, the history, the requests with their run logs, the
 OpenSpec files and all of the change's cards, finished and hand-made ones
 included, for good: nothing can be undone, and nothing records who reset it.
-The change goes back to Idea, first among the ideas, with its name, its idea
-and its agent, which stays picked. Any open change past Idea can be reset, by
+The change goes back to Idea, first among the ideas, with its name, its idea,
+its effort and its agent, which stays picked. Any open change past Idea can be reset, by
 people signed in to the app only; API tokens and MCP clients cannot. If the
 change had a workspace, its runner then deletes the worktree and the branch
 (see [After a reset](#after-a-reset)).
@@ -712,7 +732,10 @@ comes, it:
    instructions and the request, and the agent works from the change's
    OpenSpec files and thread. Asking for implementing again starts a new
    session again; replies and archiving after it continue the implementing
-   one. The run finishes the request itself.
+   one. A step with an effort runs with `--effort <level>`, which wins over
+   a `CLAUDE_CODE_EFFORT_LEVEL` in the worker's environment; with Auto the
+   worker names no effort, and that variable applies. The run finishes the
+   request itself.
    The change page shows `claude --resume <session id>` in the workspace
    panel, below the branch, with **Copy command**: run it in the workspace
    to read or continue the agent's conversation yourself, once no request is
@@ -772,6 +795,14 @@ implement request in the one it started:
   within 5 seconds. While Goalner cannot be reached, the worker waits and
   tries again; a lease that lapsed meanwhile, after 5 minutes without a take
   (`AGENT_LEASE_SECONDS` on the server), is leased again.
+
+**Restart step with this effort** on the change's page also stops the run
+within 5 seconds. The worker then continues the same request at once, in the
+same session and workspace, with the new effort and a note that says so. While
+it waits to continue a run that ended unfinished, it goes on without waiting
+any longer. Update the worker's checkout and restart workers that were started
+before efforts existed: they ignore them, and a restart of the step has no
+effect on their runs.
 
 Editing a change's idea in Exploring is the exception: it restarts exploring.
 The worker stops the run within 5 seconds, as after a cancel, and the same

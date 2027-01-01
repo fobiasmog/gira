@@ -941,6 +941,186 @@ class ChangePageTest < ApplicationSystemTestCase
     within(thread) { assert_selector ".thread-event", text: "Fish (agent) finished exploring · 96k / 1M (10%)" }
   end
 
+  # Effort (spec web-client, "Effort slider", "Effort on the change page" and
+  # "Restart a step from the change page"; model-effort design.md, decision 6)
+
+  def slider = find_field("Effort", type: "range")
+
+  # The slider's level, as shown and as given to assistive technology.
+  def assert_effort(name)
+    assert_field("Effort", type: "range") { |field| field["aria-valuetext"] == name }
+    assert_selector ".effort-slider__name", text: /\A#{name}\z/
+  end
+
+  def press(*keys) = slider.send_keys(*keys)
+
+  def wait_for_effort(change, effort)
+    Timeout.timeout(5) { sleep 0.05 until change.reload.effort == effort }
+  end
+
+  # export-csv's implement request, taken by Fish with effort.
+  def implementing_with(effort)
+    change = @project.project_changes.create!(name: "export-csv", phase: "proposed", effort:)
+    [ change, take_step(change, "implement") ]
+  end
+
+  NEXT_STEP = "applies from the next step".freeze
+  RESTART_STEP = "Restart step with this effort".freeze
+
+  test "effort by keyboard: from medium the right arrow gives high, Home gives Auto by name, and each is saved" do
+    change = @project.project_changes.create!(name: "export-csv", effort: "medium")
+    visit_change("export-csv")
+    assert_effort "medium"
+
+    press :right
+    assert_effort "high"
+    wait_for_effort(change, "high")
+    press :home
+    assert_effort "Auto"
+    wait_for_effort(change, nil)
+    press :end
+    assert_effort "max"
+    wait_for_effort(change, "max")
+  end
+
+  test "several presses in a row: the last one is saved, and the slider stays at it" do
+    change = @project.project_changes.create!(name: "export-csv")
+    visit_change("export-csv")
+
+    press :right, :right, :right, :right, :left
+
+    assert_effort "high"
+    wait_for_effort(change, "high")
+    visit_change("export-csv")
+    assert_effort "high"
+  end
+
+  test "effort that cannot be saved: an error, and the slider is back at Auto" do
+    change = @project.project_changes.create!(name: "export-csv")
+    visit_change("export-csv")
+    execute_script(<<~JS)
+      const send = window.fetch
+      window.fetch = (url, options) => options?.method === "PATCH" ? Promise.reject(new TypeError("offline")) : send(url, options)
+    JS
+
+    press :right, :right, :right
+
+    assert_selector ".toast", text: /connection|network|offline/i
+    assert_effort "Auto"
+    assert_nil change.reload.effort
+  end
+
+  test "effort of an archived change: as text, without a slider" do
+    change = @project.project_changes.create!(name: "fix-login", effort: "high")
+    change.archive!
+    visit_change(change.id)
+
+    assert_selector ".change-header__meta", text: "Effort: high"
+    assert_no_field "Effort"
+  end
+
+  test "moved during a step: the step keeps medium and max applies next; restarted, Fish still works on it and the note is gone" do
+    change, request = implementing_with("medium")
+    visit_change("export-csv")
+    within(request_area) { assert_no_text NEXT_STEP }
+
+    press :end
+
+    within(request_area) do
+      assert_text "The running step keeps medium; max applies from the next step."
+      assert_text "The agent is interrupted, and then carries on."
+      assert_equal "medium", request.reload.effort
+      click_button RESTART_STEP
+      assert_no_button RESTART_STEP
+      assert_no_text NEXT_STEP
+      assert_selector "[role=status]", text: "Fish has been working on it since"
+    end
+    assert_effort "max"
+    assert_equal [ "max", "taken", @fish ], request.reload.then { |step| [ step.effort, step.state, step.taken_by ] }
+    assert_equal "max", change.reload.effort
+  end
+
+  test "moved back: neither the note nor the button" do
+    change, = implementing_with("medium")
+    visit_change("export-csv")
+    press :right
+    assert_button RESTART_STEP
+
+    press :left
+
+    assert_no_button RESTART_STEP
+    assert_no_text NEXT_STEP
+    wait_for_effort(change, "medium")
+  end
+
+  test "no running step: moving the slider of a change whose request waits shows neither the note nor the button" do
+    change = @project.project_changes.create!(name: "add-tags")
+    ask(change, "explore")
+    visit_change("add-tags")
+
+    press :end
+
+    wait_for_effort(change, "max")
+    assert_effort "max"
+    assert_no_button RESTART_STEP
+    assert_no_text NEXT_STEP
+  end
+
+  test "blocked change with another effort: the note without a restart" do
+    change, = implementing_with("medium")
+    Change.block_for_full_context!(project: @project, agent: @fish)
+    change.reload.update!(effort: "max")
+    visit_change("export-csv")
+
+    within(request_area) { assert_text NEXT_STEP }
+    assert_no_button RESTART_STEP
+  end
+
+  test "step finished before the restart: the page says why it is refused, and shows the change as it is" do
+    change, request = implementing_with("medium")
+    visit_change("export-csv")
+    press :end
+    wait_for_effort(change, "max")
+    assert_button RESTART_STEP
+    request.reload.finish!(by: @fish, outcome: "done", comment: "Done.")
+
+    click_button RESTART_STEP
+
+    assert_selector ".toast", text: "No agent is working on this request"
+    assert_no_button RESTART_STEP
+  end
+
+  test "a slider being dragged stays where it is held while the page reloads, and its level is saved once it is let go" do
+    change, = implementing_with(nil)
+    visit_change("export-csv")
+    width = slider.evaluate_script("this.getBoundingClientRect().width").to_i
+    thumb = -(width / 2) + 8
+    mouse = page.driver.browser.action
+    mouse.move_to(slider.native, thumb, 0).click_and_hold.move_by(width - 16, 0).perform
+    assert_effort "max"
+    assert_nil change.reload.effort
+
+    # Another member's choice comes with the reload.
+    change.update!(effort: "low")
+    after_refresh { assert_text "The running step keeps Auto; low applies from the next step." }
+    assert_effort "max"
+
+    page.driver.browser.action.release.perform
+    wait_for_effort(change, "max")
+    assert_effort "max"
+  end
+
+  test "a slider let go where it was: nothing is saved, and it follows the change again" do
+    change, = implementing_with(nil)
+    visit_change("export-csv")
+    width = slider.evaluate_script("this.getBoundingClientRect().width").to_i
+    page.driver.browser.action.move_to(slider.native, -(width / 2) + 8, 0).click_and_hold.move_by(width - 16, 0).move_by(16 - width, 0).release.perform
+    assert_effort "Auto"
+
+    change.update!(effort: "high")
+    after_refresh { assert_effort "high" }
+  end
+
   test "agent picks it up: without reloading, the page shows Fish working, then Fish's questions and no open request" do
     change = @project.project_changes.create!(name: "export-csv")
     ask(change, "explore")
@@ -1756,7 +1936,7 @@ class ChangePageTest < ApplicationSystemTestCase
     click_button "Reset to idea"
     within("dialog[open]") do
       assert_text "Reset to idea: “export-csv”"
-      assert_text "only its name, its idea and the picked agent stay"
+      assert_text "only its name, its idea, its effort and the picked agent stay"
       assert_text "the thread, the history, the run logs and the OpenSpec files"
       assert_text "2 cards, with their subtasks and comments"
       assert_text "the branch export-csv on laptop with its commits, and its worktree with uncommitted files"

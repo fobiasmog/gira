@@ -310,6 +310,75 @@ class Api::Projects::RequestsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "done", "Fish" ], [ response.parsed_body["state"], response.parsed_body.dig("finished_by", "name") ]
   end
 
+  # Restart a step with the change's effort (spec change-effort)
+
+  def restart_step(request, project: @project, headers: {})
+    post effort_restart_api_project_request_path(project, request), headers:, as: :json
+  end
+
+  test "effort: a taken request has its change's, and keeps it when taken again" do
+    change = create_change("export-csv", effort: "high")
+    ask(change, "explore")
+
+    assert_equal "high", claim(fish)["effort"]
+    change.reload.update!(effort: "low")
+    assert_equal "high", claim(fish)["effort"]
+  end
+
+  test "restart a step: 200 with the same request and the change's effort, which Fish's next take has; again changes nothing" do
+    change = create_change("export-csv", phase: "proposed")
+    ask(change, "implement")
+    taken = claim(fish)
+    assert_nil taken.fetch("effort")
+    change.reload.update!(effort: "max")
+
+    2.times do
+      restart_step(taken["id"])
+      assert_response :ok
+      assert_equal [ taken["id"], "taken", "Fish", "max" ], [ *response.parsed_body.values_at("id", "state"), response.parsed_body.dig("taken_by", "name"), response.parsed_body["effort"] ]
+    end
+    again = claim(fish)
+    assert_equal [ taken["id"], "max", taken.dig("change", "session_id") ], [ again["id"], again["effort"], again.dig("change", "session_id") ]
+  end
+
+  test "restart a waiting request, or one of a blocked change: 422, and unchanged" do
+    change = create_change("export-csv", phase: "proposed", effort: "max")
+    request = ask(change, "implement")
+
+    restart_step(request)
+    assert_response :unprocessable_content
+    assert response.parsed_body.dig("error", "fields", "base").present?
+    assert_nil request.reload.effort
+
+    claim(fish)
+    change.reload.update!(agent_blocked_at: Time.current, effort: "low")
+    restart_step(request)
+    assert_response :unprocessable_content
+    assert_equal "max", request.reload.effort
+  end
+
+  test "restart with a token, a person's or the agent's own: 403; by someone who is no member: 404" do
+    change = create_change("export-csv", phase: "proposed")
+    ask(change, "implement")
+    request = claim(fish)["id"]
+    change.reload.update!(effort: "max")
+    sign_out
+
+    [ fish, bearer("glnr_two_goal_read_write") ].each do |headers|
+      restart_step(request, headers:)
+      assert_response :forbidden
+    end
+
+    sign_in_as users(:one)
+    foreign = projects(:side).project_changes.create!(name: "theirs")
+    theirs = ChangeRequest.ask!(change: foreign, kind: "explore", by: users(:two))
+    restart_step(theirs, project: projects(:side))
+    assert_response :not_found
+    restart_step(theirs)
+    assert_response :not_found
+    assert_nil ChangeRequest.find(request).effort
+  end
+
   # Full context
 
   test "full during a step: blocked, the change waiting for people with the block in its history, and the request still taken" do

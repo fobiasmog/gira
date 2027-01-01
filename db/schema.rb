@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_29_090000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_01_170000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -173,12 +173,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_090000) do
     t.boolean "restart", default: false, null: false
     t.bigint "results_size", default: 0, null: false
     t.boolean "results_cut", default: false, null: false
+    t.string "effort"
     t.index ["change_id"], name: "index_change_requests_on_change_id"
     t.index ["change_id"], name: "index_change_requests_open", unique: true, where: "((state)::text = ANY (ARRAY[('waiting'::character varying)::text, ('taken'::character varying)::text]))"
     t.index ["created_at", "id"], name: "index_change_requests_waiting", where: "((state)::text = 'waiting'::text)"
     t.index ["finished_by_id"], name: "index_change_requests_on_finished_by_id"
     t.index ["requested_by_id"], name: "index_change_requests_on_requested_by_id"
     t.index ["taken_by_id"], name: "index_change_requests_on_taken_by_id"
+    t.check_constraint "effort::text = ANY (ARRAY['low'::character varying, 'medium'::character varying, 'high'::character varying, 'xhigh'::character varying, 'max'::character varying]::text[])", name: "change_requests_effort"
     t.check_constraint "kind::text = ANY (ARRAY['explore'::character varying::text, 'propose'::character varying::text, 'implement'::character varying::text, 'archive'::character varying::text, 'reply'::character varying::text])", name: "change_requests_kind"
     t.check_constraint "state::text = ANY (ARRAY['waiting'::character varying::text, 'taken'::character varying::text, 'done'::character varying::text, 'failed'::character varying::text, 'cancelled'::character varying::text])", name: "change_requests_state"
   end
@@ -200,6 +202,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_090000) do
     t.string "base_branch", default: "main", null: false
     t.uuid "agent_session_id"
     t.integer "position"
+    t.string "effort"
     t.index ["agent_id"], name: "index_changes_on_agent_id"
     t.index ["imported_by_id"], name: "index_changes_on_imported_by_id"
     t.index ["project_id", "name"], name: "index_changes_on_project_id_and_name_open", unique: true, where: "(archived_at IS NULL)"
@@ -208,6 +211,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_090000) do
     t.check_constraint "(agent_taken_at IS NULL OR agent_id IS NOT NULL) AND (agent_blocked_at IS NULL OR agent_taken_at IS NOT NULL)", name: "changes_agent"
     t.check_constraint "\"position\" IS NULL OR phase::text = 'idea'::text AND archived_at IS NULL", name: "changes_position"
     t.check_constraint "agent_session_id IS NULL OR agent_taken_at IS NOT NULL", name: "changes_agent_session"
+    t.check_constraint "effort::text = ANY (ARRAY['low'::character varying, 'medium'::character varying, 'high'::character varying, 'xhigh'::character varying, 'max'::character varying]::text[])", name: "changes_effort"
     t.check_constraint "phase::text = ANY (ARRAY['idea'::character varying::text, 'exploring'::character varying::text, 'proposed'::character varying::text, 'implementing'::character varying::text])", name: "changes_phase"
   end
 

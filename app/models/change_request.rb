@@ -215,6 +215,28 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
+  # Restarts this taken request with its change's effort (spec change-effort,
+  # "Restart a step with the change's effort"; model-effort design.md,
+  # decision 4). It stays the same request, taken by the same agent: its
+  # worker sees the other effort at its next take, stops the run and continues
+  # the request with it. With the effort it has already, nothing changes. A
+  # request that is not taken, or whose change is archived or blocked, is a
+  # validation error and changes nothing.
+  def restart_with_effort!
+    change.project.with_lock do
+      reload
+      errors.clear
+      if change.archived? then errors.add(:base, :change_archived)
+      elsif change.blocked? then errors.add(:base, :change_blocked)
+      elsif state != "taken" then errors.add(:base, :not_in_progress)
+      end
+      raise ActiveRecord::RecordInvalid, self if errors.any?
+
+      update!(effort: change.effort)
+      self
+    end
+  end
+
   # Adds a batch of a worker's lines, the results of tool calls and readings
   # of the run's context to the request (spec run-logs, "Send output",
   # "Output cap", "Send tool results" and "Tool results cap"; spec
@@ -258,9 +280,13 @@ class ChangeRequest < ApplicationRecord
   # implement-with-new-context design.md, decisions 1 to 3). Taking an
   # explore request moves a change in Idea to Exploring, and an implement
   # request moves its change to Implementing.
+  #
+  # The request gets the effort its change has now, and keeps it until it
+  # ends or a person restarts it (#restart_with_effort!): taking it again does
+  # not come here (model-effort design.md, decision 1).
   def taken_by!(agent)
     now = Time.current
-    update!(state: "taken", taken_by: agent, taken_at: now)
+    update!(state: "taken", taken_by: agent, taken_at: now, effort: change.effort)
     if change.agent_on?
       change.update!(agent_session_id: SecureRandom.uuid) if kind == "implement" || change.agent_session_id.nil?
     else

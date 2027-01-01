@@ -456,6 +456,61 @@ class ChangesTest < ApplicationSystemTestCase
     assert_equal 1, @project.project_changes.count
   end
 
+  # Spec web-client, "Effort in the new change dialog".
+  def effort_slider = find_field("Effort", type: "range")
+
+  test "new change with an effort: its page shows the slider at high, and the dialog opens at Auto again" do
+    visit "/app/projects/#{@project.id}/changes"
+    click_button "New change"
+    within("dialog[open]") do
+      assert_equal "Auto", effort_slider["aria-valuetext"]
+      fill_in "Name", with: "add-tags"
+      effort_slider.send_keys(:right, :right, :right)
+      assert_text(/^high$/)
+      click_button "Create change"
+    end
+    assert_no_selector "dialog[open]"
+    assert_equal "high", @project.project_changes.find_by!(name: "add-tags").effort
+
+    click_button "New change"
+    within("dialog[open]") { assert_equal "Auto", effort_slider["aria-valuetext"] }
+
+    visit "/app/projects/#{@project.id}/changes/add-tags"
+    assert_field("Effort", type: "range") { |field| field["aria-valuetext"] == "high" }
+  end
+
+  test "new change from the board with an effort" do
+    create_change("add-labels")
+    visit_board
+
+    click_button "New change"
+    within("dialog[open]") do
+      fill_in "Name", with: "add-tags"
+      effort_slider.send_keys(:end)
+      click_button "Create change"
+    end
+
+    assert_no_selector "dialog[open]"
+    assert_equal "max", @project.project_changes.find_by!(name: "add-tags").effort
+  end
+
+  test "an effort the server refuses: the error is next to the slider, and the dialog stays open" do
+    visit "/app/projects/#{@project.id}/changes"
+    click_button "New change"
+    execute_script(<<~JS)
+      const send = window.fetch
+      window.fetch = (url, options) => send(url, options?.method === "POST" ? { ...options, body: options.body.replace('"effort":null', '"effort":"extreme"') } : options)
+    JS
+
+    within("dialog[open]") do
+      fill_in "Name", with: "add-tags"
+      click_button "Create change"
+      assert_invalid_field "Effort"
+      assert_selector ".field", text: "Effort must be low, medium, high, xhigh or max, or null for Auto"
+    end
+    assert_empty @project.project_changes
+  end
+
   test "pick an agent: the agents with their states, and the new change's page says Fish is picked" do
     fish = create_agent(@project, name: "Fish").user
     heron = create_agent(@project, name: "Heron").user

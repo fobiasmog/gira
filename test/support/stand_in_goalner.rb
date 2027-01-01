@@ -78,9 +78,9 @@ class StandInGoalner
 
   # A request of the agent's, as Goalner returns a taken one; restart marks
   # the explore request a restart of exploring created, which comes with a
-  # new #session_id.
-  def self.request(id, kind: "explore", change_id: 42, change: "export-csv", base_branch: "main", restart: false)
-    { "id" => id, "kind" => kind, "state" => "waiting", "restart" => restart,
+  # new #session_id; effort is the one its step runs with.
+  def self.request(id, kind: "explore", change_id: 42, change: "export-csv", base_branch: "main", restart: false, effort: nil)
+    { "id" => id, "kind" => kind, "state" => "waiting", "restart" => restart, "effort" => effort,
       "change" => { "id" => change_id, "name" => change, "phase" => "exploring", "base_branch" => base_branch } }
   end
 
@@ -99,6 +99,9 @@ class StandInGoalner
       @taken = nil if @taken&.dig("change", "id") == change_id
     end
   end
+
+  # A person restarts the step of the request in progress with effort.
+  def restart_step(effort) = synchronize { @taken = @taken.merge("effort" => effort) }
 
   def live_lease = synchronize { @leases.reverse.find { |lease| !lease["ended"] } }
 

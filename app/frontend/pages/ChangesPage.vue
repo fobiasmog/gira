@@ -10,7 +10,7 @@ import PhasePill, { phaseName } from "../components/changes/PhasePill.vue"
 import WaitingMarker from "../components/changes/WaitingMarker.vue"
 import WorkingMarker from "../components/changes/WorkingMarker.vue"
 import ContextMeter from "../components/changes/ContextMeter.vue"
-import type { Change, ChangePhase, Id, TaskCard } from "../api/types.ts"
+import type { Change, ChangePhase, Effort, Id, TaskCard } from "../api/types.ts"
 import { agentAtWork, phaseGroups, refresher, taskCountText } from "../composables/changes.ts"
 import { useBoardMove } from "../composables/useBoardMove.ts"
 import { useDragSort, type DragMove } from "../composables/useDragSort.ts"
@@ -158,7 +158,7 @@ function onIdeaKey(event: KeyboardEvent, change: Change, index: number) {
 }
 
 const creating = ref(false)
-const createChange = (name: string, idea: string, agent: Id | null) => store.create(props.projectId, name, idea, agent)
+const createChange = (name: string, idea: string, agent: Id | null, effort: Effort | null) => store.create(props.projectId, name, idea, agent, effort)
 </script>
 
 <template>

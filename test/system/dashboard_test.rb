@@ -6,7 +6,12 @@ class DashboardTest < ApplicationSystemTestCase
     @project = projects(:goal)
     @one = users(:one)
     @two = users(:two)
+    # The dashboard tells days in the browser's time zone, and the tests in the
+    # app's: on a machine ahead of it, the end of today is already tomorrow.
+    page.driver.browser.execute_cdp("Emulation.setTimezoneOverride", timezoneId: Time.zone.tzinfo.canonical_identifier)
   end
+
+  teardown { page.driver.browser.execute_cdp("Emulation.setTimezoneOverride", timezoneId: "") }
 
   def task(title, assignee, status, **attributes)
     @project.tasks.create!(title: title, creator: @one, assignee: assignee, status: status && statuses(status), **attributes)

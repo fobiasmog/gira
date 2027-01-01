@@ -56,11 +56,12 @@ class ChangeSerializer
 
   # phase is the reported one, Done included (add-change-conversation
   # design.md, decision 2); position is the place among the project's open
-  # ideas, or nil (spec changes, "Order of ideas").
+  # ideas, or nil (spec changes, "Order of ideas"); effort is nil for Auto
+  # (spec change-effort, "Effort of a change").
   def as_json(*)
     phase = Change.reported_phase(@change.phase, @task_counts, @done_status_id)
     { id: @change.id, name: @change.name, archived_at: @change.archived_at,
-      phase:, position: @change.position, base_branch: @change.base_branch, waiting_for_people: @waiting, task_counts: @task_counts,
+      phase:, position: @change.position, base_branch: @change.base_branch, effort: @change.effort, waiting_for_people: @waiting, task_counts: @task_counts,
       request: (ChangeRequestSerializer.new(@request, change: @change, phase:, users: @users) if @request),
       agent: agent, workspace: (WorkspaceSerializer.new(@workspace) if @workspace),
       merge: (ChangeMergeSerializer.new(@merge, users: @users) if @merge) }

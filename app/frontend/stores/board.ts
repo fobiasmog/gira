@@ -5,7 +5,7 @@ import { ApiError } from "../api/client.ts"
 import { changesApi } from "../api/changes.ts"
 import { tasksApi, type NewTask } from "../api/tasks.ts"
 import { columnsApi } from "../api/columns.ts"
-import type { Board, Change, ChangeDetail, ChangeReference, Column, Id, Label, ProjectAgent, TaskCard, UserCard } from "../api/types.ts"
+import type { Board, Change, ChangeDetail, ChangeReference, Column, Effort, Id, Label, ProjectAgent, TaskCard, UserCard } from "../api/types.ts"
 import { useProjectsStore } from "./projects.ts"
 
 const byPosition = (a: { position: number | null }, b: { position: number | null }) => (a.position ?? 0) - (b.position ?? 0)
@@ -214,8 +214,8 @@ export const useBoardStore = defineStore("board", () => {
     return task
   }
 
-  async function createChange(name: string, idea = "", agent: Id | null = null): Promise<Change> {
-    const created = await changesApi.create(requireProject(), name, idea, agent)
+  async function createChange(name: string, idea = "", agent: Id | null = null, effort: Effort | null = null): Promise<Change> {
+    const created = await changesApi.create(requireProject(), name, idea, agent, effort)
     changes.value = [created, ...changes.value]
     return created
   }

@@ -41,6 +41,10 @@
 # has discarded that, no step of the change starts, and agents cannot change
 # it (#keep_agents_off!; full-restart-button design.md, decisions 1 to 4).
 #
+# A change has an effort (spec change-effort; model-effort design.md,
+# decisions 1 and 3), nil for Auto, which its steps get when an agent takes
+# them (ChangeRequest#taken_by!). Only people change it, and a reset keeps it.
+#
 # A project's open ideas have one order that people set (spec changes,
 # "Order of ideas"; sorting-ideas-on-changes-page design.md, decision 1): a
 # position from 0, and nil for every other change (#keep_order_of_ideas).
@@ -51,6 +55,8 @@ class Change < ApplicationRecord
   # Stored phases, in order; Done follows them and is only ever reported.
   PHASES = %w[idea exploring proposed implementing].freeze
   DONE = "done"
+  # Levels of effort, lowest first, as Claude Code names them; nil is Auto.
+  EFFORTS = %w[low medium high xhigh max].freeze
   # A path or query value made only of digits names a change by id;
   # anything else names an open change by its name (spec changes, "Open a
   # change").
@@ -102,6 +108,7 @@ class Change < ApplicationRecord
   validates :name, uniqueness: { scope: :project_id, conditions: -> { kept } }, unless: :archived?
   validates :idea, length: { maximum: IDEA_LIMIT }
   validates :phase, inclusion: { in: PHASES }
+  validates :effort, inclusion: { in: EFFORTS }, allow_nil: true
   validate :idea_fixed_once_exploring, if: :will_save_change_to_idea?, on: :update
   validate :archived_changes_are_read_only, on: :update
   validate :agent_of_the_project, if: -> { agent_id && will_save_change_to_agent_id? }
@@ -382,9 +389,9 @@ class Change < ApplicationRecord
   # output, history, files, thread and every task, archived ones included,
   # and ends the stint of its agent, which stays picked. Its workspace is
   # left for its runner to discard. The change goes first among the ideas,
-  # and keeps its id, name, idea, base branch and creation time. Nothing
-  # records the reset. A change in Idea or an archived one is a validation
-  # error and changes nothing.
+  # and keeps its id, name, idea, effort, base branch and creation time.
+  # Nothing records the reset. A change in Idea or an archived one is a
+  # validation error and changes nothing.
   def reset!
     project.with_lock do
       reload

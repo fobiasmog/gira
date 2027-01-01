@@ -24,7 +24,9 @@ class PurgeMcpConnectionsJobTest < ActionDispatch::IntegrationTest
 
   test "unused: a connection not used for 90 days ends and leaves the connected apps" do
     tokens = connect(users(:two), @claude)
-    travel 90.days + 1.minute
+    # In the app's time zone, as the job counts: travel counts in the machine's,
+    # where a clock change makes 90 days an hour shorter.
+    travel_to 90.days.from_now + 1.minute
 
     purge
 

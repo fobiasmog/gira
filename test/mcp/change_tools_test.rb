@@ -143,7 +143,7 @@ class McpChangeToolsTest < McpIntegrationTest
   test "the conversation tools take what agents send: a phase or an idea, a path, a comment body" do
     tools = listed_tools
 
-    assert_equal %w[agent idea phase], tools.fetch("updateChange").dig("inputSchema", "properties").keys.without("project_id", "id").sort
+    assert_equal %w[agent effort idea phase], tools.fetch("updateChange").dig("inputSchema", "properties").keys.without("project_id", "id").sort
     assert_includes tools.fetch("showChangeFile").dig("inputSchema", "required"), "path"
     assert_includes tools.fetch("createChangeComment").dig("inputSchema", "required"), "body"
     assert_match(/Ask your questions about a change here/, tools.fetch("createChangeComment")["description"])
@@ -176,6 +176,21 @@ class McpChangeToolsTest < McpIntegrationTest
     assert_equal [ [ "phase", "exploring" ], [ "import", nil ], [ "phase", "proposed" ] ], change.events.map { [ it.kind, it.phase ] }
     assert change.events.all? { it.actor == fish.user }
     assert_equal fish.user, change.comments.sole.author
+  end
+
+  # Spec change-effort, "Change the effort" and "Agents do not change the
+  # effort".
+  test "a person creates a change with an effort and sets it back to Auto, and an agent is refused" do
+    project = projects(:goal)
+    assert_equal "high", body(call_tool("createChange", { project_id: project.id, name: "add-tags", effort: "high" }))["effort"]
+    updated = body(call_tool("updateChange", { project_id: project.id, id: "add-tags", effort: nil }))
+    assert_nil updated.fetch("effort")
+
+    token = issue_agent_token(create_agent(project, name: "Fish"), issuer: users(:one), channels: %w[mcp])
+    refused = call_tool("updateChange", { project_id: project.id, id: "add-tags", effort: "max" }, token:)
+    assert refused["isError"]
+    assert_match(/only by people/, text(refused))
+    assert_nil project.project_changes.sole.effort
   end
 
   # Requests (add-change-requests, task 3.2)

@@ -2,14 +2,15 @@
 # A stand-in for Claude Code's headless mode, for tests of
 # bin/goalner-worker (CLAUDE_BIN). Each call is recorded in
 # $FAKE_CLAUDE_DIR/calls.jsonl with its arguments, working directory,
-# GOALNER_* environment and whether any environment value holds a runner
-# secret. The nth call behaves as line n of $FAKE_CLAUDE_DIR/modes says:
+# GOALNER_* environment, its CLAUDE_CODE_EFFORT_LEVEL and whether any
+# environment value holds a runner secret. The nth call behaves as line n of $FAKE_CLAUDE_DIR/modes says:
 #
 # - finish: finishes its request as done with GOALNER_TOKEN, and ends;
 # - secrets: says its run token and the runner configuration it read, then
 #   finishes as finish does;
 # - unfinished: ends with an error result, as after a dropped connection;
 # - hang: runs until interrupted, then ends;
+# - finish_on_int: runs until interrupted, then finishes as finish does;
 # - ignore_int: ignores interrupts; ignore_int_term: ignores terminations too;
 # - context_full: reports a compaction while it runs the PreCompact hook of
 #   its --settings, records the hook's exit status in
@@ -40,7 +41,7 @@ prompt = option.("-p")
 session = option.("--session-id") || option.("--resume")
 File.open(calls, "a") do |file|
   file.puts JSON.generate(args: ARGV, cwd: Dir.pwd, mode:, pid: Process.pid, pgid: Process.getpgrp,
-    env: ENV.select { |name, _| name.start_with?("GOALNER_") }, secret_seen: ENV.values.any? { |value| value.include?("glnr_runner_") })
+    env: ENV.select { |name, _| name.start_with?("GOALNER_") }, effort_env: ENV["CLAUDE_CODE_EFFORT_LEVEL"], secret_seen: ENV.values.any? { |value| value.include?("glnr_runner_") })
 end
 
 projects = File.join(ENV.fetch("CLAUDE_CONFIG_DIR"), "projects")
@@ -82,6 +83,13 @@ end
 if mode == "secrets"
   config = File.read(File.join(ENV.fetch("XDG_CONFIG_HOME"), "goalner", "runners.yml"))
   emit.(type: "assistant", message: { content: [ { type: "text", text: "My token is #{ENV.fetch('GOALNER_TOKEN')}.\n#{config}" } ] })
+  mode = "finish"
+end
+
+if mode == "finish_on_int"
+  interrupted = false
+  Signal.trap("INT") { interrupted = true }
+  sleep 0.05 until interrupted
   mode = "finish"
 end
 
