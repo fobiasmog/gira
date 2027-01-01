@@ -2,7 +2,7 @@ import { mock, test } from "node:test"
 import assert from "node:assert/strict"
 import {
   agentAtWork, agentState, asksForReply, boardProgress, canAskStep, canMerge, canResolve, changeSteps, discarding, mergeOpen, mergeStatus, mergeStrategy, nextStep, PAGE_STEPS,
-  PHASE_GROUP_ORDER, phaseGroups, refresher, sessionRunning, statusLine, stepUnderWay, threadEntries, typedChangeName, unfinished, type StepView,
+  PHASE_GROUP_ORDER, phaseGroups, refresher, sessionRunning, statusLine, stepUnderWay, taskCountText, threadEntries, typedChangeName, unfinished, type StepView,
 } from "./changes.ts"
 import type { ChangeAgent, ChangeEvent, ChangePhase, ChangeRequest, Comment, Merge, MergeFailureReason, MergeState, ProjectAgent, UserCard } from "../api/types.ts"
 
@@ -18,6 +18,51 @@ test("board progress: cards in the done column of all cards on the board", () =>
 test("unfinished cards: those not in the done column", () => {
   assert.equal(unfinished({ done: 1, total: 4 }), 3)
   assert.equal(unfinished({ done: 2, total: 2 }), 0)
+})
+
+// A change with its tasks per column id; 3 is the done column.
+const counted = (phase: ChangePhase, by_status: Record<string, number> = {}, archived_at: string | null = null) =>
+  ({ phase, archived_at, task_counts: { by_status, total: Object.values(by_status).reduce((sum, n) => sum + n, 0) } })
+
+test("task count: none in Idea and Exploring, also with tasks", () => {
+  for (const phase of ["idea", "exploring"] as const) {
+    assert.equal(taskCountText(counted(phase), columns), null, phase)
+    assert.equal(taskCountText(counted(phase, { 1: 1, 3: 1 }), columns), null, `${phase} with tasks`)
+  }
+})
+
+test("task count: the total in Proposed, done of the total in Implementing, and all as done in Done", () => {
+  const tasks = { 1: 3, 2: 2, 3: 5 }
+
+  assert.deepEqual(taskCountText(counted("proposed", tasks), columns), { key: "changes.total", count: 10, done: 5 })
+  assert.deepEqual(taskCountText(counted("proposed"), columns), { key: "changes.total", count: 0, done: 0 })
+  assert.deepEqual(taskCountText(counted("implementing", tasks), columns), { key: "changes.someDone", count: 10, done: 5 })
+  assert.deepEqual(taskCountText(counted("done", { 3: 10 }), columns), { key: "changes.allDone", count: 10, done: 10 })
+})
+
+test("task count: Implementing with no tasks shows the total, as Proposed does", () => {
+  assert.deepEqual(taskCountText(counted("implementing"), columns), { key: "changes.total", count: 0, done: 0 })
+})
+
+test("task count: a done column with no key in by_status counts as none done", () => {
+  assert.deepEqual(taskCountText(counted("implementing", { 1: 2 }), columns), { key: "changes.someDone", count: 2, done: 0 })
+})
+
+test("task count: every done column counts", () => {
+  const twoDone = [{ id: 1, done: false }, { id: 3, done: true }, { id: 4, done: true }]
+
+  assert.deepEqual(taskCountText(counted("implementing", { 1: 1, 3: 2, 4: 3 }), twoDone), { key: "changes.someDone", count: 6, done: 5 })
+})
+
+test("task count of an archived change: all as done, done of the total, or none without tasks, whatever its phase was", () => {
+  const archived = (phase: ChangePhase, by_status: Record<string, number> = {}) => taskCountText(counted(phase, by_status, "2026-05-01T00:00:00Z"), columns)
+
+  assert.deepEqual(archived("done", { 3: 10 }), { key: "changes.allDone", count: 10, done: 10 })
+  assert.deepEqual(archived("implementing", { 1: 5, 3: 5 }), { key: "changes.someDone", count: 10, done: 5 })
+  assert.deepEqual(archived("proposed", { 1: 2 }), { key: "changes.someDone", count: 2, done: 0 })
+  assert.deepEqual(archived("exploring", { 1: 1, 3: 1 }), { key: "changes.someDone", count: 2, done: 1 })
+  assert.deepEqual(archived("exploring", { 3: 2 }), { key: "changes.allDone", count: 2, done: 2 })
+  for (const phase of ["idea", "exploring", "proposed", "implementing", "done"] as const) assert.equal(archived(phase), null, phase)
 })
 
 // Changes as the list gives them, newest first; ideas with their place.

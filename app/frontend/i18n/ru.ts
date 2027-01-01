@@ -273,6 +273,8 @@ export const ru: Messages = {
       waiting: "ждёт слияния в {target}", running: "сливается в {target}", done: "слито в {target}", failed: "не удалось слить в {target}",
     },
     total: { one: "Всего {count} задача", few: "Всего {count} задачи", many: "Всего {count} задач", other: "Всего {count} задачи" },
+    someDone: { one: "Выполнено {done}/{count} задачи", few: "Выполнено {done}/{count} задач", many: "Выполнено {done}/{count} задач", other: "Выполнено {done}/{count} задач" },
+    allDone: { one: "Выполнена {count} задача", few: "Выполнено {count} задачи", many: "Выполнено {count} задач", other: "Выполнено {count} задачи" },
     noTasks: "В этом изменении пока нет задач.",
     done: "Готово",
     move: "Переместить",

@@ -282,6 +282,8 @@ export const en = {
       failed: "merging into {target} failed",
     },
     total: { one: "{count} task in total", other: "{count} tasks in total" },
+    someDone: { one: "{done}/{count} task done", other: "{done}/{count} tasks done" },
+    allDone: { one: "{count} task done", other: "{count} tasks done" },
     noTasks: "No tasks in this change yet.",
     done: "Done",
     move: "Move",

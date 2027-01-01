@@ -24,6 +24,32 @@ export function unfinished(progress: ChangeProgress): number {
   return progress.total - progress.done
 }
 
+// The task count of a change on the changes screen (spec web-client, "Task
+// count of an open change" and "Task count of an archived change"): the plural
+// string to show, with the change's tasks as its count and those in a done
+// column, or null when no count is shown.
+export interface TaskCountText {
+  key: "changes.total" | "changes.someDone" | "changes.allDone"
+  count: number
+  done: number
+}
+
+export function taskCountText(
+  change: Pick<Change, "phase" | "archived_at" | "task_counts">, columns: Pick<Column, "id" | "done">[],
+): TaskCountText | null {
+  const { by_status, total: count } = change.task_counts
+  const done = [...doneColumnIds(columns)].reduce((sum, id) => sum + (by_status[String(id)] ?? 0), 0)
+  const text = (key: TaskCountText["key"]) => ({ key, count, done })
+
+  // An archived change says what was finished, whatever its phase was.
+  if (change.archived_at) return count === 0 ? null : text(done === count ? "changes.allDone" : "changes.someDone")
+  if (change.phase === "idea" || change.phase === "exploring") return null
+  // The reported phase is trusted, so that the text agrees with the group's heading.
+  if (change.phase === "done") return text("changes.allDone")
+  if (change.phase === "implementing" && count > 0) return text("changes.someDone")
+  return text("changes.total")
+}
+
 // The order of the phase groups on the changes screen (spec web-client,
 // "Changes grouped by phase"): the changes furthest along first, ideas last.
 export const PHASE_GROUP_ORDER: readonly ChangePhase[] = ["done", "implementing", "proposed", "exploring", "idea"]

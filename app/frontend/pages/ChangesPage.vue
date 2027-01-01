@@ -11,7 +11,7 @@ import WaitingMarker from "../components/changes/WaitingMarker.vue"
 import WorkingMarker from "../components/changes/WorkingMarker.vue"
 import ContextMeter from "../components/changes/ContextMeter.vue"
 import type { Change, ChangePhase, Id, TaskCard } from "../api/types.ts"
-import { agentAtWork, phaseGroups, refresher } from "../composables/changes.ts"
+import { agentAtWork, phaseGroups, refresher, taskCountText } from "../composables/changes.ts"
 import { useBoardMove } from "../composables/useBoardMove.ts"
 import { useDragSort, type DragMove } from "../composables/useDragSort.ts"
 import { changeLocation } from "../router/routes.ts"
@@ -31,7 +31,10 @@ import { formatDate } from "../i18n/format.ts"
 // the screen follows what happens to the changes elsewhere ("Changes screen
 // kept up to date"). It starts with the changes missing a clone, if any
 // ("Missing clone on the changes screen"). Ideas, and only ideas, can be
-// dragged into the order people set ("Drag ideas on the changes screen").
+// dragged into the order people set ("Drag ideas on the changes screen"). The
+// task count of a change depends on its phase, and on what was finished when
+// it is archived ("Task count of an open change", "Task count of an archived
+// change").
 const props = defineProps<{ projectId: number }>()
 const store = useChangesStore()
 const { open, archived } = storeToRefs(store)
@@ -46,6 +49,12 @@ const loaded = ref(false)
 const shown = ref(new Set<Id>())
 const hasTasks = (change: Change) => change.task_counts.total > 0
 const isShown = (change: Change) => shown.value.has(change.id) && hasTasks(change)
+
+// The change's task count as text, or null when it shows none.
+function countText(change: Change): string | null {
+  const text = taskCountText(change, board.columns)
+  return text && tc(text.key, text.count, { done: text.done })
+}
 
 // Phase groups the viewer collapsed ("Collapsible phase groups"): every group
 // starts open, and collapsing one leaves its sections as they were.
@@ -215,7 +224,7 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
                 <!-- The agent's current context (spec web-client, "Context on the changes screen"). -->
                 <ContextMeter v-if="change.agent?.on && change.agent.context" :reading="change.agent.context" :blocked="Boolean(change.agent.blocked_at)" compact />
                 <WaitingMarker v-if="change.waiting_for_people" />
-                <span class="small muted">{{ tc("changes.total", change.task_counts.total) }}</span>
+                <span v-if="countText(change)" class="small muted">{{ countText(change) }}</span>
                 <button
                   v-if="hasTasks(change)"
                   type="button"
@@ -285,7 +294,7 @@ const createChange = (name: string, idea: string, agent: Id | null) => store.cre
             </h3>
             <PhasePill :phase="change.phase" />
             <span class="small muted">
-              {{ t("changes.archivedOn", { date: formatDate(language, change.archived_at!) }) }} · {{ tc("changes.total", change.task_counts.total) }}
+              {{ t("changes.archivedOn", { date: formatDate(language, change.archived_at!) }) }}<template v-if="countText(change)"> · {{ countText(change) }}</template>
             </span>
             <span
               v-if="change.merge && change.merge.state !== 'cancelled'"

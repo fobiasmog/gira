@@ -35,7 +35,7 @@ class AccessibilityTest < ApplicationSystemTestCase
     @project = projects(:goal)
     @user = users(:one)
     label = @project.labels.create!(title: "Backend")
-    change = @project.project_changes.create!(name: "add-labels")
+    change = @project.project_changes.create!(name: "add-labels", phase: "proposed")
     @task = @project.tasks.create!(title: "Accessible task", creator: @user, status: statuses(:goal_todo), label: label, change: change,
       assignee: users(:two), deadline: 2.days.from_now, important: true, description: "- [ ] item")
     @project.tasks.create!(title: "Subtask", creator: @user, parent: @task, status: statuses(:goal_todo))

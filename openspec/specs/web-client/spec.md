@@ -271,7 +271,7 @@ On wide screens, the sidebar SHALL offer a control that collapses it to a narrow
 - **THEN** the navigation shows full labels, with no collapse control
 
 ### Requirement: Changes screen
-The changes screen SHALL show each open change, grouped by phase, as a section whose header shows its name as a link to the change's page (requirement "Change page"), a marker with an accessible name when it is waiting for people, and its number of tasks, and whose body lists its tasks. Done tasks SHALL be marked as done in text, not only by colour. The screen SHALL offer a "New change" action, and no field to add a task: tasks are added to a change on its board.
+The changes screen SHALL show each open change, grouped by phase, as a section whose header shows its name as a link to the change's page (requirement "Change page"), a marker with an accessible name when it is waiting for people, and its task count, and whose body lists its tasks. Done tasks SHALL be marked as done in text, not only by colour. The screen SHALL offer a "New change" action, and no field to add a task: tasks are added to a change on its board.
 
 #### Scenario: Add a task to a change
 - **WHEN** a member views `export-csv`, which has no tasks, then adds "Rate limiting" on the board of `export-csv`, and shows the tasks of `export-csv` on the changes screen
@@ -893,7 +893,7 @@ While the changes screen is open and the page is visible, the client SHALL reloa
 On the changes screen, an open change's header SHALL be one line where the screen is wide enough for it, and SHALL wrap elsewhere. It SHALL NOT show the change's phase, which the heading of its group shows, or its number of tasks per column, and SHALL offer no link to the change's board and no archive action: both are on the change's page (requirement "Change page").
 
 #### Scenario: One line for each change
-- **WHEN** a member opens the changes screen on a wide screen, where `add-labels` has 6 tasks in three columns
+- **WHEN** a member opens the changes screen on a wide screen, where `add-labels`, in Proposed, has 6 tasks in three columns
 - **THEN** its name, "6 tasks in total" and, at the end of the line, "Show tasks" are on one line, with no counts per column and no phase label
 
 #### Scenario: Board and archive actions
@@ -916,11 +916,11 @@ Each change on the changes screen, open or archived, SHALL offer a "Show tasks" 
 - **THEN** no change's tasks are shown
 
 #### Scenario: Change without tasks
-- **WHEN** `export-csv` has no tasks
+- **WHEN** `export-csv`, in Proposed, has no tasks
 - **THEN** its header shows "0 tasks in total" and no "Show tasks"
 
 #### Scenario: Last task moved away
-- **WHEN** a member moves the only task of `fix-login`, whose tasks are shown, to `export-csv`
+- **WHEN** a member moves the only task of `fix-login`, which is in Proposed and whose tasks are shown, to `export-csv`
 - **THEN** the header of `fix-login` shows "0 tasks in total" and no "Hide tasks", and no list is shown below it
 
 ### Requirement: Merge dialog
@@ -1568,3 +1568,41 @@ While the latest merge waits for the open reply request it was asked for with (s
 #### Scenario: Other merge that waits
 - **WHEN** a merge asked for with "Merge" waits for a worker, and a member's comment creates a reply request
 - **THEN** the page says that the merge waits for a worker, and not that conflicts are being resolved
+
+### Requirement: Task count of an open change
+On the changes screen, the header of an open change SHALL show no task count in Idea and Exploring, its number of tasks in Proposed, how many of its tasks are in the done column out of all in Implementing, and its number of tasks as done in Done. A change in Implementing with no tasks SHALL show its number of tasks as in Proposed. Whether "Show tasks" is offered SHALL NOT depend on the count being shown.
+
+#### Scenario: Idea and Exploring
+- **WHEN** `fix-login` is in Idea and `dark-mode` in Exploring, and each has a task added by hand
+- **THEN** neither header shows a task count, and both offer "Show tasks"
+
+#### Scenario: Proposed
+- **WHEN** `add-labels` is in Proposed with 10 tasks
+- **THEN** its header shows "10 tasks in total"
+
+#### Scenario: Implementing
+- **WHEN** `export-csv` is in Implementing with 10 tasks, 5 of them in the done column
+- **THEN** its header shows "5/10 tasks done"
+
+#### Scenario: Implementing without tasks
+- **WHEN** `export-csv` is in Implementing and has no tasks
+- **THEN** its header shows "0 tasks in total"
+
+#### Scenario: Last task finished
+- **WHEN** the header of `export-csv`, in Implementing, shows "1/2 tasks done", and Fish moves its other task to the done column
+- **THEN** without reloading, `export-csv` is listed under "Done" and its header shows "2 tasks done"
+
+### Requirement: Task count of an archived change
+On the changes screen, an archived change SHALL show its number of tasks as done when all of them are in the done column, and otherwise how many of them are out of all, whatever its phase was. An archived change with no tasks SHALL show no task count.
+
+#### Scenario: Every task done
+- **WHEN** `old-work` was archived with 10 tasks, all in the done column
+- **THEN** it shows "10 tasks done"
+
+#### Scenario: Archived with unfinished tasks
+- **WHEN** `old-work` was archived with 10 tasks, 5 of them in the done column
+- **THEN** it shows "5/10 tasks done"
+
+#### Scenario: Archived without tasks
+- **WHEN** `old-work` was archived with no tasks
+- **THEN** it shows the date it was archived and no task count

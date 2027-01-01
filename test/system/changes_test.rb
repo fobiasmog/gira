@@ -516,7 +516,7 @@ class ChangesTest < ApplicationSystemTestCase
   # Changes screen
 
   test "add a task to a change: no field on the screen, and a task added on its board is listed under it" do
-    export = create_change("export-csv")
+    export = in_phase("export-csv", "proposed")
     visit "/app/projects/#{@project.id}/changes"
 
     within(change_section("export-csv")) do
@@ -605,7 +605,7 @@ class ChangesTest < ApplicationSystemTestCase
     assert_text "There are no open changes."
     find("summary", text: "Archived changes (1)").click
     within(".archived-change", text: "add-labels") do
-      assert_text "2 tasks in total"
+      assert_text "1/2 tasks done"
       assert_link "add-labels", href: "/app/projects/#{@project.id}/changes/#{labels.id}"
       assert_no_text "Unfinished"
       show_tasks "add-labels"
@@ -695,22 +695,28 @@ class ChangesTest < ApplicationSystemTestCase
     assert_no_text "Model"
   end
 
-  test "a change without tasks, open or archived: its count, and nothing to show" do
-    create_change("export-csv")
+  test "a change without tasks: its count when open, only its date when archived, and nothing to show" do
+    in_phase("export-csv", "proposed")
+    in_phase("fix-login", "implementing")
     create_change("old-work").archive!
     visit "/app/projects/#{@project.id}/changes"
     find("summary", text: "Archived changes (1)").click
 
     within(change_section("export-csv")) { assert_text "0 tasks in total" }
-    within(".archived-change", text: "old-work") { assert_text "0 tasks in total" }
+    within(change_section("fix-login")) { assert_text "0 tasks in total" }
+    within(".archived-change", text: "old-work") do
+      assert_match(/\Aarchived [^·]+\z/, find("span.muted").text.strip)
+      assert_no_text "task"
+    end
     assert_no_button "Show tasks"
     assert_no_text "No tasks in this change yet."
   end
 
   test "the last task moved away: no list and no button are left" do
-    task("Login task", change: create_change("fix-login"))
+    task("Login task", change: in_phase("fix-login", "proposed"))
     create_change("export-csv")
     visit "/app/projects/#{@project.id}/changes"
+    within(change_section("fix-login")) { assert_text "1 task in total" }
     show_tasks "fix-login"
     click_button "Move GOAL-1"
     within(".menu:popover-open") { click_button "export-csv" }
@@ -933,6 +939,7 @@ class ChangesTest < ApplicationSystemTestCase
     within(change_section("export-csv")) do
       assert_selector ".row-list > li", text: "Export button"
       assert_no_selector ".change-task--done"
+      assert_text "0/2 tasks done"
     end
     mark_page
 
@@ -944,15 +951,69 @@ class ChangesTest < ApplicationSystemTestCase
         assert_selector ".chip", text: "Done"
       end
       assert_selector ".row-list > li", count: 2
-      assert_text "2 tasks in total"
+      assert_text "1/2 tasks done"
     end
     assert_same_page
+  end
+
+  test "Idea and Exploring: no task count, and Show tasks for the tasks added by hand" do
+    task("Login task", change: create_change("fix-login"))
+    task("Palette", change: in_phase("dark-mode", "exploring"))
+    visit changes_path
+
+    %w[fix-login dark-mode].each do |name|
+      in_header(name) do
+        assert_button "Show tasks"
+        assert_equal "#{name} Show tasks", find(:xpath, ".").text.squish
+      end
+    end
+    show_tasks "dark-mode"
+    within(change_section("dark-mode")) { assert_text "Palette" }
+  end
+
+  test "last task finished: the change moves under Done and its count says so, without reloading" do
+    card = task("Export button", change: in_phase("export-csv", "implementing"))
+    task("Export endpoint", change: card.change, status: :goal_done)
+    visit changes_path
+    within(phase_group("Implementing")) do
+      within(change_section("export-csv")) { assert_text "1/2 tasks done" }
+    end
+    mark_page
+
+    card.update!(status: statuses(:goal_done))
+
+    after_refresh do
+      within(phase_group("Done")) do
+        within(change_section("export-csv")) { assert_text "2 tasks done" }
+      end
+    end
+    within(change_section("export-csv")) { assert_no_text "2/2" }
+    assert_no_selector ".phase-group", text: "Implementing"
+    assert_same_page
+  end
+
+  test "an archived change with every task done: its tasks as done, whatever its phase was" do
+    old_work = in_phase("old-work", "exploring")
+    2.times { |i| task("Finished #{i}", change: old_work, status: :goal_done) }
+    old_work.archive!
+    single = create_change("one-card")
+    task("Only card", change: single, status: :goal_done)
+    single.archive!
+    visit changes_path
+    find("summary", text: "Archived changes (2)").click
+
+    within(".archived-change", text: "old-work") do
+      assert_text "· 2 tasks done"
+      assert_no_text "2/2"
+      assert_button "Show tasks"
+    end
+    within(".archived-change", text: "one-card") { assert_text "· 1 task done" }
   end
 
   test "first tasks added by an import: the count follows, and Show tasks appears" do
     create_change("export-csv")
     visit changes_path
-    within(change_section("export-csv")) { assert_text "0 tasks in total" }
+    within(change_section("export-csv")) { assert_no_text "in total" }
     assert_no_button "Show tasks"
     mark_page
 
@@ -994,7 +1055,7 @@ class ChangesTest < ApplicationSystemTestCase
   end
 
   test "one line for each change: the name, the count and, at the end, Show tasks, without counts per column or a phase" do
-    labels = create_change("add-labels")
+    labels = in_phase("add-labels", "proposed")
     3.times { |i| task("Open #{i}", change: labels) }
     2.times { |i| task("In work #{i}", change: labels, status: :goal_work) }
     task("Finished", change: labels, status: :goal_done)
