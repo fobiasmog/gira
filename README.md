@@ -36,6 +36,37 @@ to Rails, so the whole app runs on one origin, which the SVG icon sprite needs
 (browsers refuse a sprite from another origin, whatever its CORS headers).
 Opening `/app` on port 3000 redirects to the same path on port 5173.
 
+## Runtime and worker configuration
+
+"Worker" means two things here: the Solid Queue workers that run the app's
+background jobs, and `bin/goalner-worker`, which runs an agent on a runner
+machine.
+
+The app server:
+
+| File | What it sets |
+| --- | --- |
+| `config/puma.rb` | Puma's threads (`RAILS_MAX_THREADS`, default 3), its port (`PORT`, default 3000), and the Solid Queue plugin when `SOLID_QUEUE_IN_PUMA` is set. |
+| `config/deploy.yml` | The Kamal roles: `web`, `mcp` (`bin/mcp`) and a commented-out `job` role (`bin/jobs`). Also the production values of `SOLID_QUEUE_IN_PUMA`, `JOB_CONCURRENCY` and `WEB_CONCURRENCY`. |
+| `Dockerfile` | The container's start command, `./bin/thrust ./bin/rails server`. |
+| `bin/dev` | The development start: Puma, Vite and the MCP server together. |
+
+Background jobs (Solid Queue):
+
+| File | What it sets |
+| --- | --- |
+| `config/queue.yml` | The dispatchers and workers: every queue, 3 threads, and as many processes as `JOB_CONCURRENCY` (default 1). |
+| `config/recurring.yml` | The scheduled jobs: the daily purges and the hourly clearing of finished jobs. |
+| `bin/jobs` | Starts Solid Queue on its own. In production the jobs run inside Puma instead (`SOLID_QUEUE_IN_PUMA: true`), until the `job` role is turned on. |
+
+The agent worker (see "Running agents"):
+
+| Path | What it holds |
+| --- | --- |
+| `~/.config/goalner/runners.yml` (or under `$XDG_CONFIG_HOME`) | The registered runners, written by `bin/goalner-worker register`. Read by `lib/goalner_worker/config.rb`. |
+| `~/.local/state/goalner` (or under `$XDG_STATE_HOME`) | The worker's state directory. Read by `lib/goalner_worker/local_state.rb`. |
+| `lib/goalner_worker/` | The worker's code; `cli.rb` and `worker.rb` are the entry points. |
+
 ## API tokens
 
 Scripts and integrations call the JSON API under `/api` with a personal API
